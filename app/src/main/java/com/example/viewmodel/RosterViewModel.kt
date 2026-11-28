@@ -30,12 +30,20 @@ import com.example.model.EmergencyOverrideLog
 import com.example.model.IMPORTANT_DEPOT_CONTACTS
 import com.example.model.ImportantContact
 import com.example.model.LapUpdateStatus
+import com.example.model.DefectSeverity
+import com.example.model.DefectStatus
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
 import com.example.model.MenuAccessLevel
+import com.example.model.OnlineDefectEngine
+import com.example.model.OnlineDefectRecord
 import com.example.model.PermissionReliefType
+import com.example.model.RakeCoach
 import com.example.model.RakeFormation
+import com.example.model.RakePositionEngine
+import com.example.model.RakePositionRecord
+import com.example.model.RakePositionSession
 import com.example.model.ResolvedRoleAccess
 import com.example.model.RoleAccessPolicy
 import com.example.model.ShiftSlotAssignment
@@ -142,6 +150,17 @@ class RosterViewModel(
 
   fun updateUserRole(role: UserRole) {
     _userRole.value = role
+  }
+
+  /**
+   * Switches the active role purely in memory for local offline test sessions.
+   * Never mutates Firestore, local cache, or any other user's account.
+   */
+  fun switchOfflineTestRole(role: UserRole) {
+    if (isCloudMode) return
+    if (_userRole.value == role) return
+    _userRole.value = role
+    _actionStatus.value = "Offline test role switched to ${role.label} (local only)."
   }
 
   fun updateSessionActor(uid: String, displayName: String, role: UserRole) {
@@ -373,6 +392,28 @@ class RosterViewModel(
       }
     }
     .stateIn(viewModelScope, SharingStarted.Eagerly, DefaultRakeFormations.all)
+
+  // Daily Morning & Evening Rake Position records visible to all signed-in depot staff
+  val rakePositionsState: StateFlow<List<RakePositionRecord>> = _syncRetryTrigger
+    .flatMapLatest {
+      repository.observeRakePositions(depotId)
+        .catch { error ->
+          Log.w(TAG, "Error observing rake positions", unwrapFirestoreError(error))
+          emit(emptyList())
+        }
+    }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  // Online Rake/Coach Defect Logs visible to signed-in depot staff; logged by Station Duty Staff & Shift Incharge+
+  val onlineDefectsState: StateFlow<List<OnlineDefectRecord>> = _syncRetryTrigger
+    .flatMapLatest {
+      repository.observeOnlineDefects(depotId)
+        .catch { error ->
+          Log.w(TAG, "Error observing online defects", unwrapFirestoreError(error))
+          emit(emptyList())
+        }
+    }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
   init {
     viewModelScope.launch {
@@ -1895,8 +1936,22 @@ class RosterViewModel(
     notes: String,
     autoClearConflictingShifts: Boolean = true
   ) {
-    if (!currentAccess().canManageLeaves) {
+    val access = currentAccess()
+    val role = _userRole.value
+    val today = LocalDate.now()
+    if (!access.canManageLeaves) {
       _actionStatus.value = "Full Control on Leave & Rest is required to approve or update leave records."
+      return
+    }
+    if (!com.example.domain.LeaveRecordPolicy.canModifyLeave(
+        leave = leave,
+        role = role,
+        roleAccess = access,
+        today = today,
+        proposedStartDate = startDate
+      )
+    ) {
+      _actionStatus.value = "Only SSE or Admin can modify leaves in back dates."
       return
     }
     if (endDate.isBefore(startDate)) {
@@ -1995,14 +2050,28 @@ class RosterViewModel(
   fun deleteLeave(leaveId: String) {
     val existing = ((leavesState.value as? UiState.Success)?.data ?: emptyList())
       .firstOrNull { it.id == leaveId }
+    if (existing == null) {
+      _actionStatus.value = "Leave record not found."
+      return
+    }
     val access = currentAccess()
-    val canDelete = access.canManageLeaves ||
-      (access.canApplyLeaveOnly &&
-        existing != null &&
-        existing.statusEnum == LeaveStatus.PENDING &&
-        existing.appliedByUid == _actorUid.value)
+    val role = _userRole.value
+    val linkedStaffId = currentUserProfile.value?.staffId?.trim().orEmpty()
+    val today = LocalDate.now()
+    val canDelete = com.example.domain.LeaveRecordPolicy.canDeleteOrCancelLeave(
+      leave = existing,
+      role = role,
+      roleAccess = access,
+      actorUid = _actorUid.value,
+      linkedStaffId = linkedStaffId,
+      today = today
+    )
     if (!canDelete) {
-      _actionStatus.value = "Full Control on Leave & Rest is required to remove approved or other users' leave records."
+      _actionStatus.value = if (com.example.domain.LeaveRecordPolicy.isBackDated(existing, today)) {
+        "Only SSE or Admin can modify or cancel leaves in back dates."
+      } else {
+        "You can only delete your own unsanctioned or upcoming leave requests."
+      }
       return
     }
     viewModelScope.launch {
@@ -2529,6 +2598,191 @@ class RosterViewModel(
         throw e
       } catch (e: Exception) {
         _actionStatus.value = "Failed to delete rake: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun saveRakePosition(
+    date: LocalDate,
+    session: RakePositionSession,
+    selections: Map<String, String>,
+    remarks: String
+  ) {
+    if (!currentAccess().canEditRakes) {
+      _actionStatus.value = "Edit or Full Control on Rake Manager is required to update Rake Position."
+      return
+    }
+    val dateStr = date.toString()
+    val docId = RakePositionEngine.documentId(date, session)
+    val existingRecord = rakePositionsState.value.firstOrNull {
+      it.id == docId || (it.date == dateStr && it.sessionEnum == session)
+    }
+    val (cleanPositions, cleanLabels) = RakePositionEngine.sanitizeAndDeduplicate(
+      rawSelections = selections,
+      allRakes = rakesState.value,
+      existingLabels = existingRecord?.positionLabels ?: emptyMap(),
+      session = session
+    )
+    val cleanRemarks = remarks.trim().take(300)
+    val record = RakePositionRecord(
+      id = docId,
+      userId = depotId,
+      date = dateStr,
+      session = session.name,
+      positions = cleanPositions,
+      positionLabels = cleanLabels,
+      remarks = cleanRemarks
+    )
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.saveRakePosition(
+            record = record,
+            existingDocPresent = existingRecord != null,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        _actionStatus.value = "Saved ${session.label} Rake Position for $dateStr (${cleanPositions.size} assigned)."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to save rake position: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  private fun currentLinkedStaff(): StaffMember? {
+    val linkedId = currentUserProfile.value?.staffId?.trim().orEmpty()
+    if (linkedId.isBlank()) return null
+    val staff = (staffState.value as? UiState.Success)?.data ?: return null
+    return staff.firstOrNull { it.id == linkedId }
+  }
+
+  fun logOnlineDefect(
+    rake: RakeFormation,
+    coach: RakeCoach,
+    description: String,
+    severity: DefectSeverity
+  ) {
+    val access = currentAccess()
+    val linkedStaff = currentLinkedStaff()
+    if (!OnlineDefectEngine.canLogOnlineDefects(access, linkedStaff)) {
+      _actionStatus.value = "Only Station Duty Staff and Shift Incharge or above roles can log online defects."
+      return
+    }
+    val cleanDescription = description.trim()
+    if (cleanDescription.length < 2) {
+      _actionStatus.value = "Please enter at least 2 characters describing the defect."
+      return
+    }
+    val todayStr = LocalDate.now().toString()
+    val reporterName = _actorName.value.trim().ifBlank {
+      linkedStaff?.name ?: _userRole.value.label
+    }
+    val reporterRole = if (access.canLogDefects) {
+      _userRole.value.label
+    } else {
+      "Station Duty Staff"
+    }
+    val record = OnlineDefectRecord(
+      userId = depotId,
+      date = todayStr,
+      rakeId = rake.id.ifBlank { rake.rakeName },
+      rakeName = rake.rakeName.trim().take(80),
+      rakeCategory = rake.categoryEnum.name,
+      coachNumber = coach.coachNumber.trim().take(24),
+      coachRole = coach.coachRoleEnum.code,
+      coachPosition = coach.position.coerceIn(1L, 32L),
+      coachEndTag = coach.endTag.trim().take(16),
+      defectDescription = cleanDescription.take(600),
+      severity = severity.name,
+      status = DefectStatus.OPEN.name,
+      reportedByUid = _actorUid.value,
+      reportedByName = reporterName.take(100),
+      reportedByRole = reporterRole.take(40)
+    )
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.addOnlineDefect(record)
+        }
+        _actionStatus.value = "Logged ${severity.label.lowercase()} defect on ${rake.rakeName} · Coach ${coach.coachNumber}."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to log defect: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun resolveOrReopenOnlineDefect(
+    defect: OnlineDefectRecord,
+    resolve: Boolean,
+    resolutionNotes: String = ""
+  ) {
+    val access = currentAccess()
+    val linkedStaff = currentLinkedStaff()
+    if (!OnlineDefectEngine.canUpdateDefect(defect, _actorUid.value, access, linkedStaff)) {
+      _actionStatus.value = "You do not have permission to update this defect."
+      return
+    }
+    val nextStatus = if (resolve) DefectStatus.RESOLVED else DefectStatus.OPEN
+    val resolverName = _actorName.value.trim().ifBlank { _userRole.value.label }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.updateOnlineDefect(
+            defectId = defect.id,
+            defectDescription = defect.defectDescription,
+            severity = defect.severityEnum,
+            status = nextStatus,
+            resolvedByUid = if (resolve) _actorUid.value else "",
+            resolvedByName = if (resolve) resolverName else "",
+            resolutionNotes = if (resolve) resolutionNotes.trim().take(400) else ""
+          )
+        }
+        _actionStatus.value = if (resolve) {
+          "Marked defect on Coach ${defect.coachNumber} as Resolved."
+        } else {
+          "Reopened defect on Coach ${defect.coachNumber}."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to update defect: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun deleteOnlineDefect(defect: OnlineDefectRecord) {
+    if (!OnlineDefectEngine.canDeleteDefect(currentAccess())) {
+      _actionStatus.value = "Shift Incharge or above Full Control is required to delete defect records."
+      return
+    }
+    if (defect.id.isBlank()) return
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.deleteOnlineDefect(defect.id)
+        }
+        _actionStatus.value = "Deleted defect record on Coach ${defect.coachNumber}."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to delete defect: ${e.localizedMessage ?: "Error"}"
       } finally {
         _isBusy.value = false
       }

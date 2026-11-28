@@ -98,6 +98,8 @@ fun LeaveEditDialog(
   existingLeaves: List<LeaveRecord>,
   assignments: List<ShiftSlotAssignment>,
   isBusy: Boolean,
+  canEditBackDates: Boolean = true,
+  today: LocalDate = LocalDate.now(),
   onDismiss: () -> Unit,
   onSave: (
     leaveType: LeaveType,
@@ -118,6 +120,8 @@ fun LeaveEditDialog(
 
   val startStr = startDate.toString()
   val endStr = endDate.toString()
+  val isBackDateRestricted = !canEditBackDates &&
+    (leave.startDate < today.toString() || startDate.isBefore(today))
   val dayCount = remember(startDate, endDate) {
     ChronoUnit.DAYS.between(startDate, endDate).coerceAtLeast(0L) + 1L
   }
@@ -395,10 +399,32 @@ fun LeaveEditDialog(
             .fillMaxWidth()
             .testTag("edit_leave_notes_input")
         )
+        if (isBackDateRestricted) {
+          Surface(
+            color = SignalCrimsonContainer,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("edit_leave_backdate_warning")
+          ) {
+            Row(
+              modifier = Modifier.padding(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Icon(Icons.Default.Warning, contentDescription = null, tint = SignalCrimson)
+              Text(
+                text = "Only SSE or Admin can modify leaves in back dates.",
+                style = MaterialTheme.typography.bodySmall,
+                color = SignalCrimsonOnContainer
+              )
+            }
+          }
+        }
       }
     },
     confirmButton = {
-      val canSave = overlappingOtherLeave == null && !isBusy
+      val canSave = overlappingOtherLeave == null && !isBackDateRestricted && !isBusy
       Button(
         onClick = {
           onSave(

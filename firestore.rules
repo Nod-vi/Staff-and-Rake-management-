@@ -55,13 +55,13 @@ service cloud.firestore {
             : 'FULL_CONTROL'
           )
         : role == 'JE' ? (
-            menu == 'RAKES' ? 'FULL_CONTROL'
+            menu in ['RAKES', 'DEFECTS'] ? 'FULL_CONTROL'
             : menu in ['SCHEDULE', 'DUTIES', 'LEAVE', 'PERMISSIONS'] ? 'EDIT_WITH_APPROVAL'
             : menu == 'USERS' ? 'NONE'
             : 'READ_ONLY'
           )
         : role == 'SHIFT_INCHARGE' ? (
-            menu in ['DASHBOARD', 'PERMISSIONS', 'RAKES'] ? 'FULL_CONTROL'
+            menu in ['DASHBOARD', 'PERMISSIONS', 'RAKES', 'DEFECTS'] ? 'FULL_CONTROL'
             : menu == 'DUTIES' ? 'EDIT_WITH_APPROVAL'
             : menu == 'USERS' ? 'NONE'
             : 'READ_ONLY'
@@ -109,6 +109,24 @@ service cloud.firestore {
       return callerMenuLevel(menu) in ['READ_ONLY', 'EDIT_WITH_APPROVAL', 'FULL_CONTROL'];
     }
 
+    function isStationDutyStaff(uid) {
+      let staffId = userLinkedStaffId(uid);
+      let sp = /databases/$(database)/documents/depots/ppio_main/staff/$(staffId);
+      return staffId != '' && exists(sp) && get(sp).data.get('stationDuty', false) == true;
+    }
+
+    function canLogOnlineDefects() {
+      return hasEditOrFullControl('DEFECTS') ||
+             (isSignedIn() && isStationDutyStaff(request.auth.uid));
+    }
+
+    function canUpdateOnlineDefect() {
+      let lvl = callerMenuLevel('DEFECTS');
+      return lvl == 'FULL_CONTROL' ||
+             (existing().reportedByUid == request.auth.uid &&
+              (lvl == 'EDIT_WITH_APPROVAL' || (isSignedIn() && isStationDutyStaff(request.auth.uid))));
+    }
+
     function isValidRoleMenuAccess(accessMap) {
       return accessMap is map &&
              accessMap.keys().hasOnly(['SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE', 'STOREMATE', 'TECHNICIAN']);
@@ -144,6 +162,23 @@ service cloud.firestore {
              (lvl == 'EDIT_WITH_APPROVAL' && existing().status == 'PENDING' && existing().submittedByUid == request.auth.uid);
     }
 
+    function pad2(n) {
+      return n < 10 ? ('0' + string(n)) : string(n);
+    }
+
+    // Indian Railways depot date in IST (UTC+05:30) for back-date & upcoming leave checks
+    function serverDateIso() {
+      let t = request.time + duration.value(330, 'm');
+      return string(t.year()) + '-' + pad2(t.month()) + '-' + pad2(t.day());
+    }
+
+    function isOwnLeaveRecord(data) {
+      return isSignedIn() && (
+        (('appliedByUid' in data) && data.appliedByUid == request.auth.uid) ||
+        (userLinkedStaffId(request.auth.uid) != '' && data.staffId == userLinkedStaffId(request.auth.uid))
+      );
+    }
+
     function canCreateLeaveDoc() {
       let lvl = callerMenuLevel('LEAVE');
       return lvl == 'FULL_CONTROL' ||
@@ -154,9 +189,28 @@ service cloud.firestore {
     }
 
     function canDeleteLeaveDoc() {
-      let lvl = callerMenuLevel('LEAVE');
-      return lvl == 'FULL_CONTROL' ||
-             (lvl == 'EDIT_WITH_APPROVAL' && existing().status == 'PENDING' && existing().appliedByUid == request.auth.uid);
+      let role = callerRole();
+      let lvl = role == '' ? 'NONE' : resolvedRoleMenuLevel(role, 'LEAVE');
+      let todayStr = serverDateIso();
+      let isBackDated = existing().startDate < todayStr;
+      let isUpcoming = existing().startDate > todayStr;
+      let isNotSanctioned = !('status' in existing()) || existing().status != 'APPROVED';
+      return isBackDated
+        ? (lvl == 'FULL_CONTROL' && role in ['ADMIN', 'SSE'])
+        : (
+            lvl == 'FULL_CONTROL' ||
+            (lvl == 'EDIT_WITH_APPROVAL' &&
+             isOwnLeaveRecord(existing()) &&
+             (isNotSanctioned || isUpcoming))
+          );
+    }
+
+    function canUpdateLeaveDoc() {
+      let role = callerRole();
+      let lvl = role == '' ? 'NONE' : resolvedRoleMenuLevel(role, 'LEAVE');
+      let todayStr = serverDateIso();
+      let touchesBackDate = existing().startDate < todayStr || incoming().startDate < todayStr;
+      return lvl == 'FULL_CONTROL' && (!touchesBackDate || role in ['ADMIN', 'SSE']);
     }
 
     function canManageTargetUserRole(isExistingAdmin, isIncomingAdmin) {
@@ -485,6 +539,61 @@ service cloud.firestore {
              data.publishedByName is string && data.publishedByName.size() >= 1 && data.publishedByName.size() <= 100;
     }
 
+    function isValidRakePositionId(positionId) {
+      return positionId is string &&
+             positionId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}_(MORNING|EVENING)$');
+    }
+
+    function isValidRakePosition(data, depotId, positionId) {
+      let allowedKeys = data.session == 'EVENING'
+        ? ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12']
+        : ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12',
+           'TRAIN_67785', 'TRAIN_17694', 'TRAIN_67776', 'SC_MEMU', 'DKJ_MEMU', 'BPQ_MEMU'];
+      return data.userId is string && data.userId == depotId &&
+             isValidDateString(data.date) &&
+             data.session in ['MORNING', 'EVENING'] &&
+             positionId == data.date + '_' + data.session &&
+             data.positions is map &&
+             data.positions.size() <= allowedKeys.size() &&
+             data.positions.keys().hasOnly(allowedKeys) &&
+             data.positionLabels is map &&
+             data.positionLabels.size() <= allowedKeys.size() &&
+             data.positionLabels.keys().hasOnly(allowedKeys) &&
+             data.remarks is string && data.remarks.size() <= 300 &&
+             data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
+             data.updatedByName is string && data.updatedByName.size() <= 100;
+    }
+
+    function isValidOnlineDefect(data, depotId) {
+      return data.userId == depotId &&
+             isValidDateString(data.date) &&
+             data.rakeId is string && data.rakeId.size() >= 1 && data.rakeId.size() <= 128 &&
+             data.rakeName is string && data.rakeName.size() >= 1 && data.rakeName.size() <= 80 &&
+             data.rakeCategory is string && data.rakeCategory.size() <= 40 &&
+             data.coachNumber is string && data.coachNumber.size() >= 1 && data.coachNumber.size() <= 30 &&
+             data.coachRole is string && data.coachRole.size() <= 20 &&
+             data.coachPosition is int && data.coachPosition >= 0 && data.coachPosition <= 24 &&
+             data.coachEndTag is string && data.coachEndTag.size() <= 20 &&
+             data.defectDescription is string && data.defectDescription.size() >= 2 && data.defectDescription.size() <= 600 &&
+             data.severity in ['MINOR', 'MAJOR', 'CRITICAL'] &&
+             data.status in ['OPEN', 'RESOLVED'] &&
+             data.reportedByUid is string && data.reportedByUid.size() >= 1 && data.reportedByUid.size() <= 128 &&
+             data.reportedByName is string && data.reportedByName.size() >= 1 && data.reportedByName.size() <= 100 &&
+             data.reportedByRole is string && data.reportedByRole.size() <= 40 &&
+             data.resolvedByUid is string && data.resolvedByUid.size() <= 128 &&
+             data.resolvedByName is string && data.resolvedByName.size() <= 100 &&
+             data.resolutionNotes is string && data.resolutionNotes.size() <= 400;
+    }
+
+    function isValidOnlineDefectUpdate(data) {
+      return data.defectDescription is string && data.defectDescription.size() >= 2 && data.defectDescription.size() <= 600 &&
+             data.severity in ['MINOR', 'MAJOR', 'CRITICAL'] &&
+             data.status in ['OPEN', 'RESOLVED'] &&
+             data.resolvedByUid is string && data.resolvedByUid.size() <= 128 &&
+             data.resolvedByName is string && data.resolvedByName.size() <= 100 &&
+             data.resolutionNotes is string && data.resolutionNotes.size() <= 400;
+    }
+
     match /depots/{depotId} {
       match /staff/{staffId} {
         allow list: if isSignedIn() && isSharedDepot(depotId);
@@ -595,7 +704,7 @@ service cloud.firestore {
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidLeaveRecord(incoming(), depotId) &&
                          canCreateLeaveDoc();
-        allow update: if hasFullControl('LEAVE') &&
+        allow update: if canUpdateLeaveDoc() &&
                          isSharedDepot(depotId) &&
                          isValidId(leaveId) &&
                          isValidLeaveRecord(incoming(), depotId) &&
@@ -871,6 +980,57 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['latestVersionCode', 'latestVersionName', 'minSupportedVersionCode', 'mandatory', 'downloadUrl', 'releaseNotes', 'sha256Checksum', 'publishedByUid', 'publishedByName', 'updatedAt']);
+      }
+
+      match /rakePositions/{positionId} {
+        // Viewable by all signed-in depot staff in Dashboard; editable by roles with RAKES edit/full control
+        allow list: if isSignedIn() && isSharedDepot(depotId);
+        allow get: if isSignedIn() && isSharedDepot(depotId) && isValidRakePositionId(positionId);
+        allow delete: if hasFullControl('RAKES') && isSharedDepot(depotId) && isValidRakePositionId(positionId);
+        allow create: if hasEditOrFullControl('RAKES') &&
+                         isSharedDepot(depotId) &&
+                         isValidRakePositionId(positionId) &&
+                         incoming().keys().hasAll(['userId', 'date', 'session', 'positions', 'positionLabels', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'date', 'session', 'positions', 'positionLabels', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidRakePosition(incoming(), depotId, positionId);
+        allow update: if hasEditOrFullControl('RAKES') &&
+                         isSharedDepot(depotId) &&
+                         isValidRakePositionId(positionId) &&
+                         isValidRakePosition(incoming(), depotId, positionId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().date == existing().date &&
+                         incoming().session == existing().session &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['positions', 'positionLabels', 'remarks', 'updatedByUid', 'updatedByName', 'updatedAt']);
+      }
+
+      match /onlineDefects/{defectId} {
+        // Readable by all signed-in depot staff; creatable by Station Duty Staff and Shift Incharge & above roles
+        allow list: if isSignedIn() && isSharedDepot(depotId);
+        allow get: if isSignedIn() && isSharedDepot(depotId) && isValidId(defectId);
+        allow delete: if hasFullControl('DEFECTS') && isSharedDepot(depotId) && isValidId(defectId);
+        allow create: if canLogOnlineDefects() &&
+                         isSharedDepot(depotId) &&
+                         isValidId(defectId) &&
+                         incoming().keys().hasAll(['userId', 'date', 'rakeId', 'rakeName', 'rakeCategory', 'coachNumber', 'coachRole', 'coachPosition', 'coachEndTag', 'defectDescription', 'severity', 'status', 'reportedByUid', 'reportedByName', 'reportedByRole', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'date', 'rakeId', 'rakeName', 'rakeCategory', 'coachNumber', 'coachRole', 'coachPosition', 'coachEndTag', 'defectDescription', 'severity', 'status', 'reportedByUid', 'reportedByName', 'reportedByRole', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'createdAt', 'updatedAt']) &&
+                         incoming().reportedByUid == request.auth.uid &&
+                         incoming().status == 'OPEN' &&
+                         incoming().resolvedByUid == '' &&
+                         incoming().resolvedByName == '' &&
+                         incoming().resolutionNotes == '' &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidOnlineDefect(incoming(), depotId);
+        allow update: if isSharedDepot(depotId) &&
+                         isValidId(defectId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['defectDescription', 'severity', 'status', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'updatedAt']) &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidOnlineDefectUpdate(incoming()) &&
+                         canUpdateOnlineDefect();
       }
     }
   }

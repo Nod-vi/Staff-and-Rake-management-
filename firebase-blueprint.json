@@ -354,6 +354,52 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["latestVersionCode", "latestVersionName", "minSupportedVersionCode", "mandatory", "downloadUrl", "releaseNotes", "sha256Checksum", "publishedByUid", "publishedByName", "createdAt", "updatedAt"]
+    },
+    "RakePositionRecord": {
+      "title": "RakePositionRecord",
+      "description": "Morning or Evening depot rake position snapshot mapping R1..R12 (EMU) and 67785/17694/67776/SC MEMU/DKJ MEMU/BPQ MEMU (MEMU) to unique rakes",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Depot workspace ID (ppio_main)" },
+        "date": { "type": "string", "description": "ISO local date YYYY-MM-DD" },
+        "session": { "type": "string", "enum": ["MORNING", "EVENING"], "description": "Morning or Evening update session" },
+        "positions": { "type": "object", "description": "Map of canonical tag key (R1..R12, TRAIN_67785, TRAIN_17694, TRAIN_67776, SC_MEMU, DKJ_MEMU, BPQ_MEMU) to unique RakeFormation ID" },
+        "positionLabels": { "type": "object", "description": "Map of canonical tag key to display rake name snapshot" },
+        "remarks": { "type": "string", "description": "Optional morning/evening operational remarks" },
+        "updatedByUid": { "type": "string", "description": "UID of last editor" },
+        "updatedByName": { "type": "string", "description": "Display name of last editor" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "session", "positions", "positionLabels", "remarks", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "OnlineDefectRecord": {
+      "title": "OnlineDefectRecord",
+      "description": "Rake & coach online defect logged by Station Duty Staff, Shift Incharge, JE, SSE, Supervisor, or Admin",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Depot workspace ID (ppio_main)" },
+        "date": { "type": "string", "description": "ISO local date YYYY-MM-DD when the defect was logged" },
+        "rakeId": { "type": "string", "description": "RakeFormation document ID" },
+        "rakeName": { "type": "string", "description": "Rake display name snapshot" },
+        "rakeCategory": { "type": "string", "description": "Rake category enum name" },
+        "coachNumber": { "type": "string", "description": "Selected coach number from the rake formation" },
+        "coachRole": { "type": "string", "description": "Coach role code such as DTC, MC, TC, DMC" },
+        "coachPosition": { "type": "integer", "description": "1-based coach position in the rake formation" },
+        "coachEndTag": { "type": "string", "description": "Optional leading/trailing end tag" },
+        "defectDescription": { "type": "string", "description": "Detailed description of the online defect" },
+        "severity": { "type": "string", "enum": ["MINOR", "MAJOR", "CRITICAL"] },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED"] },
+        "reportedByUid": { "type": "string", "description": "Firebase Auth UID of reporter" },
+        "reportedByName": { "type": "string", "description": "Display name of reporter" },
+        "reportedByRole": { "type": "string", "description": "Role label of reporter" },
+        "resolvedByUid": { "type": "string", "description": "UID of staff who resolved the defect" },
+        "resolvedByName": { "type": "string", "description": "Display name of staff who resolved the defect" },
+        "resolutionNotes": { "type": "string", "description": "Optional action taken / resolution notes" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "rakeId", "rakeName", "rakeCategory", "coachNumber", "coachRole", "coachPosition", "coachEndTag", "defectDescription", "severity", "status", "reportedByUid", "reportedByName", "reportedByRole", "resolvedByUid", "resolvedByName", "resolutionNotes", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -420,6 +466,14 @@
     "/depots/{depotId}/appRelease/{releaseId}": {
       "schema": { "$ref": "#/entities/AppReleaseConfig" },
       "description": "Admin-managed live OTA app release config (latest) readable by all signed-in depot users"
+    },
+    "/depots/{depotId}/rakePositions/{positionId}": {
+      "schema": { "$ref": "#/entities/RakePositionRecord" },
+      "description": "Shared Morning and Evening rake position boards viewable by all signed-in depot staff and editable by roles with RAKES edit or full control"
+    },
+    "/depots/{depotId}/onlineDefects/{defectId}": {
+      "schema": { "$ref": "#/entities/OnlineDefectRecord" },
+      "description": "Shared online rake & coach defect logs readable by all signed-in depot staff and logged by Station Duty Staff and Shift Incharge & above roles"
     }
   }
 }

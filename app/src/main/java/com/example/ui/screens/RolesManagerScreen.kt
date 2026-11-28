@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dashboard
@@ -808,6 +809,7 @@ private fun iconForMenuItem(item: DepotMenuItem): ImageVector = when (item) {
   DepotMenuItem.LEAVE -> Icons.Filled.EventBusy
   DepotMenuItem.PERMISSIONS -> Icons.Filled.Schedule
   DepotMenuItem.RAKES -> Icons.Filled.Train
+  DepotMenuItem.DEFECTS -> Icons.Filled.Build
   DepotMenuItem.STAFF -> Icons.Filled.Groups
   DepotMenuItem.USERS -> Icons.Filled.ManageAccounts
   DepotMenuItem.AI -> Icons.Filled.AutoAwesome

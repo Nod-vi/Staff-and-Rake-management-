@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
@@ -60,6 +62,9 @@ import com.example.model.ImportantContact
 import com.example.model.LapUpdateStatus
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
+import com.example.model.RakeFormation
+import com.example.model.RakePositionRecord
+import com.example.model.RakePositionSession
 import com.example.model.ShiftSlotAssignment
 import com.example.model.ShiftType
 import com.example.model.StaffLeaveAccount
@@ -95,7 +100,8 @@ import java.time.temporal.TemporalAdjusters
 private enum class SupervisorDashboardMode(val label: String, val tag: String) {
   OVERVIEW("Overview", "dashboard_mode_analytics"),
   PERFORMANCE("Performance", "dashboard_mode_performance"),
-  WEEKLY_GRID("Weekly Grid", "dashboard_mode_weekly_calendar")
+  WEEKLY_GRID("Weekly Grid", "dashboard_mode_weekly_calendar"),
+  RAKE_POSITION("Rake Position", "dashboard_mode_rake_position")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -134,6 +140,9 @@ fun DashboardScreen(
   onOpenAppUpdatesManager: () -> Unit = {},
   publishedAppVersionLabel: String = "",
   rakesCount: Int = 0,
+  rakes: List<RakeFormation> = emptyList(),
+  rakePositions: List<RakePositionRecord> = emptyList(),
+  onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String) -> Unit = { _, _, _, _ -> },
   onOpenRakesTab: () -> Unit = {},
   dutyNotificationsEnabled: Boolean = true,
   dutyReminderLeadMinutes: Int = TechnicianDutyNotifier.DEFAULT_LEAD_MINUTES,
@@ -144,40 +153,66 @@ fun DashboardScreen(
   onSendTestDutyNotification: () -> Unit = {}
 ) {
   if (userRole == UserRole.SHIFT_INCHARGE) {
-    ShiftInchargeDashboardContent(
-      staffList = staffList,
-      assignments = assignments,
-      leaves = leaves,
-      dutyPermissions = dutyPermissions,
-      importantContacts = importantContacts,
-      onOpenPermissionsTab = onOpenPermissionsTab
-    )
+    var showRakePosition by rememberSaveable { mutableStateOf(false) }
+    RoleDashboardRakePositionShell(
+      primaryTabLabel = "Live Shift",
+      primaryTabTag = "dashboard_mode_live_shift",
+      showRakePosition = showRakePosition,
+      onSelectRakePosition = { showRakePosition = it },
+      rakes = rakes,
+      rakePositions = rakePositions,
+      canEditRakePosition = roleAccess.canEditRakes,
+      isBusy = isBusy,
+      onSaveRakePosition = onSaveRakePosition
+    ) {
+      ShiftInchargeDashboardContent(
+        staffList = staffList,
+        assignments = assignments,
+        leaves = leaves,
+        dutyPermissions = dutyPermissions,
+        importantContacts = importantContacts,
+        onOpenPermissionsTab = onOpenPermissionsTab
+      )
+    }
     return
   }
 
   if (userRole == UserRole.TECHNICIAN) {
-    TechnicianDashboardContent(
-      staffList = staffList,
-      assignments = assignments,
-      leaves = leaves,
-      leaveAccounts = leaveAccounts,
-      linkedStaffId = linkedStaffId,
+    var showRakePosition by rememberSaveable { mutableStateOf(false) }
+    RoleDashboardRakePositionShell(
+      primaryTabLabel = "My Dashboard",
+      primaryTabTag = "dashboard_mode_technician",
+      showRakePosition = showRakePosition,
+      onSelectRakePosition = { showRakePosition = it },
+      rakes = rakes,
+      rakePositions = rakePositions,
+      canEditRakePosition = roleAccess.canEditRakes,
       isBusy = isBusy,
-      onUpdateLapBalance = onUpdateLapBalance,
-      onOpenDutiesTab = onOpenDutiesTab,
-      onOpenLeaveTab = onOpenLeaveTab,
-      onApplyTrainingLeave = {
-        val me = staffList.firstOrNull { it.id == linkedStaffId.trim() }
-        if (me != null) onRelieveForTraining(me) else onOpenLeaveTab()
-      },
-      dutyNotificationsEnabled = dutyNotificationsEnabled,
-      dutyReminderLeadMinutes = dutyReminderLeadMinutes,
-      nextScheduledReminder = nextScheduledReminder,
-      onToggleDutyNotifications = onToggleDutyNotifications,
-      onSelectDutyReminderLeadMinutes = onSelectDutyReminderLeadMinutes,
-      onNotificationPermissionChanged = onNotificationPermissionChanged,
-      onSendTestDutyNotification = onSendTestDutyNotification
-    )
+      onSaveRakePosition = onSaveRakePosition
+    ) {
+      TechnicianDashboardContent(
+        staffList = staffList,
+        assignments = assignments,
+        leaves = leaves,
+        leaveAccounts = leaveAccounts,
+        linkedStaffId = linkedStaffId,
+        isBusy = isBusy,
+        onUpdateLapBalance = onUpdateLapBalance,
+        onOpenDutiesTab = onOpenDutiesTab,
+        onOpenLeaveTab = onOpenLeaveTab,
+        onApplyTrainingLeave = {
+          val me = staffList.firstOrNull { it.id == linkedStaffId.trim() }
+          if (me != null) onRelieveForTraining(me) else onOpenLeaveTab()
+        },
+        dutyNotificationsEnabled = dutyNotificationsEnabled,
+        dutyReminderLeadMinutes = dutyReminderLeadMinutes,
+        nextScheduledReminder = nextScheduledReminder,
+        onToggleDutyNotifications = onToggleDutyNotifications,
+        onSelectDutyReminderLeadMinutes = onSelectDutyReminderLeadMinutes,
+        onNotificationPermissionChanged = onNotificationPermissionChanged,
+        onSendTestDutyNotification = onSendTestDutyNotification
+      )
+    }
     return
   }
 
@@ -187,7 +222,11 @@ fun DashboardScreen(
     if (isSupervisorOrAdmin) {
       SupervisorDashboardMode.entries.toList()
     } else {
-      listOf(SupervisorDashboardMode.OVERVIEW, SupervisorDashboardMode.WEEKLY_GRID)
+      listOf(
+        SupervisorDashboardMode.OVERVIEW,
+        SupervisorDashboardMode.WEEKLY_GRID,
+        SupervisorDashboardMode.RAKE_POSITION
+      )
     }
   }
   var activeMode by rememberSaveable { mutableStateOf(SupervisorDashboardMode.OVERVIEW) }
@@ -306,9 +345,11 @@ fun DashboardScreen(
       topColor = GlassSurfaceBright,
       bottomColor = GlassSurfaceMid
     ) {
+      val useScrollableTabs = availableModes.size > 3
       Row(
         modifier = Modifier
           .fillMaxWidth()
+          .let { if (useScrollableTabs) it.horizontalScroll(rememberScrollState()) else it }
           .padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -326,10 +367,10 @@ fun DashboardScreen(
                 borderWidth = 1.dp
               )
             })
-              .weight(1f)
+              .let { if (useScrollableTabs) it.widthIn(min = 96.dp) else it.weight(1f) }
               .heightIn(min = 48.dp)
               .clickable { activeMode = mode }
-              .padding(horizontal = 8.dp, vertical = 10.dp)
+              .padding(horizontal = if (useScrollableTabs) 14.dp else 8.dp, vertical = 10.dp)
               .testTag(mode.tag),
             contentAlignment = Alignment.Center
           ) {
@@ -339,7 +380,8 @@ fun DashboardScreen(
               fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
               color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
               textAlign = TextAlign.Center,
-              maxLines = 2
+              maxLines = if (useScrollableTabs) 1 else 2,
+              overflow = TextOverflow.Ellipsis
             )
           }
         }
@@ -347,6 +389,17 @@ fun DashboardScreen(
     }
 
     when (effectiveMode) {
+      SupervisorDashboardMode.RAKE_POSITION -> {
+        RakePositionTabContent(
+          rakes = rakes,
+          rakePositions = rakePositions,
+          canEdit = roleAccess.canEditRakes,
+          isBusy = isBusy,
+          onSaveRakePosition = onSaveRakePosition,
+          modifier = Modifier.weight(1f)
+        )
+      }
+
       SupervisorDashboardMode.WEEKLY_GRID -> {
         WeeklyRosterCalendarGrid(
           selectedDate = selectedDate,
@@ -906,3 +959,96 @@ private fun KpiCard(
     }
   }
 }
+
+@Composable
+private fun RoleDashboardRakePositionShell(
+  primaryTabLabel: String,
+  primaryTabTag: String,
+  showRakePosition: Boolean,
+  onSelectRakePosition: (Boolean) -> Unit,
+  rakes: List<RakeFormation>,
+  rakePositions: List<RakePositionRecord>,
+  canEditRakePosition: Boolean,
+  isBusy: Boolean,
+  onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String) -> Unit,
+  primaryContent: @Composable () -> Unit
+) {
+  Column(
+    modifier = Modifier.fillMaxSize(),
+    horizontalAlignment = Alignment.CenterHorizontally
+  ) {
+    GlassTile(
+      modifier = Modifier
+        .fillMaxWidth()
+        .widthIn(max = 780.dp)
+        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+      shape = RoundedCornerShape(18.dp),
+      topColor = GlassSurfaceBright,
+      bottomColor = GlassSurfaceMid
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        val tabs = listOf(
+          Triple(primaryTabLabel, primaryTabTag, false),
+          Triple("Rake Position", "dashboard_mode_rake_position", true)
+        )
+        tabs.forEach { (label, tag, isRakePos) ->
+          val selected = showRakePosition == isRakePos
+          Box(
+            modifier = (if (selected) {
+              Modifier.liquidGlassAccent(shape = RoundedCornerShape(14.dp))
+            } else {
+              Modifier.liquidGlassSurface(
+                shape = RoundedCornerShape(14.dp),
+                topColor = GlassSurfaceBright,
+                bottomColor = GlassSurfaceSoft,
+                borderWidth = 1.dp
+              )
+            })
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .clickable { onSelectRakePosition(isRakePos) }
+              .padding(horizontal = 8.dp, vertical = 10.dp)
+              .testTag(tag),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(
+              text = label,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+              color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+      }
+    }
+
+    if (showRakePosition) {
+      RakePositionTabContent(
+        rakes = rakes,
+        rakePositions = rakePositions,
+        canEdit = canEditRakePosition,
+        isBusy = isBusy,
+        onSaveRakePosition = onSaveRakePosition,
+        modifier = Modifier.weight(1f)
+      )
+    } else {
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+      ) {
+        primaryContent()
+      }
+    }
+  }
+}
+

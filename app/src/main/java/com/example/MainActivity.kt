@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -47,10 +49,13 @@ import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Lock
@@ -63,6 +68,7 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.EventBusy
@@ -88,6 +94,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -104,10 +111,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -155,6 +164,7 @@ import com.example.ui.screens.ChangePasswordDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.LeaveAndRestScreen
 import com.example.ui.screens.MandatoryUpdateGateScreen
+import com.example.ui.screens.OnlineDefectsScreen
 import com.example.ui.screens.OptionalUpdateBanner
 import com.example.ui.screens.PermissionManagerScreen
 import com.example.ui.screens.RakeManagerScreen
@@ -174,6 +184,7 @@ import com.example.ui.theme.GlassBackdrop
 import com.example.ui.theme.GlassIconOrb
 import com.example.ui.theme.GlassPillBadge
 import com.example.ui.theme.GlassPopupSurface
+import com.example.ui.theme.GlassRimHighlight
 import com.example.ui.theme.GlassSurfaceBright
 import com.example.ui.theme.GlassSurfaceMid
 import com.example.ui.theme.GlassSurfaceSoft
@@ -210,6 +221,7 @@ private enum class DepotTab(
   PERMISSIONS("Permit", Icons.Filled.Schedule, Icons.Outlined.Schedule, "nav_permissions"),
   STAFF("Staff", Icons.Filled.Badge, Icons.Outlined.Badge, "nav_staff"),
   RAKES("Rakes", Icons.Filled.Train, Icons.Outlined.Train, "nav_rakes"),
+  DEFECTS("Defects", Icons.Filled.Build, Icons.Outlined.Build, "nav_defects"),
   USERS("Users", Icons.Filled.ManageAccounts, Icons.Outlined.ManageAccounts, "nav_users"),
   ROLES("Roles", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "nav_roles"),
   DASHBOARD("Report", Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_dashboard"),
@@ -584,6 +596,8 @@ private fun PpioRosterShell(
   val dutyPermissions by rosterViewModel.dutyPermissionsState.collectAsStateWithLifecycle()
   val importantContacts by rosterViewModel.importantContactsState.collectAsStateWithLifecycle()
   val rakes by rosterViewModel.rakesState.collectAsStateWithLifecycle()
+  val rakePositions by rosterViewModel.rakePositionsState.collectAsStateWithLifecycle()
+  val onlineDefects by rosterViewModel.onlineDefectsState.collectAsStateWithLifecycle()
   val stagedDraftsByDate by rosterViewModel.stagedDraftsByDate.collectAsStateWithLifecycle()
   val isBusy by rosterViewModel.isBusy.collectAsStateWithLifecycle()
   val cacheSyncState by rosterViewModel.cacheSyncState.collectAsStateWithLifecycle()
@@ -640,6 +654,7 @@ private fun PpioRosterShell(
         DepotTab.DASHBOARD,
         DepotTab.PERMISSIONS,
         DepotTab.RAKES,
+        DepotTab.DEFECTS,
         DepotTab.SCHEDULE,
         DepotTab.DUTIES,
         DepotTab.LEAVE,
@@ -654,6 +669,7 @@ private fun PpioRosterShell(
         DepotTab.LEAVE,
         DepotTab.PERMISSIONS,
         DepotTab.RAKES,
+        DepotTab.DEFECTS,
         DepotTab.STAFF,
         DepotTab.USERS,
         DepotTab.ROLES,
@@ -666,6 +682,7 @@ private fun PpioRosterShell(
         DepotTab.LEAVE,
         DepotTab.PERMISSIONS,
         DepotTab.RAKES,
+        DepotTab.DEFECTS,
         DepotTab.STAFF,
         DepotTab.USERS,
         DepotTab.AI
@@ -679,6 +696,7 @@ private fun PpioRosterShell(
         DepotTab.LEAVE -> resolvedRoleAccess.canViewLeave
         DepotTab.PERMISSIONS -> resolvedRoleAccess.canViewPermissions
         DepotTab.RAKES -> resolvedRoleAccess.canViewRakes
+        DepotTab.DEFECTS -> resolvedRoleAccess.canViewDefects
         DepotTab.STAFF -> resolvedRoleAccess.canViewStaff
         DepotTab.USERS -> resolvedRoleAccess.canViewUsers
         DepotTab.ROLES -> resolvedRoleAccess.canAccessRolesManager
@@ -896,9 +914,12 @@ private fun PpioRosterShell(
         ),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
+          val isOfflineRoleSwitchEnabled = sessionUser.isOfflineTestMode && !isCloudMode
           if (isCompactHeight) {
             CompactLandscapeTopBar(
               activeRole = activeRole,
+              isOfflineRoleSwitchEnabled = isOfflineRoleSwitchEnabled,
+              onSelectOfflineRole = rosterViewModel::switchOfflineTestRole,
               subtitleLine = compactSubtitleLine,
               subtitleColor = subtitleColor,
               insets = safeSystemInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -956,15 +977,14 @@ private fun PpioRosterShell(
                       Text(
                         text = "PPIO ROSTER",
                         style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1
+                        maxLines = 1,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                       )
-                      val (badgeTint, badgeInk, badgeBorder) = roleBadgeStyle(activeRole)
-                      GlassPillBadge(
-                        text = activeRole.label.uppercase(),
-                        tintColor = badgeTint,
-                        textColor = badgeInk,
-                        borderColor = badgeBorder,
-                        modifier = Modifier.testTag("active_role_badge")
+                      ActiveRoleBadgeControl(
+                        activeRole = activeRole,
+                        isOfflineRoleSwitchEnabled = isOfflineRoleSwitchEnabled,
+                        onSelectOfflineRole = rosterViewModel::switchOfflineTestRole,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                       )
                     }
                     Text(
@@ -1212,6 +1232,23 @@ private fun PpioRosterShell(
                     onDeleteRake = rosterViewModel::deleteRakeFormation,
                     onNotifyMessage = rosterViewModel::postStatusMessage
                   )
+                  DepotTab.DEFECTS -> {
+                    val linkedStaffMember = currentUserProfile?.staffId?.takeIf { it.isNotBlank() }?.let { sid ->
+                      staffList.firstOrNull { it.id == sid }
+                    }
+                    OnlineDefectsScreen(
+                      rakes = rakes,
+                      defects = onlineDefects,
+                      roleAccess = resolvedRoleAccess,
+                      linkedStaff = linkedStaffMember,
+                      currentActorUid = displayedActorUid,
+                      isBusy = isBusy,
+                      onLogDefect = rosterViewModel::logOnlineDefect,
+                      onResolveOrReopenDefect = rosterViewModel::resolveOrReopenOnlineDefect,
+                      onDeleteDefect = rosterViewModel::deleteOnlineDefect,
+                      onNotifyMessage = rosterViewModel::postStatusMessage
+                    )
+                  }
                   DepotTab.USERS -> UsersScreen(
                     userProfiles = allUserProfiles,
                     staffList = staffList,
@@ -1302,6 +1339,9 @@ private fun PpioRosterShell(
                       ""
                     },
                     rakesCount = rakes.size,
+                    rakes = rakes,
+                    rakePositions = rakePositions,
+                    onSaveRakePosition = rosterViewModel::saveRakePosition,
                     onOpenRakesTab = { if (resolvedRoleAccess.canViewRakes) currentTab = DepotTab.RAKES },
                     dutyNotificationsEnabled = dutyNotificationsEnabled,
                     dutyReminderLeadMinutes = dutyReminderLeadMinutes,
@@ -1504,8 +1544,152 @@ private fun dashboardTabLabel(tab: DepotTab, role: UserRole): String = when {
 }
 
 @Composable
+private fun ActiveRoleBadgeControl(
+  activeRole: UserRole,
+  isOfflineRoleSwitchEnabled: Boolean,
+  onSelectOfflineRole: (UserRole) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val (badgeTint, badgeInk, badgeBorder) = roleBadgeStyle(activeRole)
+  if (!isOfflineRoleSwitchEnabled) {
+    GlassPillBadge(
+      text = activeRole.label.uppercase(),
+      tintColor = badgeTint,
+      textColor = badgeInk,
+      borderColor = badgeBorder,
+      modifier = modifier.testTag("active_role_badge")
+    )
+    return
+  }
+
+  var expanded by remember { mutableStateOf(false) }
+  val pillBorder = remember(badgeBorder) {
+    Brush.linearGradient(listOf(GlassRimHighlight, badgeBorder.copy(alpha = 0.65f)))
+  }
+
+  Box(
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .clip(RoundedCornerShape(16.dp))
+      .clickable(
+        role = Role.DropdownList,
+        onClickLabel = "Switch offline test role",
+        onClick = { expanded = true }
+      )
+      .testTag("active_role_badge"),
+    contentAlignment = Alignment.Center
+  ) {
+    Row(
+      modifier = Modifier
+        .liquidGlassSurface(
+          shape = RoundedCornerShape(16.dp),
+          topColor = GlassSurfaceBright.copy(alpha = 0.80f),
+          bottomColor = GlassSurfaceSoft,
+          tintColor = badgeTint,
+          elevation = 0.dp,
+          borderWidth = 1.dp,
+          borderBrush = pillBorder
+        )
+        .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+      Text(
+        text = activeRole.label.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = badgeInk,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+      Icon(
+        imageVector = Icons.Filled.ArrowDropDown,
+        contentDescription = "Switch offline test role",
+        tint = badgeInk,
+        modifier = Modifier.size(16.dp)
+      )
+    }
+
+    DropdownMenu(
+      expanded = expanded,
+      onDismissRequest = { expanded = false },
+      containerColor = GlassPopupSurface,
+      modifier = Modifier.testTag("offline_role_switcher_menu")
+    ) {
+      Column(
+        modifier = Modifier
+          .padding(horizontal = 16.dp, vertical = 10.dp)
+          .widthIn(min = 210.dp, max = 260.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+      ) {
+        Text(
+          text = "Offline Test Role",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+          text = "Local testing only · Not saved to server",
+          style = MaterialTheme.typography.labelSmall,
+          color = SafetyAmberOnContainer
+        )
+      }
+      HorizontalDivider()
+      UserRole.entries.forEach { role ->
+        val isSelected = role == activeRole
+        val (_, roleInk, roleAccent) = roleBadgeStyle(role)
+        DropdownMenuItem(
+          text = {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(10.dp)
+                  .clip(CircleShape)
+                  .background(roleAccent)
+              )
+              Text(
+                text = role.label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                color = if (isSelected) roleInk else MaterialTheme.colorScheme.onSurface
+              )
+            }
+          },
+          trailingIcon = if (isSelected) {
+            {
+              Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = "Selected role",
+                tint = roleAccent,
+                modifier = Modifier.size(18.dp)
+              )
+            }
+          } else {
+            null
+          },
+          onClick = {
+            expanded = false
+            if (role != activeRole) {
+              onSelectOfflineRole(role)
+            }
+          },
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("offline_role_option_${role.name}")
+        )
+      }
+    }
+  }
+}
+
+@Composable
 private fun CompactLandscapeTopBar(
   activeRole: UserRole,
+  isOfflineRoleSwitchEnabled: Boolean,
+  onSelectOfflineRole: (UserRole) -> Unit,
   subtitleLine: String,
   subtitleColor: Color,
   insets: WindowInsets,
@@ -1537,13 +1721,10 @@ private fun CompactLandscapeTopBar(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis
       )
-      val (badgeTint, badgeInk, badgeBorder) = roleBadgeStyle(activeRole)
-      GlassPillBadge(
-        text = activeRole.label.uppercase(),
-        tintColor = badgeTint,
-        textColor = badgeInk,
-        borderColor = badgeBorder,
-        modifier = Modifier.testTag("active_role_badge")
+      ActiveRoleBadgeControl(
+        activeRole = activeRole,
+        isOfflineRoleSwitchEnabled = isOfflineRoleSwitchEnabled,
+        onSelectOfflineRole = onSelectOfflineRole
       )
       Text(
         text = subtitleLine,

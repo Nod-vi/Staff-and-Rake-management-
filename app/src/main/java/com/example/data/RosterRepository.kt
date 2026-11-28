@@ -8,10 +8,14 @@ import com.example.model.DutyDateLock
 import com.example.model.DutyPermissionRecord
 import com.example.model.EmergencyOverrideLog
 import com.example.model.ImportantContact
+import com.example.model.DefectSeverity
+import com.example.model.DefectStatus
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
+import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
+import com.example.model.RakePositionRecord
 import com.example.model.ShiftSlotAssignment
 import com.example.model.StaffLeaveAccount
 import com.example.model.StaffMember
@@ -73,6 +77,27 @@ interface RosterRepository {
     updatedByName: String
   ): String
   suspend fun deleteRakeFormation(rakeId: String, updatedByUid: String, updatedByName: String)
+
+  fun observeRakePositions(depotId: String): Flow<List<RakePositionRecord>>
+  suspend fun saveRakePosition(
+    record: RakePositionRecord,
+    existingDocPresent: Boolean,
+    updatedByUid: String,
+    updatedByName: String
+  ): String
+
+  fun observeOnlineDefects(depotId: String): Flow<List<OnlineDefectRecord>>
+  suspend fun addOnlineDefect(defect: OnlineDefectRecord): String
+  suspend fun updateOnlineDefect(
+    defectId: String,
+    defectDescription: String,
+    severity: DefectSeverity,
+    status: DefectStatus,
+    resolvedByUid: String,
+    resolvedByName: String,
+    resolutionNotes: String
+  )
+  suspend fun deleteOnlineDefect(defectId: String)
 
   suspend fun ensureUserProfile(uid: String, email: String, displayName: String): DepotUserProfile
   suspend fun updateUserRole(targetUid: String, role: UserRole, staffId: String, updatedByUid: String)

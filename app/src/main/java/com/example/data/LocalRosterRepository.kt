@@ -16,11 +16,15 @@ import com.example.model.IMPORTANT_DEPOT_CONTACTS
 import com.example.model.ImportantContact
 import com.example.model.LapUpdateStatus
 import com.example.domain.RakeFormationEngine
+import com.example.model.DefectSeverity
+import com.example.model.DefectStatus
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
+import com.example.model.OnlineDefectRecord
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
+import com.example.model.RakePositionRecord
 import com.example.model.RoleAccessPolicy
 import com.example.model.ShiftSlotAssignment
 import com.example.model.StaffLeaveAccount
@@ -94,6 +98,8 @@ class LocalRosterRepository(
   private val _dutyPermissions = MutableStateFlow<List<DutyPermissionRecord>>(emptyList())
   private val _importantContacts = MutableStateFlow<List<ImportantContact>>(IMPORTANT_DEPOT_CONTACTS)
   private val _rakes = MutableStateFlow<List<RakeFormation>>(DefaultRakeFormations.all)
+  private val _rakePositions = MutableStateFlow<List<RakePositionRecord>>(emptyList())
+  private val _onlineDefects = MutableStateFlow<List<OnlineDefectRecord>>(emptyList())
 
   init {
     loadFromDisk()
@@ -350,6 +356,125 @@ class LocalRosterRepository(
   }
 
   override fun observeRakes(depotId: String): Flow<List<RakeFormation>> = _rakes.asStateFlow()
+
+  override fun observeRakePositions(depotId: String): Flow<List<RakePositionRecord>> =
+    _rakePositions.asStateFlow()
+
+  override suspend fun saveRakePosition(
+    record: RakePositionRecord,
+    existingDocPresent: Boolean,
+    updatedByUid: String,
+    updatedByName: String
+  ): String = mutex.withLock {
+    val now = Timestamp.now()
+    val cleanDate = record.date.trim().take(10)
+    val session = record.sessionEnum
+    val docId = "${cleanDate}_${session.name}"
+    val existing = _rakePositions.value.firstOrNull { it.id == docId }
+    val cleanPositions = record.positions.entries
+      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+      .associate { it.key.trim() to it.value.trim().take(128) }
+    val cleanLabels = record.positionLabels.entries
+      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+      .associate { it.key.trim() to it.value.trim().take(80) }
+    val saved = RakePositionRecord(
+      id = docId,
+      userId = LOCAL_USER_ID,
+      date = cleanDate,
+      session = session.name,
+      positions = cleanPositions,
+      positionLabels = cleanLabels,
+      remarks = record.remarks.trim().take(300),
+      updatedByUid = updatedByUid.trim().take(128).ifBlank { DepotRoleManager.ADMIN_ACCOUNT_ID },
+      updatedByName = updatedByName.trim().take(100).ifBlank { "Depot Control" },
+      createdAt = existing?.createdAt ?: now,
+      updatedAt = now
+    )
+    _rakePositions.value = (_rakePositions.value.filterNot { it.id == docId } + saved)
+      .sortedWith(
+        compareByDescending<RakePositionRecord> { it.date }
+          .thenByDescending { it.sessionEnum.ordinal }
+      )
+    persistToDisk()
+    docId
+  }
+
+  override fun observeOnlineDefects(depotId: String): Flow<List<OnlineDefectRecord>> =
+    _onlineDefects.asStateFlow()
+
+  override suspend fun addOnlineDefect(defect: OnlineDefectRecord): String = mutex.withLock {
+    val now = Timestamp.now()
+    val docId = defect.id.trim().takeIf { it.isNotBlank() }
+      ?: "defect_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    val saved = defect.copy(
+      id = docId,
+      userId = LOCAL_USER_ID,
+      date = defect.date.trim().take(10),
+      rakeId = defect.rakeId.trim().take(128),
+      rakeName = defect.rakeName.trim().take(80),
+      rakeCategory = defect.rakeCategory.trim().take(40),
+      coachNumber = defect.coachNumber.trim().take(24),
+      coachRole = defect.coachRole.trim().take(16),
+      coachPosition = defect.coachPosition.coerceIn(1L, 32L),
+      coachEndTag = defect.coachEndTag.trim().take(16),
+      defectDescription = defect.defectDescription.trim().take(600),
+      severity = defect.severityEnum.name,
+      status = DefectStatus.OPEN.name,
+      reportedByUid = defect.reportedByUid.trim().take(128),
+      reportedByName = defect.reportedByName.trim().ifBlank { "Depot Staff" }.take(100),
+      reportedByRole = defect.reportedByRole.trim().ifBlank { "Staff" }.take(40),
+      resolvedByUid = "",
+      resolvedByName = "",
+      resolutionNotes = "",
+      createdAt = now,
+      updatedAt = now
+    )
+    _onlineDefects.value = (listOf(saved) + _onlineDefects.value.filterNot { it.id == docId })
+      .sortedWith(
+        compareByDescending<OnlineDefectRecord> { it.createdAt?.seconds ?: 0L }
+          .thenByDescending { it.date }
+      )
+    persistToDisk()
+    docId
+  }
+
+  override suspend fun updateOnlineDefect(
+    defectId: String,
+    defectDescription: String,
+    severity: DefectSeverity,
+    status: DefectStatus,
+    resolvedByUid: String,
+    resolvedByName: String,
+    resolutionNotes: String
+  ) {
+    mutex.withLock {
+      val now = Timestamp.now()
+      val isResolved = status == DefectStatus.RESOLVED
+      _onlineDefects.value = _onlineDefects.value.map { existing ->
+        if (existing.id == defectId) {
+          existing.copy(
+            defectDescription = defectDescription.trim().take(600),
+            severity = severity.name,
+            status = status.name,
+            resolvedByUid = if (isResolved) resolvedByUid.trim().take(128) else "",
+            resolvedByName = if (isResolved) resolvedByName.trim().take(100) else "",
+            resolutionNotes = if (isResolved) resolutionNotes.trim().take(400) else "",
+            updatedAt = now
+          )
+        } else {
+          existing
+        }
+      }
+      persistToDisk()
+    }
+  }
+
+  override suspend fun deleteOnlineDefect(defectId: String) {
+    mutex.withLock {
+      _onlineDefects.value = _onlineDefects.value.filterNot { it.id == defectId }
+      persistToDisk()
+    }
+  }
 
   override suspend fun seedDefaultRakesIfNeeded(
     updatedByUid: String,
@@ -1476,6 +1601,95 @@ class LocalRosterRepository(
     }.onFailure { Log.w(TAG, "Failed loading rakes section", it) }
 
     runCatching {
+      val posArr = root.optJSONArray("rakePositions") ?: JSONArray()
+      _rakePositions.value = (0 until posArr.length()).mapNotNull { idx ->
+        runCatching {
+          val o = posArr.getJSONObject(idx)
+          val id = o.optString("id", "")
+          val date = o.optString("date", "")
+          val session = o.optString("session", "MORNING")
+          if (id.isBlank() || date.isBlank()) return@runCatching null
+          val positionsMap = linkedMapOf<String, String>()
+          val posObj = o.optJSONObject("positions")
+          if (posObj != null) {
+            val keys = posObj.keys()
+            while (keys.hasNext()) {
+              val k = keys.next()
+              val v = posObj.optString(k, "")
+              if (k.isNotBlank() && v.isNotBlank()) positionsMap[k] = v
+            }
+          }
+          val labelsMap = linkedMapOf<String, String>()
+          val lblObj = o.optJSONObject("positionLabels")
+          if (lblObj != null) {
+            val keys = lblObj.keys()
+            while (keys.hasNext()) {
+              val k = keys.next()
+              val v = lblObj.optString(k, "")
+              if (k.isNotBlank() && v.isNotBlank()) labelsMap[k] = v
+            }
+          }
+          val updatedSec = o.optLong("updatedSec", 0L)
+          RakePositionRecord(
+            id = id,
+            userId = LOCAL_USER_ID,
+            date = date,
+            session = session,
+            positions = positionsMap,
+            positionLabels = labelsMap,
+            remarks = o.optString("remarks", ""),
+            updatedByUid = o.optString("updatedByUid", ""),
+            updatedByName = o.optString("updatedByName", ""),
+            updatedAt = if (updatedSec > 0L) Timestamp(updatedSec, 0) else null
+          )
+        }.getOrNull()
+      }.sortedWith(
+        compareByDescending<RakePositionRecord> { it.date }
+          .thenByDescending { it.sessionEnum.ordinal }
+      )
+    }.onFailure { Log.w(TAG, "Failed loading rakePositions section", it) }
+
+    runCatching {
+      val defectsArr = root.optJSONArray("onlineDefects") ?: JSONArray()
+      _onlineDefects.value = (0 until defectsArr.length()).mapNotNull { idx ->
+        runCatching {
+          val o = defectsArr.getJSONObject(idx)
+          val id = o.optString("id", "")
+          val desc = o.optString("defectDescription", "")
+          if (id.isBlank() || desc.isBlank()) return@runCatching null
+          val createdSec = o.optLong("createdSec", 0L)
+          val updatedSec = o.optLong("updatedSec", 0L)
+          OnlineDefectRecord(
+            id = id,
+            userId = LOCAL_USER_ID,
+            date = o.optString("date", ""),
+            rakeId = o.optString("rakeId", ""),
+            rakeName = o.optString("rakeName", ""),
+            rakeCategory = o.optString("rakeCategory", ""),
+            coachNumber = o.optString("coachNumber", ""),
+            coachRole = o.optString("coachRole", ""),
+            coachPosition = o.optLong("coachPosition", 1L),
+            coachEndTag = o.optString("coachEndTag", ""),
+            defectDescription = desc,
+            severity = o.optString("severity", DefectSeverity.MINOR.name),
+            status = o.optString("status", DefectStatus.OPEN.name),
+            reportedByUid = o.optString("reportedByUid", ""),
+            reportedByName = o.optString("reportedByName", ""),
+            reportedByRole = o.optString("reportedByRole", ""),
+            resolvedByUid = o.optString("resolvedByUid", ""),
+            resolvedByName = o.optString("resolvedByName", ""),
+            resolutionNotes = o.optString("resolutionNotes", ""),
+            createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
+            updatedAt = if (updatedSec > 0L) Timestamp(updatedSec, 0) else null
+          )
+        }.getOrNull()
+      }.sortedWith(
+        compareByDescending<OnlineDefectRecord> { it.createdAt?.seconds ?: 0L }
+          .thenByDescending { it.date }
+      )
+    }.onFailure { Log.w(TAG, "Failed loading onlineDefects section", it) }
+
+    runCatching {
       val pendingObj = root.optJSONObject("pendingSync")
       if (pendingObj != null) {
         readStringSetInto(pendingObj.optJSONArray("dirtyStaffIds"), dirtyStaffIds)
@@ -1826,6 +2040,57 @@ class LocalRosterRepository(
         )
       }
       root.put("rakes", rakesArr)
+
+      val rakePosArr = JSONArray()
+      _rakePositions.value.forEach { rec ->
+        val posObj = JSONObject()
+        rec.positions.forEach { (k, v) -> posObj.put(k, v) }
+        val lblObj = JSONObject()
+        rec.positionLabels.forEach { (k, v) -> lblObj.put(k, v) }
+        rakePosArr.put(
+          JSONObject().apply {
+            put("id", rec.id)
+            put("date", rec.date)
+            put("session", rec.sessionEnum.name)
+            put("positions", posObj)
+            put("positionLabels", lblObj)
+            put("remarks", rec.remarks)
+            put("updatedByUid", rec.updatedByUid)
+            put("updatedByName", rec.updatedByName)
+            put("updatedSec", rec.updatedAt?.seconds ?: 0L)
+          }
+        )
+      }
+      root.put("rakePositions", rakePosArr)
+
+      val defectsArr = JSONArray()
+      _onlineDefects.value.forEach { d ->
+        defectsArr.put(
+          JSONObject().apply {
+            put("id", d.id)
+            put("date", d.date)
+            put("rakeId", d.rakeId)
+            put("rakeName", d.rakeName)
+            put("rakeCategory", d.rakeCategory)
+            put("coachNumber", d.coachNumber)
+            put("coachRole", d.coachRole)
+            put("coachPosition", d.coachPosition)
+            put("coachEndTag", d.coachEndTag)
+            put("defectDescription", d.defectDescription)
+            put("severity", d.severityEnum.name)
+            put("status", d.statusEnum.name)
+            put("reportedByUid", d.reportedByUid)
+            put("reportedByName", d.reportedByName)
+            put("reportedByRole", d.reportedByRole)
+            put("resolvedByUid", d.resolvedByUid)
+            put("resolvedByName", d.resolvedByName)
+            put("resolutionNotes", d.resolutionNotes)
+            put("createdSec", d.createdAt?.seconds ?: 0L)
+            put("updatedSec", d.updatedAt?.seconds ?: 0L)
+          }
+        )
+      }
+      root.put("onlineDefects", defectsArr)
 
       val pendingObj = JSONObject().apply {
         put("dirtyStaffIds", JSONArray(dirtyStaffIds.toList()))

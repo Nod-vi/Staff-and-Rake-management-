@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.LeaveBalanceEngine
+import com.example.domain.LeaveRecordPolicy
 import com.example.domain.SupervisorAnalyticsEngine
 import com.example.model.Designation
 import com.example.model.LapUpdateStatus
@@ -238,25 +239,18 @@ fun LeaveAndRestScreen(
   var showLapUpdateDialog by remember { mutableStateOf(false) }
   var leaveRecordsSearchQuery by rememberSaveable { mutableStateOf("") }
 
-  val filteredLeaves = remember(leaves, leaveRecordsSearchQuery) {
-    val q = leaveRecordsSearchQuery.trim()
-    if (q.isEmpty()) {
-      leaves
-    } else {
-      leaves.filter { leave ->
-        leave.staffName.contains(q, ignoreCase = true) ||
-          leave.leaveTypeEnum.code.contains(q, ignoreCase = true) ||
-          leave.leaveTypeEnum.label.contains(q, ignoreCase = true) ||
-          leave.statusEnum.label.contains(q, ignoreCase = true) ||
-          leave.startDate.contains(q, ignoreCase = true) ||
-          leave.endDate.contains(q, ignoreCase = true) ||
-          leave.notes.contains(q, ignoreCase = true) ||
-          leave.forwardedToName.contains(q, ignoreCase = true) ||
-          leave.appliedByName.contains(q, ignoreCase = true) ||
-          leave.reviewedByName.contains(q, ignoreCase = true) ||
-          (leave.leaveTypeEnum == LeaveType.SPECIAL && q.equals("CR", ignoreCase = true))
-      }
-    }
+  val activeLeavesCount = remember(leaves, today) {
+    leaves.count { !LeaveRecordPolicy.isCompleted(it, today) }
+  }
+  val archivedLeavesCount = remember(leaves, today) {
+    leaves.count { LeaveRecordPolicy.isCompleted(it, today) }
+  }
+  val filteredLeaves = remember(leaves, leaveRecordsSearchQuery, today) {
+    LeaveRecordPolicy.filterAndSortForRecordsList(
+      leaves = leaves,
+      rawQuery = leaveRecordsSearchQuery,
+      today = today
+    )
   }
 
   val balanceYear = selectedDate.year
@@ -961,10 +955,11 @@ fun LeaveAndRestScreen(
         }
 
         item(key = "leave_list_title", contentType = "section_title") {
-          val recordCountLabel = if (leaveRecordsSearchQuery.isBlank()) {
-            "${leaves.size}"
+          val isSearching = leaveRecordsSearchQuery.isNotBlank()
+          val recordCountLabel = if (!isSearching) {
+            "$activeLeavesCount active"
           } else {
-            "${filteredLeaves.size}/${leaves.size}"
+            "${filteredLeaves.size}/${leaves.size} matches"
           }
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -992,7 +987,15 @@ fun LeaveAndRestScreen(
                   )
                 }
               }
-              if (isReadOnlyLeaveView && onLeaveOnSelectedDate > 0) {
+              if (archivedLeavesCount > 0 && !isSearching) {
+                GlassPillBadge(
+                  text = "$archivedLeavesCount ARCHIVED",
+                  tintColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                  textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                  borderColor = GlassRimHighlight,
+                  modifier = Modifier.testTag("leave_archived_count_badge")
+                )
+              } else if (isReadOnlyLeaveView && onLeaveOnSelectedDate > 0) {
                 GlassPillBadge(
                   text = "$onLeaveOnSelectedDate OFF TODAY",
                   tintColor = SignalCrimsonContainer.copy(alpha = 0.65f),
@@ -1003,9 +1006,14 @@ fun LeaveAndRestScreen(
             }
             Text(
               text = when {
-                isReadOnlyLeaveView -> "${userRole.label} access: read-only view of depot leave records."
-                canApproveLeaves -> "${userRole.label} access: approve/reject pending requests or edit status & dates."
-                else -> "${userRole.label} access: view depot leaves or withdraw your pending requests."
+                isSearching -> "Showing active & archived matches chronologically (upcoming/latest first, completed last)."
+                isReadOnlyLeaveView -> "${userRole.label} access: showing current & upcoming leaves. Search to view archived records."
+                LeaveRecordPolicy.canManageBackDatedLeaves(userRole, roleAccess) ->
+                  "Showing current & upcoming leaves ($archivedLeavesCount completed archived). ${userRole.label} can also modify or cancel back-dated leaves."
+                canApproveLeaves ->
+                  "Showing current & upcoming leaves ($archivedLeavesCount completed archived). Back-dated edits/cancellations require SSE or Admin."
+                else ->
+                  "Showing current & upcoming leaves. You can delete your own unsanctioned or upcoming leave (back-dated leaves require SSE or Admin)."
               },
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1015,7 +1023,7 @@ fun LeaveAndRestScreen(
               onValueChange = { leaveRecordsSearchQuery = it },
               placeholder = {
                 Text(
-                  text = "Search staff, leave type, status, or date...",
+                  text = "Search active & archived leaves (name, type, date)...",
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis
                 )
@@ -1071,7 +1079,11 @@ fun LeaveAndRestScreen(
               modifier = Modifier.fillMaxWidth()
             ) {
               Text(
-                text = "No leave records match \"${leaveRecordsSearchQuery.trim()}\".",
+                text = if (leaveRecordsSearchQuery.isNotBlank()) {
+                  "No active or archived leave records match \"${leaveRecordsSearchQuery.trim()}\"."
+                } else {
+                  "No current or upcoming leaves. $archivedLeavesCount completed leave(s) are archived — search above to view them."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp)
@@ -1084,15 +1096,39 @@ fun LeaveAndRestScreen(
             key = { it.id },
             contentType = { "leave_card" }
           ) { leave ->
-            val canWithdrawOwnPending = !isReadOnlyLeaveView &&
-              !canApproveLeaves &&
-              leave.statusEnum == LeaveStatus.PENDING &&
-              leave.appliedByUid == currentActorUid
+            val canModifyThisLeave = LeaveRecordPolicy.canModifyLeave(
+              leave = leave,
+              role = userRole,
+              roleAccess = roleAccess,
+              today = today
+            )
+            val canDeleteThisLeave = LeaveRecordPolicy.canDeleteOrCancelLeave(
+              leave = leave,
+              role = userRole,
+              roleAccess = roleAccess,
+              actorUid = currentActorUid,
+              linkedStaffId = linkedStaffId,
+              today = today
+            )
+            val isCompletedArchived = LeaveRecordPolicy.isCompleted(leave, today)
+            val isBackDated = LeaveRecordPolicy.isBackDated(leave, today)
+            val isOwnLeave = LeaveRecordPolicy.isOwnLeave(leave, currentActorUid, linkedStaffId)
+            val restrictionHint = when {
+              isReadOnlyLeaveView -> null
+              isBackDated && !canModifyThisLeave && !canDeleteThisLeave && (canApproveLeaves || isOwnLeave) ->
+                "Back-dated leave · Only SSE or Admin can modify or cancel"
+              !isBackDated && !canApproveLeaves && isOwnLeave && !canDeleteThisLeave ->
+                "Sanctioned active leave · Contact SSE or Admin to cancel"
+              else -> null
+            }
             LeaveRecordCard(
               leave = leave,
               referenceDate = selectedDate,
-              canApproveOrEdit = !isReadOnlyLeaveView && canApproveLeaves,
-              canDelete = !isReadOnlyLeaveView && (canApproveLeaves || canWithdrawOwnPending),
+              today = today,
+              isArchived = isCompletedArchived,
+              canApproveOrEdit = canModifyThisLeave,
+              canDelete = canDeleteThisLeave,
+              restrictionHint = restrictionHint,
               isBusy = isBusy,
               onApprove = { onApprovePendingLeave(leave) },
               onReject = { onRejectPendingLeave(leave) },
@@ -1264,6 +1300,8 @@ fun LeaveAndRestScreen(
       existingLeaves = leaves,
       assignments = assignments,
       isBusy = isBusy,
+      canEditBackDates = LeaveRecordPolicy.canManageBackDatedLeaves(userRole, roleAccess),
+      today = today,
       onDismiss = { editingLeave = null },
       onSave = { leaveType, newStart, newEnd, newStatus, newNotes, clearConflicting ->
         onUpdateLeave(targetEditLeave, leaveType, newStart, newEnd, newStatus, newNotes, clearConflicting)
@@ -1278,8 +1316,11 @@ fun LeaveAndRestScreen(
 private fun LeaveRecordCard(
   leave: LeaveRecord,
   referenceDate: LocalDate,
+  today: LocalDate,
+  isArchived: Boolean,
   canApproveOrEdit: Boolean,
   canDelete: Boolean,
+  restrictionHint: String?,
   isBusy: Boolean,
   onApprove: () -> Unit,
   onReject: () -> Unit,
@@ -1288,7 +1329,8 @@ private fun LeaveRecordCard(
 ) {
   val refStr = referenceDate.toString()
   val isBlockingToday = leave.isBlockingDate(refStr)
-  val isUpcomingApproved = leave.isBlockingDuty && leave.startDate > refStr
+  val isInProgressToday = LeaveRecordPolicy.isInProgress(leave, today)
+  val isUpcomingFromToday = LeaveRecordPolicy.isUpcoming(leave, today)
 
   val approvalStatus = leave.statusEnum
   val (approvalBg, approvalFg, approvalBorder) = when (approvalStatus) {
@@ -1302,23 +1344,29 @@ private fun LeaveRecordCard(
   }
 
   val timingLabel = when {
-    !leave.isBlockingDuty -> "AVAILABLE FOR DUTY"
-    isBlockingToday -> "EXCLUDED ON $refStr"
-    isUpcomingApproved -> "UPCOMING"
-    else -> "COMPLETED"
+    isArchived -> "ARCHIVED · COMPLETED"
+    isBlockingToday -> "IN PROGRESS · OFF $refStr"
+    isInProgressToday -> "IN PROGRESS"
+    isUpcomingFromToday -> "UPCOMING"
+    else -> "ACTIVE"
   }
   val (timingBg, timingFg) = when {
-    !leave.isBlockingDuty -> DepotTealContainer to DepotTealOnContainer
+    isArchived -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     isBlockingToday -> SignalCrimsonContainer to SignalCrimsonOnContainer
-    isUpcomingApproved -> DepotTealContainer to DepotTealOnContainer
-    else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+    isInProgressToday -> SafetyAmberContainer to SafetyAmberOnContainer
+    isUpcomingFromToday -> DepotTealContainer to DepotTealOnContainer
+    else -> DepotTealContainer to DepotTealOnContainer
   }
 
   GlassTile(
     shape = RoundedCornerShape(22.dp),
-    topColor = GlassSurfaceBright,
+    topColor = if (isArchived) GlassSurfaceSoft else GlassSurfaceBright,
     bottomColor = GlassSurfaceMid,
-    tintColor = if (isBlockingToday) SignalCrimsonContainer.copy(alpha = 0.25f) else Color.Transparent
+    tintColor = when {
+      isArchived -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+      isBlockingToday -> SignalCrimsonContainer.copy(alpha = 0.25f)
+      else -> Color.Transparent
+    }
   ) {
     Column(
       modifier = Modifier
@@ -1427,6 +1475,25 @@ private fun LeaveRecordCard(
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+      }
+      if (!restrictionHint.isNullOrBlank()) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.testTag("leave_restriction_hint_${leave.id}")
+        ) {
+          Icon(
+            imageVector = Icons.Default.Lock,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(14.dp)
+          )
+          Text(
+            text = restrictionHint,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
       }
 
       if (canApproveOrEdit && approvalStatus == LeaveStatus.PENDING) {

@@ -337,13 +337,12 @@ object ShiftSchedulerEngine {
       conflicts += ConflictReason.SAME_SHIFT_DUPLICATE
     }
 
-    // One assignment per duty day (prev day 22/06 + day 06/14, 14/22, 08/17) + transition rest check
+    // One assignment per duty day (prev day 22/06 + day 06/14, 14/22, 08/17) + transition rest check.
+    // Note: Same calendar date 14/22 (duty date D) and 22/06 (duty date D+1) belong to consecutive
+    // duty dates and are explicitly permitted without conflict.
     val hasRestViolation = when (slot.shiftType) {
       ShiftType.SHIFT_22_06 -> staffRelevantAssignments.any {
-        (it.date == dateStr && (
-          it.shiftType == ShiftType.SHIFT_14_22.name ||
-            it.shiftType == ShiftType.SHIFT_08_17.name
-          )) ||
+        (it.date == dateStr && it.shiftType == ShiftType.SHIFT_08_17.name) ||
           (it.date == nextDateStr && (
             it.shiftType == ShiftType.SHIFT_06_14.name ||
               it.shiftType == ShiftType.SHIFT_14_22.name ||
@@ -361,7 +360,6 @@ object ShiftSchedulerEngine {
         (it.date == prevDateStr && it.shiftType == ShiftType.SHIFT_22_06.name) ||
           (it.date == dateStr && (
             it.shiftType == ShiftType.SHIFT_06_14.name ||
-              it.shiftType == ShiftType.SHIFT_22_06.name ||
               it.shiftType == ShiftType.SHIFT_08_17.name
             ))
       }

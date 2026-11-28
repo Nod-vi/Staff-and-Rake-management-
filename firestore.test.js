@@ -17,6 +17,15 @@ const SHIFT_INCHARGE_UID = "shift_incharge_uid";
 
 const serverTs = () => new Date(Date.now() - 1000);
 
+function istDateOffset(dayOffset) {
+  const istMs = Date.now() + 330 * 60 * 1000 + dayOffset * 24 * 60 * 60 * 1000;
+  const d = new Date(istMs);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
@@ -392,8 +401,8 @@ test("Technician has read access, cannot write duties/leaves directly, and can a
       staffId: "staff_7",
       staffName: "P. RAM KUMAR",
       leaveType: "CL",
-      startDate: "2026-11-19",
-      endDate: "2026-11-20",
+      startDate: istDateOffset(2),
+      endDate: istDateOffset(3),
       status: "PENDING",
       appliedByUid: TECH_UID,
       appliedByName: "P. RAM KUMAR",
@@ -2076,3 +2085,482 @@ test("OTA appRelease/latest is readable by all signed-in users, writable only by
     })
   );
 });
+
+test("Rake Positions: all signed-in roles can read Morning/Evening positions; only RAKES editors can write with strict tag & ID validation", async () => {
+  const SSE_UID = "sse-rake-pos";
+  const JE_UID = "je-rake-pos";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("depots").doc(DEPOT_ID).collection("userRoles").doc(SSE_UID).set({
+      uid: SSE_UID,
+      email: "sse.pos@rail.in",
+      displayName: "SSE Position",
+      role: "SSE",
+      staffId: "staff_1",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await db.collection("depots").doc(DEPOT_ID).collection("userRoles").doc(JE_UID).set({
+      uid: JE_UID,
+      email: "je.pos@rail.in",
+      displayName: "JE Position",
+      role: "JE",
+      staffId: "staff_2",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await db.collection("depots").doc(DEPOT_ID).collection("userRoles").doc(TECH_UID).set({
+      uid: TECH_UID,
+      email: "tech@rail.in",
+      displayName: "Tech",
+      role: "TECHNICIAN",
+      staffId: "staff_7",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+  });
+
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+  const sseDepot = testEnv.authenticatedContext(SSE_UID, { email: "sse.pos@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const jeDepot = testEnv.authenticatedContext(JE_UID, { email: "je.pos@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+  const unauthDepot = testEnv.unauthenticatedContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  const docId = "2026-11-28_MORNING";
+  const validPayload = {
+    userId: DEPOT_ID,
+    date: "2026-11-28",
+    session: "MORNING",
+    positions: {
+      R1: "rake_emu3p_1",
+      R12: "rake_emuconv_1",
+      TRAIN_67785: "rake_memu3p_1",
+      SC_MEMU: "rake_memubhel_1",
+    },
+    positionLabels: {
+      R1: "188396-188397",
+      R12: "109049B-61B(4B)-52B",
+      TRAIN_67785: "198870-198866-198869",
+      SC_MEMU: "258054-258062-258053",
+    },
+    remarks: "Morning position checked at 07:30",
+    updatedByUid: SSE_UID,
+    updatedByName: "SSE Position",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  };
+
+  // Unauthenticated and read-only Technician cannot create
+  await assertFails(unauthDepot.collection("rakePositions").doc(docId).set(validPayload));
+  await assertFails(techDepot.collection("rakePositions").doc(docId).set(validPayload));
+
+  // Invalid doc ID, mismatched date/session, or unknown tag key are rejected even for Admin
+  await assertFails(adminDepot.collection("rakePositions").doc("bad_id").set(validPayload));
+  await assertFails(
+    adminDepot.collection("rakePositions").doc("2026-11-28_EVENING").set(validPayload)
+  );
+  await assertFails(
+    adminDepot.collection("rakePositions").doc(docId).set({
+      ...validPayload,
+      positions: { ...validPayload.positions, R99: "rake_emu3p_2" },
+    })
+  );
+
+  // SSE (RAKES Full Control) can create Morning position
+  await assertSucceeds(sseDepot.collection("rakePositions").doc(docId).set(validPayload));
+
+  // All signed-in roles (including Technician) can get & list; unauthenticated cannot
+  await assertSucceeds(techDepot.collection("rakePositions").doc(docId).get());
+  await assertSucceeds(techDepot.collection("rakePositions").get());
+  await assertSucceeds(jeDepot.collection("rakePositions").doc(docId).get());
+  await assertFails(unauthDepot.collection("rakePositions").doc(docId).get());
+  await assertFails(unauthDepot.collection("rakePositions").get());
+
+  // JE (RAKES Full Control) can update positions; Technician cannot update or delete
+  await assertSucceeds(
+    jeDepot.collection("rakePositions").doc(docId).update({
+      positions: {
+        ...validPayload.positions,
+        BPQ_MEMU: "rake_memubhel_2",
+      },
+      positionLabels: {
+        ...validPayload.positionLabels,
+        BPQ_MEMU: "258061-258069-258070",
+      },
+      remarks: "Updated BPQ MEMU link",
+      updatedByUid: JE_UID,
+      updatedByName: "JE Position",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    techDepot.collection("rakePositions").doc(docId).update({
+      remarks: "Unauthorized edit",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(techDepot.collection("rakePositions").doc(docId).delete());
+
+  // Immutable fields (date/session) cannot be mutated on update
+  await assertFails(
+    adminDepot.collection("rakePositions").doc(docId).update({
+      session: "EVENING",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Evening session allows R1-R12 only; MEMU tags are strictly Morning-only even for Admin
+  const eveningDocId = "2026-11-28_EVENING";
+  await assertSucceeds(
+    sseDepot.collection("rakePositions").doc(eveningDocId).set({
+      userId: DEPOT_ID,
+      date: "2026-11-28",
+      session: "EVENING",
+      positions: { R1: "rake_emu3p_1", R12: "rake_emuconv_1" },
+      positionLabels: { R1: "188396-188397", R12: "109049B-61B(4B)-52B" },
+      remarks: "Evening EMU links updated",
+      updatedByUid: SSE_UID,
+      updatedByName: "SSE Position",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    adminDepot.collection("rakePositions").doc(eveningDocId).update({
+      positions: { R1: "rake_emu3p_1", TRAIN_67785: "rake_memu3p_1" },
+      positionLabels: { R1: "188396-188397", TRAIN_67785: "198870-198866-198869" },
+      updatedAt: serverTs(),
+    })
+  );
+});
+
+test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; shed-only staff are read-only", async () => {
+  const STATION_TECH_UID = "station-tech-defect";
+  const SHED_TECH_UID = "shed-tech-defect";
+  const SI_UID = "si-defect-uid";
+  const JE_UID = "je-defect-uid";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const depot = db.collection("depots").doc(DEPOT_ID);
+    await depot.collection("staff").doc("staff_7").set({
+      userId: DEPOT_ID,
+      serialNo: 7,
+      name: "P. RAM KUMAR",
+      designation: "SR_TECH",
+      competency: "NONE",
+      stationDuty: true,
+      shedDuty: false,
+      weeklyRestDay: "MONDAY",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await depot.collection("staff").doc("staff_9").set({
+      userId: DEPOT_ID,
+      serialNo: 9,
+      name: "R. YADAGIRI",
+      designation: "SR_TECH",
+      competency: "NONE",
+      stationDuty: false,
+      shedDuty: true,
+      weeklyRestDay: "TUESDAY",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await depot.collection("userRoles").doc(STATION_TECH_UID).set({
+      uid: STATION_TECH_UID,
+      email: "station.tech@rail.in",
+      displayName: "P. RAM KUMAR",
+      role: "TECHNICIAN",
+      staffId: "staff_7",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await depot.collection("userRoles").doc(SHED_TECH_UID).set({
+      uid: SHED_TECH_UID,
+      email: "shed.tech@rail.in",
+      displayName: "R. YADAGIRI",
+      role: "TECHNICIAN",
+      staffId: "staff_9",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await depot.collection("userRoles").doc(SI_UID).set({
+      uid: SI_UID,
+      email: "si.defect@rail.in",
+      displayName: "Shift Incharge",
+      role: "SHIFT_INCHARGE",
+      staffId: "",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await depot.collection("userRoles").doc(JE_UID).set({
+      uid: JE_UID,
+      email: "je.defect@rail.in",
+      displayName: "JE Officer",
+      role: "JE",
+      staffId: "",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+  });
+
+  const unauthDepot = testEnv.unauthenticatedContext().firestore().collection("depots").doc(DEPOT_ID);
+  const stationTechDepot = testEnv.authenticatedContext(STATION_TECH_UID, { email: "station.tech@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const shedTechDepot = testEnv.authenticatedContext(SHED_TECH_UID, { email: "shed.tech@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const siDepot = testEnv.authenticatedContext(SI_UID, { email: "si.defect@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const jeDepot = testEnv.authenticatedContext(JE_UID, { email: "je.defect@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+
+  const makeDefect = (uid, name, role, overrides = {}) => ({
+    userId: DEPOT_ID,
+    date: "2026-11-28",
+    rakeId: "rake_emu3p_1",
+    rakeName: "188396-188397",
+    rakeCategory: "EMU_3PHASE_12CAR",
+    coachNumber: "188396",
+    coachRole: "DTC",
+    coachPosition: 1,
+    coachEndTag: "FM",
+    defectDescription: "Door interlock indicator flickering at SC platform",
+    severity: "MAJOR",
+    status: "OPEN",
+    reportedByUid: uid,
+    reportedByName: name,
+    reportedByRole: role,
+    resolvedByUid: "",
+    resolvedByName: "",
+    resolutionNotes: "",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+    ...overrides,
+  });
+
+  // Unauthenticated and Shed-only Technician CANNOT create defects
+  await assertFails(unauthDepot.collection("onlineDefects").doc("def_unauth").set(makeDefect("x", "Anon", "TECHNICIAN")));
+  await assertFails(shedTechDepot.collection("onlineDefects").doc("def_shed").set(makeDefect(SHED_TECH_UID, "R. YADAGIRI", "Technician")));
+
+  // Station Duty Staff CANNOT spoof another user's reportedByUid or submit blank/invalid severity
+  await assertFails(
+    stationTechDepot.collection("onlineDefects").doc("def_spoof").set(
+      makeDefect(SI_UID, "Shift Incharge", "ShiftIncharge")
+    )
+  );
+  await assertFails(
+    stationTechDepot.collection("onlineDefects").doc("def_bad_sev").set(
+      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Technician", { severity: "EXTREME" })
+    )
+  );
+  await assertFails(
+    stationTechDepot.collection("onlineDefects").doc("def_short").set(
+      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Technician", { defectDescription: "x" })
+    )
+  );
+
+  // Station Duty Staff CAN log a valid OPEN defect
+  await assertSucceeds(
+    stationTechDepot.collection("onlineDefects").doc("def_station_1").set(
+      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Station Duty Staff")
+    )
+  );
+
+  // Shift Incharge CAN log a valid OPEN defect
+  await assertSucceeds(
+    siDepot.collection("onlineDefects").doc("def_si_1").set(
+      makeDefect(SI_UID, "Shift Incharge", "ShiftIncharge", {
+        coachNumber: "388",
+        coachRole: "MC",
+        coachPosition: 2,
+        coachEndTag: "",
+        severity: "CRITICAL",
+        defectDescription: "Traction motor blower tripped during run",
+      })
+    )
+  );
+
+  // Shed-only Technician CAN read (list & get), unauthenticated CANNOT
+  await assertSucceeds(shedTechDepot.collection("onlineDefects").get());
+  await assertSucceeds(shedTechDepot.collection("onlineDefects").doc("def_station_1").get());
+  await assertFails(unauthDepot.collection("onlineDefects").get());
+
+  // Station Duty Staff CAN resolve their own logged defect, CANNOT resolve SI's defect, CANNOT delete any defect
+  await assertSucceeds(
+    stationTechDepot.collection("onlineDefects").doc("def_station_1").update({
+      status: "RESOLVED",
+      resolvedByUid: STATION_TECH_UID,
+      resolvedByName: "P. RAM KUMAR",
+      resolutionNotes: "Door switch adjusted at SC",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    stationTechDepot.collection("onlineDefects").doc("def_si_1").update({
+      status: "RESOLVED",
+      resolvedByUid: STATION_TECH_UID,
+      resolvedByName: "P. RAM KUMAR",
+      resolutionNotes: "Unauthorized resolve",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(stationTechDepot.collection("onlineDefects").doc("def_station_1").delete());
+
+  // JE (above Shift Incharge) CAN resolve SI's defect, CANNOT mutate immutable coachNumber, and CAN delete
+  await assertFails(
+    jeDepot.collection("onlineDefects").doc("def_si_1").update({
+      coachNumber: "999999",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    jeDepot.collection("onlineDefects").doc("def_si_1").update({
+      status: "RESOLVED",
+      resolvedByUid: JE_UID,
+      resolvedByName: "JE Officer",
+      resolutionNotes: "Attended in pit line",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(jeDepot.collection("onlineDefects").doc("def_si_1").delete());
+});
+
+test("Leave cancellation & back-dated modification: staff can only delete own unsanctioned/upcoming leaves; only SSE or Admin can modify/cancel back-dated leaves", async () => {
+  await seedSharedDepotBase();
+  const SSE_UID = "sse_role_uid";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const depot = ctx.firestore().collection("depots").doc(DEPOT_ID);
+    const ts = new Date(Date.now() - 5000);
+    await depot.collection("userRoles").doc(SSE_UID).set({
+      uid: SSE_UID,
+      email: "sse.officer@example.com",
+      displayName: "SSE Officer",
+      role: "SSE",
+      staffId: "staff_1",
+      updatedByUid: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    const seedLeave = (id, overrides) => depot.collection("leaves").doc(id).set({
+      userId: DEPOT_ID,
+      staffId: "staff_7",
+      staffName: "P. RAM KUMAR",
+      leaveType: "CL",
+      startDate: istDateOffset(3),
+      endDate: istDateOffset(4),
+      status: "PENDING",
+      appliedByUid: TECH_UID,
+      appliedByName: "P. RAM KUMAR",
+      forwardedToStaffId: "staff_1",
+      forwardedToName: "VENKATA KRISHNA",
+      reviewedByName: "",
+      notes: "Seeded leave",
+      createdAt: ts,
+      updatedAt: ts,
+      ...overrides,
+    });
+
+    await seedLeave("lv_tech_pending_today", {
+      startDate: istDateOffset(0),
+      endDate: istDateOffset(1),
+      status: "PENDING",
+    });
+    await seedLeave("lv_tech_approved_upcoming", {
+      startDate: istDateOffset(5),
+      endDate: istDateOffset(6),
+      status: "APPROVED",
+    });
+    await seedLeave("lv_tech_approved_today", {
+      startDate: istDateOffset(0),
+      endDate: istDateOffset(1),
+      status: "APPROVED",
+    });
+    await seedLeave("lv_tech_backdated_pending", {
+      startDate: istDateOffset(-2),
+      endDate: istDateOffset(1),
+      status: "PENDING",
+    });
+    await seedLeave("lv_tech_backdated_approved", {
+      startDate: istDateOffset(-5),
+      endDate: istDateOffset(-3),
+      status: "APPROVED",
+    });
+    await seedLeave("lv_tech_backdated_admin", {
+      startDate: istDateOffset(-6),
+      endDate: istDateOffset(-4),
+      status: "APPROVED",
+    });
+    await seedLeave("lv_other_upcoming", {
+      staffId: "staff_29",
+      staffName: "OTHER STAFF",
+      appliedByUid: "other_staff_uid",
+      startDate: istDateOffset(4),
+      endDate: istDateOffset(5),
+      status: "PENDING",
+    });
+  });
+
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+  const supDepot = supervisorContext().firestore().collection("depots").doc(DEPOT_ID);
+  const sseDepot = testEnv.authenticatedContext(SSE_UID, {
+    email: "sse.officer@example.com",
+    email_verified: true,
+  }).firestore().collection("depots").doc(DEPOT_ID);
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  // Staff CAN delete own unsanctioned leave (today) and own upcoming sanctioned leave
+  await assertSucceeds(techDepot.collection("leaves").doc("lv_tech_pending_today").delete());
+  await assertSucceeds(techDepot.collection("leaves").doc("lv_tech_approved_upcoming").delete());
+
+  // Staff CANNOT delete own sanctioned leave starting today, back-dated leaves, or another staff's leave
+  await assertFails(techDepot.collection("leaves").doc("lv_tech_approved_today").delete());
+  await assertFails(techDepot.collection("leaves").doc("lv_tech_backdated_pending").delete());
+  await assertFails(techDepot.collection("leaves").doc("lv_tech_backdated_approved").delete());
+  await assertFails(techDepot.collection("leaves").doc("lv_other_upcoming").delete());
+
+  // Supervisor (not SSE or Admin) CANNOT modify or cancel back-dated leaves, nor move an upcoming leave into back dates
+  await assertFails(
+    supDepot.collection("leaves").doc("lv_tech_backdated_approved").update({
+      notes: "Supervisor trying back-date edit",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(supDepot.collection("leaves").doc("lv_tech_backdated_approved").delete());
+  await assertFails(
+    supDepot.collection("leaves").doc("lv_other_upcoming").update({
+      startDate: istDateOffset(-2),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // SSE CAN modify and cancel back-dated leaves
+  await assertSucceeds(
+    sseDepot.collection("leaves").doc("lv_tech_backdated_approved").update({
+      notes: "SSE corrected back-dated record",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(sseDepot.collection("leaves").doc("lv_tech_backdated_approved").delete());
+
+  // Admin CAN modify and cancel back-dated leaves
+  await assertSucceeds(
+    adminDepot.collection("leaves").doc("lv_tech_backdated_admin").update({
+      status: "CANCELLED",
+      notes: "Admin cancelled back-dated record",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(adminDepot.collection("leaves").doc("lv_tech_backdated_admin").delete());
+});
+
+

@@ -14,10 +14,14 @@ import com.example.model.EmergencyOverrideLog
 import com.example.model.IMPORTANT_DEPOT_CONTACTS
 import com.example.model.ImportantContact
 import com.example.domain.RakeFormationEngine
+import com.example.model.DefectSeverity
+import com.example.model.DefectStatus
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
+import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
+import com.example.model.RakePositionRecord
 import com.example.model.RoleAccessPolicy
 import com.example.model.RoleInvite
 import com.example.model.ShiftSlotAssignment
@@ -1077,6 +1081,206 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     val cleanId = rakeId.trim()
     if (cleanId.isBlank()) return
     val docRef = depotDoc().collection("rakes").document(cleanId)
+    try {
+      docRef.delete().awaitLocalOrServer(OperationType.DELETE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
+    }
+  }
+
+  override fun observeRakePositions(depotId: String): Flow<List<RakePositionRecord>> = flow {
+    requireAuthUid()
+    val col = db.collection("depots").document(depotId).collection("rakePositions")
+    emitAll(
+      col.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            RakePositionRecord::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+          ).sortedWith(
+            compareByDescending<RakePositionRecord> { it.date }
+              .thenByDescending { it.sessionEnum.ordinal }
+          )
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, col.path)
+          throw error
+        }
+    )
+  }
+
+  override suspend fun saveRakePosition(
+    record: RakePositionRecord,
+    existingDocPresent: Boolean,
+    updatedByUid: String,
+    updatedByName: String
+  ): String {
+    val authUid = requireAuthUid()
+    val actorUid = updatedByUid.trim().take(128).ifBlank { authUid }
+    val actorName = updatedByName.trim().take(100).ifBlank { "Depot Control" }
+    val cleanDate = record.date.trim().take(10)
+    val session = record.sessionEnum
+    val docId = "${cleanDate}_${session.name}"
+    val docRef = depotDoc().collection("rakePositions").document(docId)
+    val cleanPositions = record.positions.entries
+      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+      .associate { it.key.trim() to it.value.trim().take(128) }
+    val cleanLabels = record.positionLabels.entries
+      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+      .associate { it.key.trim() to it.value.trim().take(80) }
+    val cleanRemarks = record.remarks.trim().take(300)
+    try {
+      val exists = existingDocPresent || docRef.existsOfflineAware()
+      if (exists) {
+        docRef.update(
+          mapOf(
+            "positions" to cleanPositions,
+            "positionLabels" to cleanLabels,
+            "remarks" to cleanRemarks,
+            "updatedByUid" to actorUid,
+            "updatedByName" to actorName,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+      } else {
+        docRef.set(
+          mapOf(
+            "userId" to depotId,
+            "date" to cleanDate,
+            "session" to session.name,
+            "positions" to cleanPositions,
+            "positionLabels" to cleanLabels,
+            "remarks" to cleanRemarks,
+            "updatedByUid" to actorUid,
+            "updatedByName" to actorName,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      }
+      return docId
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  override fun observeOnlineDefects(depotId: String): Flow<List<OnlineDefectRecord>> = flow {
+    requireAuthUid()
+    val col = db.collection("depots").document(depotId).collection("onlineDefects")
+    emitAll(
+      col.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            OnlineDefectRecord::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+          ).sortedWith(
+            compareByDescending<OnlineDefectRecord> { it.createdAt?.seconds ?: 0L }
+              .thenByDescending { it.date }
+          )
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, col.path)
+          throw error
+        }
+    )
+  }
+
+  override suspend fun addOnlineDefect(defect: OnlineDefectRecord): String {
+    val authUid = requireAuthUid()
+    val docId = defect.id.trim().takeIf { it.isNotBlank() }
+      ?: "defect_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    val docRef = depotDoc().collection("onlineDefects").document(docId)
+    val cleanDate = defect.date.trim().take(10)
+    val cleanRakeId = defect.rakeId.trim().take(128)
+    val cleanRakeName = defect.rakeName.trim().take(80)
+    val cleanRakeCategory = defect.rakeCategory.trim().take(40)
+    val cleanCoachNumber = defect.coachNumber.trim().take(24)
+    val cleanCoachRole = defect.coachRole.trim().take(16)
+    val cleanCoachPosition = defect.coachPosition.coerceIn(1L, 32L)
+    val cleanCoachEndTag = defect.coachEndTag.trim().take(16)
+    val cleanDescription = defect.defectDescription.trim().take(600)
+    val cleanReporterName = defect.reportedByName.trim().ifBlank { "Depot Staff" }.take(100)
+    val cleanReporterRole = defect.reportedByRole.trim().ifBlank { "Staff" }.take(40)
+    try {
+      docRef.set(
+        mapOf(
+          "userId" to depotId,
+          "date" to cleanDate,
+          "rakeId" to cleanRakeId,
+          "rakeName" to cleanRakeName,
+          "rakeCategory" to cleanRakeCategory,
+          "coachNumber" to cleanCoachNumber,
+          "coachRole" to cleanCoachRole,
+          "coachPosition" to cleanCoachPosition,
+          "coachEndTag" to cleanCoachEndTag,
+          "defectDescription" to cleanDescription,
+          "severity" to defect.severityEnum.name,
+          "status" to DefectStatus.OPEN.name,
+          "reportedByUid" to authUid,
+          "reportedByName" to cleanReporterName,
+          "reportedByRole" to cleanReporterRole,
+          "resolvedByUid" to "",
+          "resolvedByName" to "",
+          "resolutionNotes" to "",
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      return docId
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun updateOnlineDefect(
+    defectId: String,
+    defectDescription: String,
+    severity: DefectSeverity,
+    status: DefectStatus,
+    resolvedByUid: String,
+    resolvedByName: String,
+    resolutionNotes: String
+  ) {
+    requireAuthUid()
+    val cleanId = defectId.trim()
+    if (cleanId.isBlank()) return
+    val docRef = depotDoc().collection("onlineDefects").document(cleanId)
+    val cleanDescription = defectDescription.trim().take(600)
+    val isResolved = status == DefectStatus.RESOLVED
+    try {
+      docRef.update(
+        mapOf(
+          "defectDescription" to cleanDescription,
+          "severity" to severity.name,
+          "status" to status.name,
+          "resolvedByUid" to if (isResolved) resolvedByUid.trim().take(128) else "",
+          "resolvedByName" to if (isResolved) resolvedByName.trim().take(100) else "",
+          "resolutionNotes" to if (isResolved) resolutionNotes.trim().take(400) else "",
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun deleteOnlineDefect(defectId: String) {
+    requireAuthUid()
+    val cleanId = defectId.trim()
+    if (cleanId.isBlank()) return
+    val docRef = depotDoc().collection("onlineDefects").document(cleanId)
     try {
       docRef.delete().awaitLocalOrServer(OperationType.DELETE, docRef.path)
     } catch (e: CancellationException) {

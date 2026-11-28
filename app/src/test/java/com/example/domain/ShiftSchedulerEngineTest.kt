@@ -569,4 +569,82 @@ class ShiftSchedulerEngineTest {
       }
     }
   }
+
+  @Test
+  fun afternoon1422AndSameDateNight2206_allowedWithoutConflictInBothDirections() {
+    val presentDate = LocalDate.of(2026, 11, 20)
+    val nextDutyDate = presentDate.plusDays(1)
+    val prevDate = presentDate.minusDays(1)
+    val candidate = staff.first { it.name == "P. RAM KUMAR" }.copy(
+      stationDuty = true,
+      shedDuty = true,
+      weeklyRestDay = WeeklyRestDay.NONE.name
+    )
+    val testRoster = listOf(candidate)
+
+    // 14/22 on presentDate (duty date = presentDate)
+    val afternoonPresentSlot = ShiftSchedulerEngine.buildDutyDaySlots(presentDate)
+      .first { it.shiftType == ShiftType.SHIFT_14_22 && it.dutyArea == DutyArea.STATION_SC }
+    // 22/06 on presentDate (duty date = presentDate + 1)
+    val nightPresentSlot = ShiftSchedulerEngine.buildDutyDaySlots(nextDutyDate)
+      .first { it.shiftType == ShiftType.SHIFT_22_06 && it.dutyArea == DutyArea.STATION_UR }
+    // 22/06 on prevDate (duty date = presentDate -> same duty day as presentDate 14/22)
+    val nightPrevSlot = ShiftSchedulerEngine.buildDutyDaySlots(presentDate)
+      .first { it.shiftType == ShiftType.SHIFT_22_06 && it.dutyArea == DutyArea.STATION_UR }
+
+    assertEquals(presentDate.toString(), afternoonPresentSlot.date)
+    assertEquals(presentDate.toString(), nightPresentSlot.date)
+    assertEquals(prevDate.toString(), nightPrevSlot.date)
+
+    // Direction 1: Assigned to 14/22 on presentDate -> eligible for 22/06 on presentDate with NO conflict
+    val afternoonAssignment = listOf(
+      ShiftSlotAssignment(
+        id = afternoonPresentSlot.documentId,
+        date = afternoonPresentSlot.date,
+        shiftType = ShiftType.SHIFT_14_22.name,
+        dutyArea = DutyArea.STATION_SC.name,
+        roleType = SlotRoleType.GENERAL_DUTY.name,
+        slotIndex = 0,
+        staffId = candidate.id,
+        staffName = candidate.name
+      )
+    )
+    assertTrue(
+      "14/22 on presentDate must allow 22/06 on presentDate without conflict",
+      ShiftSchedulerEngine.detectConflicts(candidate, nightPresentSlot, presentDate, afternoonAssignment, emptyList()).isEmpty()
+    )
+    assertTrue(
+      ShiftSchedulerEngine.evaluateCandidatesForSlot(nightPresentSlot, testRoster, afternoonAssignment, emptyList())
+        .first { it.staff.id == candidate.id }
+        .isFullyEligible
+    )
+    // Same-duty-day prevDate 22/06 must still conflict with presentDate 14/22
+    assertTrue(
+      ShiftSchedulerEngine.detectConflicts(candidate, nightPrevSlot, prevDate, afternoonAssignment, emptyList())
+        .contains(ConflictReason.CONSECUTIVE_SHIFT_REST)
+    )
+
+    // Direction 2: Assigned to 22/06 on presentDate -> eligible for 14/22 on presentDate with NO conflict
+    val nightAssignment = listOf(
+      ShiftSlotAssignment(
+        id = nightPresentSlot.documentId,
+        date = nightPresentSlot.date,
+        shiftType = ShiftType.SHIFT_22_06.name,
+        dutyArea = DutyArea.STATION_UR.name,
+        roleType = SlotRoleType.GENERAL_DUTY.name,
+        slotIndex = 0,
+        staffId = candidate.id,
+        staffName = candidate.name
+      )
+    )
+    assertTrue(
+      "22/06 on presentDate must allow 14/22 on presentDate without conflict",
+      ShiftSchedulerEngine.detectConflicts(candidate, afternoonPresentSlot, presentDate, nightAssignment, emptyList()).isEmpty()
+    )
+    assertTrue(
+      ShiftSchedulerEngine.evaluateCandidatesForSlot(afternoonPresentSlot, testRoster, nightAssignment, emptyList())
+        .first { it.staff.id == candidate.id }
+        .isFullyEligible
+    )
+  }
 }
