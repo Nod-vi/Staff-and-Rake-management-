@@ -140,6 +140,7 @@ import com.example.auth.DepotRoleManager
 import com.example.auth.DepotSessionUser
 import com.example.auth.OnlineAccountService
 import com.example.auth.OnlineCredentialVerifyResult
+import com.example.auth.APPCHECK_DEBUG_TOKEN_EXTRA
 import com.example.auth.authStateFlow
 import com.example.auth.configureAppCheck
 import com.example.auth.signOutAndWait
@@ -263,6 +264,9 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    if (intent.hasExtra(APPCHECK_DEBUG_TOKEN_EXTRA)) {
+      configureAppCheck(this, intent)
+    }
     handleNavigationIntent(intent)
   }
 
