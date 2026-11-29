@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EditNote
@@ -117,6 +118,8 @@ fun RolesManagerScreen(
   isBusy: Boolean,
   onSaveRoleAccess: (UserRole, Map<DepotMenuItem, MenuAccessLevel>, Boolean) -> Unit,
   onResetRoleAccess: (UserRole) -> Unit,
+  onToggleShiftInchargeSelector: (Boolean) -> Unit = {},
+  onToggleShiftHandoverAndShunting: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   if (userRole != UserRole.ADMIN) {
@@ -282,6 +285,168 @@ fun RolesManagerScreen(
                 textColor = SignalEmeraldOnContainer
               )
             }
+          }
+        }
+      }
+
+      // On-Duty ShiftIncharge Selector Feature Toggle Card
+      item(key = "shift_incharge_selector_toggle") {
+        val enabled = depotSettings.shiftInchargeSelectorEnabled
+        GlassTile(
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("roles_shift_incharge_feature_card"),
+          tintColor = if (enabled) {
+            SignalEmeraldContainer.copy(alpha = 0.24f)
+          } else {
+            GlassSurfaceSoft
+          }
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              GlassIconOrb(
+                modifier = Modifier.size(44.dp),
+                tintColor = if (enabled) {
+                  SignalEmeraldContainer.copy(alpha = 0.78f)
+                } else {
+                  RailwayCobaltContainer.copy(alpha = 0.45f)
+                }
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Call,
+                  contentDescription = null,
+                  tint = if (enabled) SignalEmeraldOnContainer else RailwayCobaltOnContainer,
+                  modifier = Modifier.size(22.dp)
+                )
+              }
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+              ) {
+                Text(
+                  text = stringResource(R.string.roles_shift_incharge_toggle_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = NavyInk
+                )
+                GlassPillBadge(
+                  text = if (enabled) "Enabled · Live for ShiftIncharge & Technicians" else "Disabled",
+                  tintColor = if (enabled) {
+                    SignalEmeraldContainer.copy(alpha = 0.72f)
+                  } else {
+                    GlassSurfaceMid
+                  },
+                  textColor = if (enabled) SignalEmeraldOnContainer else SteelSecondaryInk
+                )
+              }
+              Switch(
+                checked = enabled,
+                onCheckedChange = { onToggleShiftInchargeSelector(it) },
+                enabled = !isBusy,
+                colors = SwitchDefaults.colors(
+                  checkedThumbColor = Color.White,
+                  checkedTrackColor = SignalEmerald,
+                  uncheckedThumbColor = Color.White,
+                  uncheckedTrackColor = SteelSecondaryInk.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier.testTag("roles_shift_incharge_feature_toggle")
+              )
+            }
+            Text(
+              text = stringResource(R.string.roles_shift_incharge_toggle_subtitle),
+              style = MaterialTheme.typography.bodySmall,
+              color = SteelSecondaryInk
+            )
+          }
+        }
+      }
+
+      // Shift Handover & SSE Shunting Instructions Feature Toggle Card
+      item(key = "shift_handover_shunting_toggle") {
+        val enabled = depotSettings.shiftHandoverAndShuntingEnabled
+        GlassTile(
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("roles_handover_shunting_feature_card"),
+          tintColor = if (enabled) {
+            SignalEmeraldContainer.copy(alpha = 0.24f)
+          } else {
+            GlassSurfaceSoft
+          }
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              GlassIconOrb(
+                modifier = Modifier.size(44.dp),
+                tintColor = if (enabled) {
+                  SignalEmeraldContainer.copy(alpha = 0.78f)
+                } else {
+                  RailwayCobaltContainer.copy(alpha = 0.45f)
+                }
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.EditNote,
+                  contentDescription = null,
+                  tint = if (enabled) SignalEmeraldOnContainer else RailwayCobaltOnContainer,
+                  modifier = Modifier.size(22.dp)
+                )
+              }
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+              ) {
+                Text(
+                  text = stringResource(R.string.roles_handover_shunting_toggle_title),
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = NavyInk
+                )
+                GlassPillBadge(
+                  text = if (enabled) "Enabled · ShiftIncharge, SSE & Admin" else "Disabled",
+                  tintColor = if (enabled) {
+                    SignalEmeraldContainer.copy(alpha = 0.72f)
+                  } else {
+                    GlassSurfaceMid
+                  },
+                  textColor = if (enabled) SignalEmeraldOnContainer else SteelSecondaryInk
+                )
+              }
+              Switch(
+                checked = enabled,
+                onCheckedChange = { onToggleShiftHandoverAndShunting(it) },
+                enabled = !isBusy,
+                colors = SwitchDefaults.colors(
+                  checkedThumbColor = Color.White,
+                  checkedTrackColor = SignalEmerald,
+                  uncheckedThumbColor = Color.White,
+                  uncheckedTrackColor = SteelSecondaryInk.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier.testTag("roles_handover_shunting_feature_toggle")
+              )
+            }
+            Text(
+              text = stringResource(R.string.roles_handover_shunting_toggle_subtitle),
+              style = MaterialTheme.typography.bodySmall,
+              color = SteelSecondaryInk
+            )
           }
         }
       }

@@ -50,9 +50,13 @@ import com.example.model.RakeScheduleEngine
 import com.example.model.RoadScheduleEntry
 import com.example.model.ResolvedRoleAccess
 import com.example.model.RoleAccessPolicy
+import com.example.model.ShiftHandoverEngine
+import com.example.model.ShiftHandoverRecord
+import com.example.model.ShiftNotePriority
 import com.example.model.ShiftSlotAssignment
 import com.example.model.ShiftSlotSpec
 import com.example.model.ShiftType
+import com.example.model.ShuntingInstructionRecord
 import com.example.model.SlotRoleType
 import com.example.model.StaffLeaveAccount
 import com.example.model.StaffMember
@@ -348,6 +352,48 @@ class RosterViewModel(
         repository.observeDutyPermissions(depotId)
           .catch { error ->
             Log.w(TAG, "Error observing duty permissions", unwrapFirestoreError(error))
+            emit(emptyList())
+          }
+      } else {
+        flowOf(emptyList())
+      }
+    }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  // Shift Handover notes — strictly observed ONLY for ShiftIncharge, SSE, and Admin when enabled by Admin
+  val shiftHandoversState: StateFlow<List<ShiftHandoverRecord>> = combine(
+    _userRole,
+    depotSettingsState,
+    _syncRetryTrigger
+  ) { role, settings, _ ->
+    ShiftHandoverEngine.canAccessShiftHandover(role) && settings.shiftHandoverAndShuntingEnabled
+  }
+    .flatMapLatest { canAccess ->
+      if (canAccess) {
+        repository.observeShiftHandovers(depotId)
+          .catch { error ->
+            Log.w(TAG, "Error observing shift handovers", unwrapFirestoreError(error))
+            emit(emptyList())
+          }
+      } else {
+        flowOf(emptyList())
+      }
+    }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  // SSE Shunting Instructions — strictly observed ONLY for ShiftIncharge, SSE, and Admin when enabled by Admin
+  val shuntingInstructionsState: StateFlow<List<ShuntingInstructionRecord>> = combine(
+    _userRole,
+    depotSettingsState,
+    _syncRetryTrigger
+  ) { role, settings, _ ->
+    ShiftHandoverEngine.canAccessShiftHandover(role) && settings.shiftHandoverAndShuntingEnabled
+  }
+    .flatMapLatest { canAccess ->
+      if (canAccess) {
+        repository.observeShuntingInstructions(depotId)
+          .catch { error ->
+            Log.w(TAG, "Error observing shunting instructions", unwrapFirestoreError(error))
             emit(emptyList())
           }
       } else {
@@ -1327,6 +1373,121 @@ class RosterViewModel(
         throw e
       } catch (e: Exception) {
         _actionStatus.value = "Failed to update share setting: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun setShiftInchargeSelectorEnabled(enabled: Boolean) {
+    if (!currentAccess().isAdmin) {
+      _actionStatus.value = "Only Admin can toggle the On-Duty ShiftIncharge selector feature."
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.updateShiftInchargeSelectorEnabled(enabled, _actorUid.value)
+        }
+        _actionStatus.value = if (enabled) {
+          "On-Duty ShiftIncharge dropdown & Technician call banner enabled."
+        } else {
+          "On-Duty ShiftIncharge dropdown & Technician call banner hidden."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to update ShiftIncharge feature setting: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun setShiftHandoverAndShuntingEnabled(enabled: Boolean) {
+    if (!currentAccess().isAdmin) {
+      _actionStatus.value = "Only Admin can toggle the Shift Handover & Shunting Instructions feature."
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.updateShiftHandoverAndShuntingEnabled(enabled, _actorUid.value)
+        }
+        _actionStatus.value = if (enabled) {
+          "Shift Handover Log & SSE Shunting Instructions enabled."
+        } else {
+          "Shift Handover Log & SSE Shunting Instructions disabled."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to update Shift Handover feature setting: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun selectActiveShiftIncharge(shiftKey: String, staff: StaffMember?) {
+    val role = _userRole.value
+    val allowedRoles = setOf(
+      UserRole.SHIFT_INCHARGE,
+      UserRole.JE,
+      UserRole.SSE,
+      UserRole.SUPERVISOR,
+      UserRole.ADMIN
+    )
+    if (role !in allowedRoles) {
+      _actionStatus.value = "Only ShiftIncharge, JE, SSE, Supervisor, or Admin can select the on-duty ShiftIncharge."
+      return
+    }
+    if (!depotSettingsState.value.shiftInchargeSelectorEnabled) {
+      _actionStatus.value = "On-Duty ShiftIncharge selector is currently disabled by Admin in Roles Manager."
+      return
+    }
+    if (staff != null && staff.designationEnum != Designation.SSE && staff.designationEnum != Designation.JE) {
+      _actionStatus.value = "Only SSE or JE officers can be selected as On-Duty ShiftIncharge."
+      return
+    }
+    val cleanShiftKey = shiftKey.trim()
+    if (staff != null && cleanShiftKey.isBlank()) {
+      _actionStatus.value = "Unable to resolve current shift window."
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          if (staff == null) {
+            repository.updateActiveShiftIncharge(
+              shiftKey = "",
+              staffId = "",
+              staffName = "",
+              designation = "",
+              updatedByUid = _actorUid.value
+            )
+          } else {
+            repository.updateActiveShiftIncharge(
+              shiftKey = cleanShiftKey,
+              staffId = staff.id,
+              staffName = staff.name,
+              designation = staff.designationEnum.name,
+              updatedByUid = _actorUid.value
+            )
+          }
+        }
+        _actionStatus.value = if (staff == null) {
+          "Cleared On-Duty ShiftIncharge selection for this shift."
+        } else {
+          "On-Duty ShiftIncharge set to ${staff.designationEnum.name} ${staff.name}."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to save On-Duty ShiftIncharge: ${e.localizedMessage ?: "Error"}"
       } finally {
         _isBusy.value = false
       }
@@ -2642,8 +2803,19 @@ class RosterViewModel(
     selections: Map<String, String>,
     remarks: String
   ) {
-    if (!currentAccess().canEditRakes) {
-      _actionStatus.value = "Edit or Full Control on Rake Manager is required to update Rake Position."
+    val linkedStaffId = currentUserProfile.value?.staffId?.trim().orEmpty()
+    val currentAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
+    val canEdit = RakePositionEngine.canEditRakePosition(
+      date = date,
+      session = session,
+      roleAccess = currentAccess(),
+      linkedStaffId = linkedStaffId,
+      assignments = currentAssignments
+    )
+    if (!canEdit) {
+      val shiftCode = RakePositionEngine.requiredStationShiftForSession(session).code
+      _actionStatus.value =
+        "Only $shiftCode Station assigned staff for $date or ShiftIncharge & above can update the ${session.label} Rake Position."
       return
     }
     val dateStr = date.toString()
@@ -2992,6 +3164,337 @@ class RosterViewModel(
             if (upcoming.tomorrowDuties.isEmpty()) "None assigned"
             else upcoming.tomorrowDuties.joinToString("; ") { "${it.shiftType.code} ${it.dutyArea.label} (${it.assignment.date})" })
         }
+      }
+    }
+  }
+
+  fun addShiftHandoverNote(
+    date: LocalDate,
+    fromShift: ShiftType,
+    priority: ShiftNotePriority,
+    note: String,
+    authorNameOverride: String = ""
+  ) {
+    val role = _userRole.value
+    if (!ShiftHandoverEngine.canAccessShiftHandover(role)) {
+      _actionStatus.value = "Shift Handover notes are restricted to ShiftIncharge, SSE, and Admin."
+      return
+    }
+    if (!depotSettingsState.value.shiftHandoverAndShuntingEnabled) {
+      _actionStatus.value = "Shift Handover & Shunting Log is currently disabled by Admin in Roles Manager."
+      return
+    }
+    val cleanNote = note.trim()
+    if (cleanNote.isBlank()) {
+      _actionStatus.value = "Please enter shift handover notes before saving."
+      return
+    }
+    val safeFrom = if (fromShift in ShiftHandoverEngine.OPERATIONAL_SHIFTS) fromShift else ShiftType.SHIFT_06_14
+    val toShift = ShiftHandoverEngine.nextShift(safeFrom)
+    val authorName = authorNameOverride.trim().ifBlank { _actorName.value.trim() }.ifBlank { role.label }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.addShiftHandover(
+            ShiftHandoverRecord(
+              userId = depotId,
+              date = date.toString(),
+              fromShift = safeFrom.name,
+              toShift = toShift.name,
+              priority = priority.name,
+              note = cleanNote.take(1000),
+              createdByUid = _actorUid.value,
+              createdByName = authorName.take(100)
+            )
+          )
+        }
+        _actionStatus.value = "Shift handover note posted (${safeFrom.code} → ${toShift.code})."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to save handover note: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun acknowledgeShiftHandover(
+    record: ShiftHandoverRecord,
+    acknowledgerNameOverride: String = ""
+  ) {
+    val role = _userRole.value
+    if (!ShiftHandoverEngine.canAccessShiftHandover(role)) {
+      _actionStatus.value = "Only ShiftIncharge, SSE, or Admin can acknowledge shift handovers."
+      return
+    }
+    if (!depotSettingsState.value.shiftHandoverAndShuntingEnabled) {
+      _actionStatus.value = "Shift Handover & Shunting Log is currently disabled by Admin in Roles Manager."
+      return
+    }
+    val nextUid = if (record.isAcknowledged) "" else _actorUid.value
+    val nextName = if (record.isAcknowledged) {
+      ""
+    } else {
+      acknowledgerNameOverride.trim().ifBlank { _actorName.value.trim() }.ifBlank { role.label }
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.acknowledgeShiftHandover(
+            handoverId = record.id,
+            ackByUid = nextUid,
+            ackByName = nextName
+          )
+        }
+        _actionStatus.value = if (nextUid.isBlank()) {
+          "Shift handover acknowledgment cleared."
+        } else {
+          "Shift handover acknowledged by $nextName."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to update handover status: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun deleteShiftHandover(handoverId: String) {
+    val role = _userRole.value
+    if (!ShiftHandoverEngine.canAccessShiftHandover(role)) {
+      _actionStatus.value = "Only ShiftIncharge, SSE, or Admin can delete handover notes."
+      return
+    }
+    if (!depotSettingsState.value.shiftHandoverAndShuntingEnabled) {
+      _actionStatus.value = "Shift Handover & Shunting Log is currently disabled by Admin in Roles Manager."
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.deleteShiftHandover(handoverId)
+        }
+        _actionStatus.value = "Shift handover note deleted."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to delete handover note: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun saveShuntingInstruction(
+    date: LocalDate,
+    shiftType: ShiftType,
+    priority: ShiftNotePriority,
+    instructions: String,
+    existingId: String = ""
+  ) {
+    val role = _userRole.value
+    if (!ShiftHandoverEngine.canManageShuntingInstructions(role)) {
+      _actionStatus.value = "Only SSE and Admin can add or edit shunting instructions."
+      return
+    }
+    if (!depotSettingsState.value.shiftHandoverAndShuntingEnabled) {
+      _actionStatus.value = "Shift Handover & Shunting Log is currently disabled by Admin in Roles Manager."
+      return
+    }
+    val cleanText = instructions.trim()
+    if (cleanText.isBlank()) {
+      _actionStatus.value = "Please enter shunting instructions before saving."
+      return
+    }
+    val safeShift = if (shiftType in ShiftHandoverEngine.OPERATIONAL_SHIFTS) shiftType else ShiftType.SHIFT_06_14
+    val authorName = _actorName.value.trim().ifBlank { role.label }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.saveShuntingInstruction(
+            record = ShuntingInstructionRecord(
+              id = existingId.trim(),
+              userId = depotId,
+              date = date.toString(),
+              shiftType = safeShift.name,
+              priority = priority.name,
+              instructions = cleanText.take(1200),
+              createdByUid = _actorUid.value,
+              createdByName = authorName.take(100),
+              createdByRole = role.name
+            ),
+            existingDocPresent = existingId.isNotBlank()
+          )
+        }
+        _actionStatus.value = if (existingId.isBlank()) {
+          "Shunting instruction posted for $date (${safeShift.code} shift)."
+        } else {
+          "Shunting instruction updated for $date (${safeShift.code} shift)."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to save shunting instruction: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun toggleShuntingInstructionCompleted(
+    record: ShuntingInstructionRecord,
+    completerNameOverride: String = ""
+  ) {
+    val role = _userRole.value
+    if (!ShiftHandoverEngine.canAccessShiftHandover(role)) {
+      _actionStatus.value = "Only ShiftIncharge, SSE, or Admin can update shunting status."
+      return
+    }
+    if (!depotSettingsState.value.shiftHandoverAndShuntingEnabled) {
+      _actionStatus.value = "Shift Handover & Shunting Log is currently disabled by Admin in Roles Manager."
+      return
+    }
+    val nextUid = if (record.isCompleted) "" else _actorUid.value
+    val nextName = if (record.isCompleted) {
+      ""
+    } else {
+      completerNameOverride.trim().ifBlank { _actorName.value.trim() }.ifBlank { role.label }
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.setShuntingInstructionCompleted(
+            instructionId = record.id,
+            completedByUid = nextUid,
+            completedByName = nextName
+          )
+        }
+        _actionStatus.value = if (nextUid.isBlank()) {
+          "Shunting instruction reopened."
+        } else {
+          "Shunting instruction marked done by $nextName."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to update shunting status: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun deleteShuntingInstruction(instructionId: String) {
+    val role = _userRole.value
+    if (!ShiftHandoverEngine.canManageShuntingInstructions(role)) {
+      _actionStatus.value = "Only SSE and Admin can delete shunting instructions."
+      return
+    }
+    if (!depotSettingsState.value.shiftHandoverAndShuntingEnabled) {
+      _actionStatus.value = "Shift Handover & Shunting Log is currently disabled by Admin in Roles Manager."
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.deleteShuntingInstruction(instructionId)
+        }
+        _actionStatus.value = "Shunting instruction deleted."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to delete shunting instruction: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun forwardShiftHandoverToNextShift(
+    record: ShiftHandoverRecord,
+    activeShiftDate: LocalDate,
+    activeShift: ShiftType,
+    forwarderNameOverride: String = ""
+  ) {
+    val role = _userRole.value
+    if (!ShiftHandoverEngine.canAccessShiftHandover(role)) {
+      _actionStatus.value = "Only ShiftIncharge, SSE, or Admin can forward shift handover notes."
+      return
+    }
+    if (!depotSettingsState.value.shiftHandoverAndShuntingEnabled) {
+      _actionStatus.value = "Shift Handover & Shunting Log is currently disabled by Admin in Roles Manager."
+      return
+    }
+    val (nextDate, nextShift) = ShiftHandoverEngine.nextShiftDateAndType(activeShiftDate, activeShift)
+    val forwarderName = forwarderNameOverride.trim().ifBlank { _actorName.value.trim() }.ifBlank { role.label }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.forwardShiftHandover(
+            handoverId = record.id,
+            targetDate = nextDate.toString(),
+            targetShift = nextShift.name,
+            forwardedByUid = _actorUid.value,
+            forwardedByName = forwarderName.take(100)
+          )
+        }
+        _actionStatus.value = "Handover forwarded to ${nextShift.code} shift ($nextDate)."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to forward handover note: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun forwardShuntingInstructionToNextShift(
+    record: ShuntingInstructionRecord,
+    activeShiftDate: LocalDate,
+    activeShift: ShiftType,
+    forwarderNameOverride: String = ""
+  ) {
+    val role = _userRole.value
+    if (!ShiftHandoverEngine.canAccessShiftHandover(role)) {
+      _actionStatus.value = "Only ShiftIncharge, SSE, or Admin can forward shunting instructions."
+      return
+    }
+    if (!depotSettingsState.value.shiftHandoverAndShuntingEnabled) {
+      _actionStatus.value = "Shift Handover & Shunting Log is currently disabled by Admin in Roles Manager."
+      return
+    }
+    val (nextDate, nextShift) = ShiftHandoverEngine.nextShiftDateAndType(activeShiftDate, activeShift)
+    val forwarderName = forwarderNameOverride.trim().ifBlank { _actorName.value.trim() }.ifBlank { role.label }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.forwardShuntingInstruction(
+            instructionId = record.id,
+            targetDate = nextDate.toString(),
+            targetShift = nextShift.name,
+            forwardedByUid = _actorUid.value,
+            forwardedByName = forwarderName.take(100)
+          )
+        }
+        _actionStatus.value = "Shunting instruction forwarded to ${nextShift.code} shift ($nextDate)."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to forward shunting instruction: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
       }
     }
   }

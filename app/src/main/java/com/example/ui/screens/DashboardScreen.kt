@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.ShiftSchedulerEngine
 import com.example.domain.SupervisorAnalyticsEngine
+import com.example.model.DepotSettings
 import com.example.model.DepotUserProfile
 import com.example.model.DutyApprovalRequest
 import com.example.model.DutyDateLock
@@ -68,13 +69,18 @@ import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
+import com.example.model.ShiftHandoverRecord
+import com.example.model.ShiftNotePriority
 import com.example.model.ShiftSlotAssignment
 import com.example.model.ShiftType
+import com.example.model.ShuntingInstructionRecord
 import com.example.model.StaffLeaveAccount
 import com.example.model.StaffMember
 import com.example.model.UserRole
 import com.example.notifications.ScheduledDutyReminderInfo
 import com.example.notifications.TechnicianDutyNotifier
+import com.example.ui.components.ShiftHandoverLogCard
+import com.example.ui.components.ShuntingInstructionsCard
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.GlassIconOrb
 import com.example.ui.theme.GlassPillBadge
@@ -157,7 +163,20 @@ fun DashboardScreen(
   onToggleDutyNotifications: (Boolean) -> Unit = {},
   onSelectDutyReminderLeadMinutes: (Int) -> Unit = {},
   onNotificationPermissionChanged: () -> Unit = {},
-  onSendTestDutyNotification: () -> Unit = {}
+  onSendTestDutyNotification: () -> Unit = {},
+  depotSettings: DepotSettings = DepotSettings(),
+  onSelectShiftIncharge: (String, StaffMember?) -> Unit = { _, _ -> },
+  currentActorUid: String = "",
+  shiftHandovers: List<ShiftHandoverRecord> = emptyList(),
+  shuntingInstructions: List<ShuntingInstructionRecord> = emptyList(),
+  onAddShiftHandover: (LocalDate, ShiftType, ShiftNotePriority, String, String) -> Unit = { _, _, _, _, _ -> },
+  onAcknowledgeShiftHandover: (ShiftHandoverRecord, String) -> Unit = { _, _ -> },
+  onForwardShiftHandover: (ShiftHandoverRecord, LocalDate, ShiftType, String) -> Unit = { _, _, _, _ -> },
+  onDeleteShiftHandover: (String) -> Unit = {},
+  onSaveShuntingInstruction: (LocalDate, ShiftType, ShiftNotePriority, String, String) -> Unit = { _, _, _, _, _ -> },
+  onToggleShuntingCompleted: (ShuntingInstructionRecord, String) -> Unit = { _, _ -> },
+  onForwardShuntingInstruction: (ShuntingInstructionRecord, LocalDate, ShiftType, String) -> Unit = { _, _, _, _ -> },
+  onDeleteShuntingInstruction: (String) -> Unit = {}
 ) {
   if (userRole == UserRole.SHIFT_INCHARGE) {
     var showRakePosition by rememberSaveable { mutableStateOf(false) }
@@ -168,7 +187,9 @@ fun DashboardScreen(
       onSelectRakePosition = { showRakePosition = it },
       rakes = rakes,
       rakePositions = rakePositions,
-      canEditRakePosition = roleAccess.canEditRakes,
+      roleAccess = roleAccess,
+      linkedStaffId = linkedStaffId,
+      assignments = assignments,
       isBusy = isBusy,
       onSaveRakePosition = onSaveRakePosition
     ) {
@@ -178,15 +199,26 @@ fun DashboardScreen(
         leaves = leaves,
         dutyPermissions = dutyPermissions,
         importantContacts = importantContacts,
+        depotSettings = depotSettings,
         rakes = rakes,
         rakeSchedules = rakeSchedules,
         onlineDefects = onlineDefects,
         canEditRakeSchedule = roleAccess.canEditRakes,
         canArchiveDefectsToJobCard = OnlineDefectEngine.canArchiveToJobCard(roleAccess),
         isBusy = isBusy,
+        onSelectShiftIncharge = onSelectShiftIncharge,
         onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
         onOpenRakeSchedule = onOpenRakeSchedule,
-        onOpenPermissionsTab = onOpenPermissionsTab
+        onOpenPermissionsTab = onOpenPermissionsTab,
+        shiftHandovers = shiftHandovers,
+        shuntingInstructions = shuntingInstructions,
+        currentActorUid = currentActorUid,
+        onAddShiftHandover = onAddShiftHandover,
+        onAcknowledgeShiftHandover = onAcknowledgeShiftHandover,
+        onForwardShiftHandover = onForwardShiftHandover,
+        onDeleteShiftHandover = onDeleteShiftHandover,
+        onToggleShuntingCompleted = onToggleShuntingCompleted,
+        onForwardShuntingInstruction = onForwardShuntingInstruction
       )
     }
     return
@@ -201,7 +233,9 @@ fun DashboardScreen(
       onSelectRakePosition = { showRakePosition = it },
       rakes = rakes,
       rakePositions = rakePositions,
-      canEditRakePosition = roleAccess.canEditRakes,
+      roleAccess = roleAccess,
+      linkedStaffId = linkedStaffId,
+      assignments = assignments,
       isBusy = isBusy,
       onSaveRakePosition = onSaveRakePosition
     ) {
@@ -231,7 +265,8 @@ fun DashboardScreen(
         onlineDefects = onlineDefects,
         canArchiveDefectsToJobCard = OnlineDefectEngine.canArchiveToJobCard(roleAccess),
         onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
-        onOpenRakeSchedule = onOpenRakeSchedule
+        onOpenRakeSchedule = onOpenRakeSchedule,
+        depotSettings = depotSettings
       )
     }
     return
@@ -414,7 +449,9 @@ fun DashboardScreen(
         RakePositionTabContent(
           rakes = rakes,
           rakePositions = rakePositions,
-          canEdit = roleAccess.canEditRakes,
+          roleAccess = roleAccess,
+          linkedStaffId = linkedStaffId,
+          assignments = assignments,
           isBusy = isBusy,
           onSaveRakePosition = onSaveRakePosition,
           modifier = Modifier.weight(1f)
@@ -535,6 +572,38 @@ fun DashboardScreen(
                 onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
                 onOpenScheduleTab = onOpenRakeSchedule
               )
+            }
+
+            // Strictly visible ONLY to SSE and Admin (plus ShiftIncharge on ShiftInchargeDashboardContent) when enabled by Admin
+            if (depotSettings.shiftHandoverAndShuntingEnabled && (userRole == UserRole.SSE || userRole == UserRole.ADMIN)) {
+              item(key = "dash_sse_shunting_instructions", contentType = "shunting_instructions") {
+                ShuntingInstructionsCard(
+                  instructions = shuntingInstructions,
+                  activeShiftDate = liveShiftSnapshot.activeShiftAssignmentDate,
+                  activeShift = liveShiftSnapshot.activeShift,
+                  canManageInstructions = true,
+                  isBusy = isBusy,
+                  onSaveInstruction = onSaveShuntingInstruction,
+                  onToggleCompleted = onToggleShuntingCompleted,
+                  onForwardInstruction = onForwardShuntingInstruction,
+                  onDeleteInstruction = onDeleteShuntingInstruction
+                )
+              }
+
+              item(key = "dash_sse_shift_handover", contentType = "shift_handover") {
+                ShiftHandoverLogCard(
+                  handovers = shiftHandovers,
+                  activeShiftDate = liveShiftSnapshot.activeShiftAssignmentDate,
+                  activeShift = liveShiftSnapshot.activeShift,
+                  userRole = userRole,
+                  currentActorUid = currentActorUid,
+                  isBusy = isBusy,
+                  onAddHandover = onAddShiftHandover,
+                  onAcknowledgeHandover = onAcknowledgeShiftHandover,
+                  onForwardHandover = onForwardShiftHandover,
+                  onDeleteHandover = onDeleteShiftHandover
+                )
+              }
             }
 
             if (isSupervisorOrAdmin) {
@@ -1007,7 +1076,9 @@ private fun RoleDashboardRakePositionShell(
   onSelectRakePosition: (Boolean) -> Unit,
   rakes: List<RakeFormation>,
   rakePositions: List<RakePositionRecord>,
-  canEditRakePosition: Boolean,
+  roleAccess: com.example.model.ResolvedRoleAccess,
+  linkedStaffId: String,
+  assignments: List<ShiftSlotAssignment>,
   isBusy: Boolean,
   onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String) -> Unit,
   primaryContent: @Composable () -> Unit
@@ -1074,7 +1145,9 @@ private fun RoleDashboardRakePositionShell(
       RakePositionTabContent(
         rakes = rakes,
         rakePositions = rakePositions,
-        canEdit = canEditRakePosition,
+        roleAccess = roleAccess,
+        linkedStaffId = linkedStaffId,
+        assignments = assignments,
         isBusy = isBusy,
         onSaveRakePosition = onSaveRakePosition,
         modifier = Modifier.weight(1f)

@@ -400,6 +400,12 @@ data class RoleInvite(
   @get:Exclude val roleEnum: UserRole get() = UserRole.fromRaw(role)
 }
 
+data class ActiveShiftInchargeSelection(
+  val staffId: String,
+  val name: String,
+  val designation: String
+)
+
 @Keep
 @IgnoreExtraProperties
 data class DepotSettings(
@@ -412,10 +418,38 @@ data class DepotSettings(
   val rakesSchemaVersion: Long = 0L,
   val roleMenuAccess: Map<String, Map<String, String>> = emptyMap(),
   val roleJobCardAccess: Map<String, Boolean> = emptyMap(),
+  val shiftInchargeSelectorEnabled: Boolean = true,
+  val shiftHandoverAndShuntingEnabled: Boolean = true,
+  val activeShiftInchargeShiftKey: String = "",
+  val activeShiftInchargeStaffId: String = "",
+  val activeShiftInchargeName: String = "",
+  val activeShiftInchargeDesignation: String = "",
   val updatedByUid: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+  fun activeShiftInchargeFor(shiftKey: String): ActiveShiftInchargeSelection? {
+    val key = shiftKey.trim()
+    val name = activeShiftInchargeName.trim()
+    if (key.isBlank() || name.isBlank() || activeShiftInchargeShiftKey.trim() != key) {
+      return null
+    }
+    val desig = activeShiftInchargeDesignation.trim().uppercase().takeIf { it == "SSE" || it == "JE" }.orEmpty()
+    return ActiveShiftInchargeSelection(
+      staffId = activeShiftInchargeStaffId.trim(),
+      name = name,
+      designation = desig
+    )
+  }
+
+  companion object {
+    const val SHIFT_INCHARGE_CONTACT_DISPLAY = "79934 57328"
+    const val SHIFT_INCHARGE_CONTACT_DIAL = "7993457328"
+
+    fun liveShiftKey(shiftDate: java.time.LocalDate, shiftType: ShiftType): String =
+      "${shiftDate}_${shiftType.name}"
+  }
+}
 
 @Keep
 @IgnoreExtraProperties

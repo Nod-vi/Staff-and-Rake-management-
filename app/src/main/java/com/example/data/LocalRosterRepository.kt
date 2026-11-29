@@ -29,7 +29,11 @@ import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
 import com.example.model.RoadScheduleEntry
 import com.example.model.RoleAccessPolicy
+import com.example.model.ShiftHandoverRecord
+import com.example.model.ShiftNotePriority
 import com.example.model.ShiftSlotAssignment
+import com.example.model.ShiftType
+import com.example.model.ShuntingInstructionRecord
 import com.example.model.StaffLeaveAccount
 import com.example.model.StaffMember
 import com.example.model.UserRole
@@ -104,6 +108,8 @@ class LocalRosterRepository(
   private val _rakePositions = MutableStateFlow<List<RakePositionRecord>>(emptyList())
   private val _rakeSchedules = MutableStateFlow<List<DailyRakeScheduleRecord>>(emptyList())
   private val _onlineDefects = MutableStateFlow<List<OnlineDefectRecord>>(emptyList())
+  private val _shiftHandovers = MutableStateFlow<List<ShiftHandoverRecord>>(emptyList())
+  private val _shuntingInstructions = MutableStateFlow<List<ShuntingInstructionRecord>>(emptyList())
 
   init {
     loadFromDisk()
@@ -165,6 +171,49 @@ class LocalRosterRepository(
       _depotSettings.value = _depotSettings.value.copy(
         roleMenuAccess = RoleAccessPolicy.sanitizeRoleAccessMap(roleMenuAccess),
         roleJobCardAccess = RoleAccessPolicy.sanitizeJobCardAccessMap(roleJobCardAccess),
+        updatedByUid = updatedByUid.trim().take(128),
+        updatedAt = Timestamp.now()
+      )
+      persistToDisk()
+    }
+  }
+
+  override suspend fun updateShiftInchargeSelectorEnabled(enabled: Boolean, updatedByUid: String) {
+    mutex.withLock {
+      _depotSettings.value = _depotSettings.value.copy(
+        shiftInchargeSelectorEnabled = enabled,
+        updatedByUid = updatedByUid.trim().take(128),
+        updatedAt = Timestamp.now()
+      )
+      persistToDisk()
+    }
+  }
+
+  override suspend fun updateShiftHandoverAndShuntingEnabled(enabled: Boolean, updatedByUid: String) {
+    mutex.withLock {
+      _depotSettings.value = _depotSettings.value.copy(
+        shiftHandoverAndShuntingEnabled = enabled,
+        updatedByUid = updatedByUid.trim().take(128),
+        updatedAt = Timestamp.now()
+      )
+      persistToDisk()
+    }
+  }
+
+  override suspend fun updateActiveShiftIncharge(
+    shiftKey: String,
+    staffId: String,
+    staffName: String,
+    designation: String,
+    updatedByUid: String
+  ) {
+    mutex.withLock {
+      val cleanDesig = designation.trim().uppercase().takeIf { it == "SSE" || it == "JE" }.orEmpty()
+      _depotSettings.value = _depotSettings.value.copy(
+        activeShiftInchargeShiftKey = shiftKey.trim().take(32),
+        activeShiftInchargeStaffId = staffId.trim().take(128),
+        activeShiftInchargeName = staffName.trim().take(100),
+        activeShiftInchargeDesignation = cleanDesig,
         updatedByUid = updatedByUid.trim().take(128),
         updatedAt = Timestamp.now()
       )
@@ -527,6 +576,206 @@ class LocalRosterRepository(
   override suspend fun deleteOnlineDefect(defectId: String) {
     mutex.withLock {
       _onlineDefects.value = _onlineDefects.value.filterNot { it.id == defectId }
+      persistToDisk()
+    }
+  }
+
+  override fun observeShiftHandovers(depotId: String): Flow<List<ShiftHandoverRecord>> =
+    _shiftHandovers.asStateFlow()
+
+  override suspend fun addShiftHandover(record: ShiftHandoverRecord): String {
+    mutex.withLock {
+      val now = Timestamp.now()
+      val docId = record.id.trim().ifBlank {
+        "ho_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+      }
+      val saved = record.copy(
+        id = docId,
+        userId = record.userId.ifBlank { "ppio_main" },
+        date = record.date.trim().take(10),
+        fromShift = record.fromShiftEnum.name,
+        toShift = record.toShiftEnum.name,
+        priority = record.priorityEnum.name,
+        note = record.note.trim().take(1000),
+        createdByUid = record.createdByUid.trim().take(128).ifBlank { "local_user" },
+        createdByName = record.createdByName.trim().ifBlank { "Shift Incharge" }.take(100),
+        acknowledgedByUid = "",
+        acknowledgedByName = "",
+        createdAt = now,
+        updatedAt = now
+      )
+      _shiftHandovers.value = (listOf(saved) + _shiftHandovers.value.filterNot { it.id == docId })
+        .sortedWith(
+          compareByDescending<ShiftHandoverRecord> { it.createdAt?.seconds ?: 0L }
+            .thenByDescending { it.date }
+        )
+      persistToDisk()
+      return docId
+    }
+  }
+
+  override suspend fun acknowledgeShiftHandover(
+    handoverId: String,
+    ackByUid: String,
+    ackByName: String
+  ) {
+    mutex.withLock {
+      val now = Timestamp.now()
+      _shiftHandovers.value = _shiftHandovers.value.map { existing ->
+        if (existing.id == handoverId) {
+          existing.copy(
+            acknowledgedByUid = ackByUid.trim().take(128),
+            acknowledgedByName = if (ackByUid.isBlank()) "" else ackByName.trim().take(100),
+            updatedAt = now
+          )
+        } else {
+          existing
+        }
+      }
+      persistToDisk()
+    }
+  }
+
+  override suspend fun forwardShiftHandover(
+    handoverId: String,
+    targetDate: String,
+    targetShift: String,
+    forwardedByUid: String,
+    forwardedByName: String
+  ) {
+    mutex.withLock {
+      val now = Timestamp.now()
+      _shiftHandovers.value = _shiftHandovers.value.map { existing ->
+        if (existing.id == handoverId) {
+          existing.copy(
+            forwardedToDate = targetDate.trim().take(10),
+            forwardedToShift = targetShift.trim().take(20),
+            forwardedByUid = forwardedByUid.trim().take(128).ifBlank { "local_user" },
+            forwardedByName = forwardedByName.trim().ifBlank { "Shift Incharge" }.take(100),
+            acknowledgedByUid = "",
+            acknowledgedByName = "",
+            updatedAt = now
+          )
+        } else {
+          existing
+        }
+      }
+      persistToDisk()
+    }
+  }
+
+  override suspend fun deleteShiftHandover(handoverId: String) {
+    mutex.withLock {
+      _shiftHandovers.value = _shiftHandovers.value.filterNot { it.id == handoverId }
+      persistToDisk()
+    }
+  }
+
+  override fun observeShuntingInstructions(depotId: String): Flow<List<ShuntingInstructionRecord>> =
+    _shuntingInstructions.asStateFlow()
+
+  override suspend fun saveShuntingInstruction(
+    record: ShuntingInstructionRecord,
+    existingDocPresent: Boolean
+  ): String {
+    mutex.withLock {
+      val now = Timestamp.now()
+      val docId = record.id.trim().ifBlank {
+        "shunt_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+      }
+      val existing = _shuntingInstructions.value.firstOrNull { it.id == docId }
+      val saved = if (existing != null) {
+        existing.copy(
+          date = record.date.trim().take(10),
+          shiftType = record.shiftTypeEnum.name,
+          priority = record.priorityEnum.name,
+          instructions = record.instructions.trim().take(1200),
+          updatedAt = now
+        )
+      } else {
+        record.copy(
+          id = docId,
+          userId = record.userId.ifBlank { "ppio_main" },
+          date = record.date.trim().take(10),
+          shiftType = record.shiftTypeEnum.name,
+          priority = record.priorityEnum.name,
+          instructions = record.instructions.trim().take(1200),
+          createdByUid = record.createdByUid.trim().take(128).ifBlank { "local_sse" },
+          createdByName = record.createdByName.trim().ifBlank { "SSE" }.take(100),
+          createdByRole = if (record.createdByRole.equals(UserRole.ADMIN.name, ignoreCase = true)) {
+            UserRole.ADMIN.name
+          } else {
+            UserRole.SSE.name
+          },
+          completedByUid = "",
+          completedByName = "",
+          createdAt = now,
+          updatedAt = now
+        )
+      }
+      _shuntingInstructions.value = (listOf(saved) + _shuntingInstructions.value.filterNot { it.id == docId })
+        .sortedWith(
+          compareByDescending<ShuntingInstructionRecord> { it.date }
+            .thenByDescending { it.createdAt?.seconds ?: 0L }
+        )
+      persistToDisk()
+      return docId
+    }
+  }
+
+  override suspend fun setShuntingInstructionCompleted(
+    instructionId: String,
+    completedByUid: String,
+    completedByName: String
+  ) {
+    mutex.withLock {
+      val now = Timestamp.now()
+      _shuntingInstructions.value = _shuntingInstructions.value.map { existing ->
+        if (existing.id == instructionId) {
+          existing.copy(
+            completedByUid = completedByUid.trim().take(128),
+            completedByName = if (completedByUid.isBlank()) "" else completedByName.trim().take(100),
+            updatedAt = now
+          )
+        } else {
+          existing
+        }
+      }
+      persistToDisk()
+    }
+  }
+
+  override suspend fun forwardShuntingInstruction(
+    instructionId: String,
+    targetDate: String,
+    targetShift: String,
+    forwardedByUid: String,
+    forwardedByName: String
+  ) {
+    mutex.withLock {
+      val now = Timestamp.now()
+      _shuntingInstructions.value = _shuntingInstructions.value.map { existing ->
+        if (existing.id == instructionId) {
+          existing.copy(
+            forwardedToDate = targetDate.trim().take(10),
+            forwardedToShift = targetShift.trim().take(20),
+            forwardedByUid = forwardedByUid.trim().take(128).ifBlank { "local_user" },
+            forwardedByName = forwardedByName.trim().ifBlank { "Shift Incharge" }.take(100),
+            completedByUid = "",
+            completedByName = "",
+            updatedAt = now
+          )
+        } else {
+          existing
+        }
+      }
+      persistToDisk()
+    }
+  }
+
+  override suspend fun deleteShuntingInstruction(instructionId: String) {
+    mutex.withLock {
+      _shuntingInstructions.value = _shuntingInstructions.value.filterNot { it.id == instructionId }
       persistToDisk()
     }
   }
@@ -1515,6 +1764,12 @@ class LocalRosterRepository(
           rakesSchemaVersion = settingsObj.optLong("rakesSchemaVersion", 0L),
           roleMenuAccess = RoleAccessPolicy.sanitizeRoleAccessMap(parsedRoleMenuAccess),
           roleJobCardAccess = RoleAccessPolicy.sanitizeJobCardAccessMap(parsedJobCardAccess),
+          shiftInchargeSelectorEnabled = settingsObj.optBoolean("shiftInchargeSelectorEnabled", true),
+          shiftHandoverAndShuntingEnabled = settingsObj.optBoolean("shiftHandoverAndShuntingEnabled", true),
+          activeShiftInchargeShiftKey = settingsObj.optString("activeShiftInchargeShiftKey", ""),
+          activeShiftInchargeStaffId = settingsObj.optString("activeShiftInchargeStaffId", ""),
+          activeShiftInchargeName = settingsObj.optString("activeShiftInchargeName", ""),
+          activeShiftInchargeDesignation = settingsObj.optString("activeShiftInchargeDesignation", ""),
           updatedByUid = settingsObj.optString("updatedByUid", "")
         )
       }
@@ -1819,6 +2074,78 @@ class LocalRosterRepository(
     }.onFailure { Log.w(TAG, "Failed loading onlineDefects section", it) }
 
     runCatching {
+      val handoversArr = root.optJSONArray("shiftHandovers") ?: JSONArray()
+      _shiftHandovers.value = (0 until handoversArr.length()).mapNotNull { idx ->
+        runCatching {
+          val o = handoversArr.getJSONObject(idx)
+          val id = o.optString("id", "")
+          val note = o.optString("note", "")
+          if (id.isBlank() || note.isBlank()) return@runCatching null
+          val createdSec = o.optLong("createdSec", 0L)
+          val updatedSec = o.optLong("updatedSec", 0L)
+          ShiftHandoverRecord(
+            id = id,
+            userId = o.optString("userId", "ppio_main"),
+            date = o.optString("date", ""),
+            fromShift = o.optString("fromShift", ShiftType.SHIFT_06_14.name),
+            toShift = o.optString("toShift", ShiftType.SHIFT_14_22.name),
+            priority = o.optString("priority", ShiftNotePriority.NORMAL.name),
+            note = note,
+            createdByUid = o.optString("createdByUid", ""),
+            createdByName = o.optString("createdByName", ""),
+            acknowledgedByUid = o.optString("acknowledgedByUid", ""),
+            acknowledgedByName = o.optString("acknowledgedByName", ""),
+            forwardedToDate = o.optString("forwardedToDate", ""),
+            forwardedToShift = o.optString("forwardedToShift", ""),
+            forwardedByUid = o.optString("forwardedByUid", ""),
+            forwardedByName = o.optString("forwardedByName", ""),
+            createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
+            updatedAt = if (updatedSec > 0L) Timestamp(updatedSec, 0) else null
+          )
+        }.getOrNull()
+      }.sortedWith(
+        compareByDescending<ShiftHandoverRecord> { it.createdAt?.seconds ?: 0L }
+          .thenByDescending { it.date }
+      )
+    }.onFailure { Log.w(TAG, "Failed loading shiftHandovers section", it) }
+
+    runCatching {
+      val shuntingArr = root.optJSONArray("shuntingInstructions") ?: JSONArray()
+      _shuntingInstructions.value = (0 until shuntingArr.length()).mapNotNull { idx ->
+        runCatching {
+          val o = shuntingArr.getJSONObject(idx)
+          val id = o.optString("id", "")
+          val instructions = o.optString("instructions", "")
+          if (id.isBlank() || instructions.isBlank()) return@runCatching null
+          val createdSec = o.optLong("createdSec", 0L)
+          val updatedSec = o.optLong("updatedSec", 0L)
+          ShuntingInstructionRecord(
+            id = id,
+            userId = o.optString("userId", "ppio_main"),
+            date = o.optString("date", ""),
+            shiftType = o.optString("shiftType", ShiftType.SHIFT_06_14.name),
+            priority = o.optString("priority", ShiftNotePriority.NORMAL.name),
+            instructions = instructions,
+            createdByUid = o.optString("createdByUid", ""),
+            createdByName = o.optString("createdByName", ""),
+            createdByRole = o.optString("createdByRole", UserRole.SSE.name),
+            completedByUid = o.optString("completedByUid", ""),
+            completedByName = o.optString("completedByName", ""),
+            forwardedToDate = o.optString("forwardedToDate", ""),
+            forwardedToShift = o.optString("forwardedToShift", ""),
+            forwardedByUid = o.optString("forwardedByUid", ""),
+            forwardedByName = o.optString("forwardedByName", ""),
+            createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
+            updatedAt = if (updatedSec > 0L) Timestamp(updatedSec, 0) else null
+          )
+        }.getOrNull()
+      }.sortedWith(
+        compareByDescending<ShuntingInstructionRecord> { it.date }
+          .thenByDescending { it.createdAt?.seconds ?: 0L }
+      )
+    }.onFailure { Log.w(TAG, "Failed loading shuntingInstructions section", it) }
+
+    runCatching {
       val pendingObj = root.optJSONObject("pendingSync")
       if (pendingObj != null) {
         readStringSetInto(pendingObj.optJSONArray("dirtyStaffIds"), dirtyStaffIds)
@@ -2068,6 +2395,12 @@ class LocalRosterRepository(
           jobCardObj.put(roleKey, allowed)
         }
         put("roleJobCardAccess", jobCardObj)
+        put("shiftInchargeSelectorEnabled", _depotSettings.value.shiftInchargeSelectorEnabled)
+        put("shiftHandoverAndShuntingEnabled", _depotSettings.value.shiftHandoverAndShuntingEnabled)
+        put("activeShiftInchargeShiftKey", _depotSettings.value.activeShiftInchargeShiftKey)
+        put("activeShiftInchargeStaffId", _depotSettings.value.activeShiftInchargeStaffId)
+        put("activeShiftInchargeName", _depotSettings.value.activeShiftInchargeName)
+        put("activeShiftInchargeDesignation", _depotSettings.value.activeShiftInchargeDesignation)
         put("updatedByUid", _depotSettings.value.updatedByUid)
       }
       root.put("depotSettings", settingsObj)
@@ -2263,6 +2596,58 @@ class LocalRosterRepository(
         )
       }
       root.put("onlineDefects", defectsArr)
+
+      val handoversArr = JSONArray()
+      _shiftHandovers.value.forEach { h ->
+        handoversArr.put(
+          JSONObject().apply {
+            put("id", h.id)
+            put("userId", h.userId)
+            put("date", h.date)
+            put("fromShift", h.fromShift)
+            put("toShift", h.toShift)
+            put("priority", h.priority)
+            put("note", h.note)
+            put("createdByUid", h.createdByUid)
+            put("createdByName", h.createdByName)
+            put("acknowledgedByUid", h.acknowledgedByUid)
+            put("acknowledgedByName", h.acknowledgedByName)
+            put("forwardedToDate", h.forwardedToDate)
+            put("forwardedToShift", h.forwardedToShift)
+            put("forwardedByUid", h.forwardedByUid)
+            put("forwardedByName", h.forwardedByName)
+            put("createdSec", h.createdAt?.seconds ?: 0L)
+            put("updatedSec", h.updatedAt?.seconds ?: 0L)
+          }
+        )
+      }
+      root.put("shiftHandovers", handoversArr)
+
+      val shuntingArr = JSONArray()
+      _shuntingInstructions.value.forEach { s ->
+        shuntingArr.put(
+          JSONObject().apply {
+            put("id", s.id)
+            put("userId", s.userId)
+            put("date", s.date)
+            put("shiftType", s.shiftType)
+            put("priority", s.priority)
+            put("instructions", s.instructions)
+            put("createdByUid", s.createdByUid)
+            put("createdByName", s.createdByName)
+            put("createdByRole", s.createdByRole)
+            put("completedByUid", s.completedByUid)
+            put("completedByName", s.completedByName)
+            put("forwardedToDate", s.forwardedToDate)
+            put("forwardedToShift", s.forwardedToShift)
+            put("forwardedByUid", s.forwardedByUid)
+            put("forwardedByName", s.forwardedByName)
+            put("createdSec", s.createdAt?.seconds ?: 0L)
+            put("updatedSec", s.updatedAt?.seconds ?: 0L)
+          }
+        )
+      }
+      root.put("shuntingInstructions", shuntingArr)
 
       val pendingObj = JSONObject().apply {
         put("dirtyStaffIds", JSONArray(dirtyStaffIds.toList()))

@@ -17,7 +17,9 @@ import com.example.model.DailyRakeScheduleRecord
 import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
+import com.example.model.ShiftHandoverRecord
 import com.example.model.ShiftSlotAssignment
+import com.example.model.ShuntingInstructionRecord
 import com.example.model.StaffLeaveAccount
 import com.example.model.StaffMember
 import com.example.model.UserRole
@@ -49,6 +51,15 @@ interface RosterRepository {
   suspend fun updateRoleMenuAccess(
     roleMenuAccess: Map<String, Map<String, String>>,
     roleJobCardAccess: Map<String, Boolean> = emptyMap(),
+    updatedByUid: String
+  )
+  suspend fun updateShiftInchargeSelectorEnabled(enabled: Boolean, updatedByUid: String)
+  suspend fun updateShiftHandoverAndShuntingEnabled(enabled: Boolean, updatedByUid: String)
+  suspend fun updateActiveShiftIncharge(
+    shiftKey: String,
+    staffId: String,
+    staffName: String,
+    designation: String,
     updatedByUid: String
   )
   fun observeAppRelease(depotId: String): Flow<AppReleaseConfig>
@@ -109,6 +120,37 @@ interface RosterRepository {
     attendedScheduleDate: String = ""
   )
   suspend fun deleteOnlineDefect(defectId: String)
+
+  fun observeShiftHandovers(depotId: String): Flow<List<ShiftHandoverRecord>>
+  suspend fun addShiftHandover(record: ShiftHandoverRecord): String
+  suspend fun acknowledgeShiftHandover(handoverId: String, ackByUid: String, ackByName: String)
+  suspend fun forwardShiftHandover(
+    handoverId: String,
+    targetDate: String,
+    targetShift: String,
+    forwardedByUid: String,
+    forwardedByName: String
+  )
+  suspend fun deleteShiftHandover(handoverId: String)
+
+  fun observeShuntingInstructions(depotId: String): Flow<List<ShuntingInstructionRecord>>
+  suspend fun saveShuntingInstruction(
+    record: ShuntingInstructionRecord,
+    existingDocPresent: Boolean = false
+  ): String
+  suspend fun setShuntingInstructionCompleted(
+    instructionId: String,
+    completedByUid: String,
+    completedByName: String
+  )
+  suspend fun forwardShuntingInstruction(
+    instructionId: String,
+    targetDate: String,
+    targetShift: String,
+    forwardedByUid: String,
+    forwardedByName: String
+  )
+  suspend fun deleteShuntingInstruction(instructionId: String)
 
   suspend fun ensureUserProfile(uid: String, email: String, displayName: String): DepotUserProfile
   suspend fun updateUserRole(targetUid: String, role: UserRole, staffId: String, updatedByUid: String)

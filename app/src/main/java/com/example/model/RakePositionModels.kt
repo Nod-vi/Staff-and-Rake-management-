@@ -116,6 +116,63 @@ object RakePositionEngine {
     session == RakePositionSession.MORNING || tag.group == RakePositionGroup.EMU
 
   /**
+   * Required Station shift for updating a Rake Position session:
+   * - Morning position -> 06/14 Station assigned staff
+   * - Evening position -> 14/22 Station assigned staff
+   */
+  fun requiredStationShiftForSession(session: RakePositionSession): ShiftType = when (session) {
+    RakePositionSession.MORNING -> ShiftType.SHIFT_06_14
+    RakePositionSession.EVENING -> ShiftType.SHIFT_14_22
+  }
+
+  /**
+   * ShiftIncharge and above (ADMIN, SUPERVISOR, SSE, JE, SHIFT_INCHARGE) or any role
+   * granted Edit/Full Control on RAKES has full access across all dates and sessions.
+   */
+  fun hasFullRakePositionAccess(roleAccess: ResolvedRoleAccess): Boolean =
+    roleAccess.canEditRakes ||
+      roleAccess.role == UserRole.ADMIN ||
+      roleAccess.role == UserRole.SUPERVISOR ||
+      roleAccess.role == UserRole.SSE ||
+      roleAccess.role == UserRole.JE ||
+      roleAccess.role == UserRole.SHIFT_INCHARGE
+
+  /**
+   * Returns true if [linkedStaffId] is assigned to a Station duty slot (non-Shed) on [date]
+   * for the shift corresponding to [session] (06/14 for Morning, 14/22 for Evening).
+   */
+  fun isAssignedStationStaffForSession(
+    date: LocalDate,
+    session: RakePositionSession,
+    linkedStaffId: String,
+    assignments: List<ShiftSlotAssignment>
+  ): Boolean {
+    val cleanStaffId = linkedStaffId.trim()
+    if (cleanStaffId.isBlank()) return false
+    val dateStr = date.toString()
+    val requiredShift = requiredStationShiftForSession(session)
+    return assignments.any { assignment ->
+      assignment.date == dateStr &&
+        assignment.shiftTypeEnum == requiredShift &&
+        assignment.dutyAreaEnum != DutyArea.SHED &&
+        assignment.staffId.trim() == cleanStaffId
+    }
+  }
+
+  /**
+   * Evaluates whether the current user can create or update the Rake Position for [date] and [session].
+   */
+  fun canEditRakePosition(
+    date: LocalDate,
+    session: RakePositionSession,
+    roleAccess: ResolvedRoleAccess,
+    linkedStaffId: String,
+    assignments: List<ShiftSlotAssignment>
+  ): Boolean =
+    hasFullRakePositionAccess(roleAccess) ||
+      isAssignedStationStaffForSession(date, session, linkedStaffId, assignments)
+
+  /**
    * EMU links (R1..R12) allow ONLY 3-Phase EMU and Conventional EMU rakes.
    * MEMU links (67785, 17694, 67776, SC MEMU, DKJ MEMU, BPQ MEMU) allow ONLY 3-Phase MEMU and BHEL MEMU rakes.
    */

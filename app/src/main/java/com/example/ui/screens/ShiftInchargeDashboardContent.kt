@@ -23,16 +23,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,20 +55,31 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.domain.LiveDutyStaffEntry
 import com.example.domain.SupervisorAnalyticsEngine
+import com.example.model.DepotSettings
+import com.example.model.Designation
 import com.example.model.DutyPermissionRecord
 import com.example.model.IMPORTANT_DEPOT_CONTACTS
 import com.example.model.ImportantContact
 import com.example.model.LeaveRecord
+import com.example.model.ShiftHandoverRecord
+import com.example.model.ShiftNotePriority
 import com.example.model.ShiftSlotAssignment
+import com.example.model.ShiftType
+import com.example.model.ShuntingInstructionRecord
 import com.example.model.SlotRoleType
 import com.example.model.StaffMember
+import com.example.model.UserRole
+import com.example.ui.components.ShiftHandoverLogCard
+import com.example.ui.components.ShuntingInstructionsCard
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
 import com.example.ui.theme.DepotTealOnContainer
@@ -84,7 +105,7 @@ import java.time.format.DateTimeFormatter
 
 private val LIVE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("hh:mm a")
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ShiftInchargeDashboardContent(
   staffList: List<StaffMember>,
@@ -92,20 +113,32 @@ fun ShiftInchargeDashboardContent(
   leaves: List<LeaveRecord>,
   dutyPermissions: List<DutyPermissionRecord>,
   importantContacts: List<ImportantContact> = IMPORTANT_DEPOT_CONTACTS,
+  depotSettings: DepotSettings = DepotSettings(),
   rakes: List<com.example.model.RakeFormation> = emptyList(),
   rakeSchedules: List<com.example.model.DailyRakeScheduleRecord> = emptyList(),
   onlineDefects: List<com.example.model.OnlineDefectRecord> = emptyList(),
   canEditRakeSchedule: Boolean = false,
   canArchiveDefectsToJobCard: Boolean = false,
   isBusy: Boolean = false,
+  onSelectShiftIncharge: (String, StaffMember?) -> Unit = { _, _ -> },
   onArchiveDefectsToJobCard: (List<com.example.model.OnlineDefectRecord>, java.time.LocalDate) -> Unit = { _, _ -> },
   onOpenRakeSchedule: (() -> Unit)? = null,
   onOpenPermissionsTab: () -> Unit,
+  shiftHandovers: List<ShiftHandoverRecord> = emptyList(),
+  shuntingInstructions: List<ShuntingInstructionRecord> = emptyList(),
+  currentActorUid: String = "",
+  onAddShiftHandover: (java.time.LocalDate, ShiftType, ShiftNotePriority, String, String) -> Unit = { _, _, _, _, _ -> },
+  onAcknowledgeShiftHandover: (ShiftHandoverRecord, String) -> Unit = { _, _ -> },
+  onForwardShiftHandover: (ShiftHandoverRecord, java.time.LocalDate, ShiftType, String) -> Unit = { _, _, _, _ -> },
+  onDeleteShiftHandover: (String) -> Unit = {},
+  onToggleShuntingCompleted: (ShuntingInstructionRecord, String) -> Unit = { _, _ -> },
+  onForwardShuntingInstruction: (ShuntingInstructionRecord, java.time.LocalDate, ShiftType, String) -> Unit = { _, _, _, _ -> },
   initialDateTime: LocalDateTime? = null
 ) {
   val phoneActions = rememberPhoneActionController()
   var nowDateTime by remember { mutableStateOf(initialDateTime ?: LocalDateTime.now()) }
   var selectedStationStaff by remember { mutableStateOf<Pair<StaffMember, String?>?>(null) }
+  var shiftInchargeMenuExpanded by remember { mutableStateOf(false) }
 
   // Automatically refresh current time every 30 seconds so active shift flips live at 06:00, 14:00, 22:00
   LaunchedEffect(initialDateTime) {
@@ -124,6 +157,22 @@ fun ShiftInchargeDashboardContent(
       assignments = assignments,
       leaves = leaves
     )
+  }
+
+  val liveShiftKey = remember(snapshot.activeShiftAssignmentDate, snapshot.activeShift) {
+    DepotSettings.liveShiftKey(snapshot.activeShiftAssignmentDate, snapshot.activeShift)
+  }
+  val jeAndSseOfficers = remember(staffList) {
+    staffList
+      .filter { it.designationEnum == Designation.SSE || it.designationEnum == Designation.JE }
+      .sortedWith(
+        compareBy<StaffMember> { if (it.designationEnum == Designation.SSE) 0 else 1 }
+          .thenBy { it.serialNo }
+          .thenBy { it.name }
+      )
+  }
+  val activeShiftIncharge = remember(depotSettings, liveShiftKey) {
+    depotSettings.activeShiftInchargeFor(liveShiftKey)
   }
 
   val todayStr = remember(nowDateTime) { nowDateTime.toLocalDate().toString() }
@@ -152,6 +201,209 @@ fun ShiftInchargeDashboardContent(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+      // 0. On-Duty ShiftIncharge Selector (JE / SSE Dropdown) — shown when enabled in Roles Manager
+      if (depotSettings.shiftInchargeSelectorEnabled) {
+        item(key = "si_on_duty_selector") {
+          GlassTile(
+            shape = RoundedCornerShape(24.dp),
+            topColor = GlassSurfaceBright,
+            bottomColor = GlassSurfaceMid,
+            tintColor = if (activeShiftIncharge != null) {
+              SignalEmeraldContainer.copy(alpha = 0.24f)
+            } else {
+              SafetyAmberContainer.copy(alpha = 0.22f)
+            },
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("shift_incharge_selector_card")
+          ) {
+            Column(
+              modifier = Modifier.padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                GlassIconOrb(
+                  shape = RoundedCornerShape(14.dp),
+                  tintColor = if (activeShiftIncharge != null) {
+                    SignalEmeraldContainer.copy(alpha = 0.78f)
+                  } else {
+                    SafetyAmberContainer.copy(alpha = 0.78f)
+                  },
+                  modifier = Modifier.size(44.dp)
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.SupervisorAccount,
+                    contentDescription = null,
+                    tint = if (activeShiftIncharge != null) SignalEmeraldOnContainer else SafetyAmberOnContainer
+                  )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = stringResource(R.string.si_selector_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                  )
+                  FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                  ) {
+                    GlassPillBadge(
+                      text = "${snapshot.activeShift.code} SHIFT",
+                      tintColor = SignalEmeraldContainer.copy(alpha = 0.8f),
+                      textColor = SignalEmeraldOnContainer
+                    )
+                    GlassPillBadge(
+                      text = "Desk: ${DepotSettings.SHIFT_INCHARGE_CONTACT_DISPLAY}",
+                      tintColor = DepotTealContainer.copy(alpha = 0.75f),
+                      textColor = DepotTealOnContainer
+                    )
+                  }
+                }
+              }
+
+              if (jeAndSseOfficers.isEmpty()) {
+                Text(
+                  text = stringResource(R.string.si_selector_empty),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              } else {
+                val displayText = activeShiftIncharge?.let { sel ->
+                  if (sel.designation.isNotBlank()) "${sel.designation} · ${sel.name}" else sel.name
+                }.orEmpty()
+                ExposedDropdownMenuBox(
+                  expanded = shiftInchargeMenuExpanded,
+                  onExpandedChange = {
+                    if (!isBusy) {
+                      shiftInchargeMenuExpanded = !shiftInchargeMenuExpanded
+                    }
+                  },
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  OutlinedTextField(
+                    value = displayText,
+                    onValueChange = {},
+                    readOnly = true,
+                    enabled = !isBusy,
+                    singleLine = true,
+                    label = { Text("Shift Incharge (JE / SSE)") },
+                    placeholder = {
+                      Text(
+                        text = stringResource(R.string.si_selector_placeholder, snapshot.activeShift.code),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                    },
+                    trailingIcon = {
+                      ExposedDropdownMenuDefaults.TrailingIcon(expanded = shiftInchargeMenuExpanded)
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                      focusedContainerColor = Color.White.copy(alpha = 0.88f),
+                      unfocusedContainerColor = Color.White.copy(alpha = 0.72f),
+                      focusedBorderColor = RailwayCobalt,
+                      unfocusedBorderColor = RailwayCobalt.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                      .testTag("shift_incharge_dropdown")
+                  )
+                  ExposedDropdownMenu(
+                    expanded = shiftInchargeMenuExpanded,
+                    onDismissRequest = { shiftInchargeMenuExpanded = false }
+                  ) {
+                    jeAndSseOfficers.forEach { officer ->
+                      val isSelected = activeShiftIncharge?.staffId == officer.id
+                      DropdownMenuItem(
+                        text = {
+                          Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                          ) {
+                            GlassPillBadge(
+                              text = officer.designationEnum.name,
+                              tintColor = if (officer.designationEnum == Designation.SSE) {
+                                RailwayCobalt.copy(alpha = 0.16f)
+                              } else {
+                                DepotTealContainer.copy(alpha = 0.85f)
+                              },
+                              textColor = if (officer.designationEnum == Designation.SSE) {
+                                RailwayCobalt
+                              } else {
+                                DepotTealOnContainer
+                              }
+                            )
+                            Text(
+                              text = officer.name,
+                              style = MaterialTheme.typography.bodyMedium,
+                              fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis,
+                              modifier = Modifier.weight(1f)
+                            )
+                          }
+                        },
+                        trailingIcon = if (isSelected) {
+                          {
+                            Icon(
+                              imageVector = Icons.Default.Check,
+                              contentDescription = "Selected",
+                              tint = SignalEmerald
+                            )
+                          }
+                        } else null,
+                        onClick = {
+                          shiftInchargeMenuExpanded = false
+                          onSelectShiftIncharge(liveShiftKey, officer)
+                        },
+                        modifier = Modifier.testTag("shift_incharge_option_${officer.id}")
+                      )
+                    }
+                    if (activeShiftIncharge != null) {
+                      HorizontalDivider()
+                      DropdownMenuItem(
+                        text = {
+                          Text(
+                            text = stringResource(R.string.si_selector_clear),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SignalCrimson,
+                            fontWeight = FontWeight.SemiBold
+                          )
+                        },
+                        leadingIcon = {
+                          Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = null,
+                            tint = SignalCrimson
+                          )
+                        },
+                        onClick = {
+                          shiftInchargeMenuExpanded = false
+                          onSelectShiftIncharge(liveShiftKey, null)
+                        },
+                        modifier = Modifier.testTag("shift_incharge_option_clear")
+                      )
+                    }
+                  }
+                }
+              }
+
+              Text(
+                text = stringResource(R.string.si_selector_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          }
+        }
+      }
+
       // 1. Live Shift Header & Quick Actions
       item(key = "si_live_header") {
         GlassTile(
@@ -266,7 +518,46 @@ fun ShiftInchargeDashboardContent(
         }
       }
 
-      // 1b. Saved Today's Rake Maintenance Schedule Board
+      // 1a & 1b. SSE Shunting Instructions & Shift Handover Log — shown when enabled by Admin in Roles Manager
+      if (depotSettings.shiftHandoverAndShuntingEnabled) {
+        item(key = "si_shunting_instructions") {
+          val activeOfficerLabel = activeShiftIncharge?.let { sel ->
+            if (sel.designation.isNotBlank()) "${sel.designation} ${sel.name}" else sel.name
+          }.orEmpty()
+          ShuntingInstructionsCard(
+            instructions = shuntingInstructions,
+            activeShiftDate = snapshot.activeShiftAssignmentDate,
+            activeShift = snapshot.activeShift,
+            canManageInstructions = false,
+            activeShiftInchargeName = activeOfficerLabel,
+            isBusy = isBusy,
+            onToggleCompleted = onToggleShuntingCompleted,
+            onForwardInstruction = onForwardShuntingInstruction
+          )
+        }
+
+        // 1b. Shift Handover Log (Outgoing → Incoming Digital Notes)
+        item(key = "si_shift_handover") {
+          val activeOfficerLabel = activeShiftIncharge?.let { sel ->
+            if (sel.designation.isNotBlank()) "${sel.designation} ${sel.name}" else sel.name
+          }.orEmpty()
+          ShiftHandoverLogCard(
+            handovers = shiftHandovers,
+            activeShiftDate = snapshot.activeShiftAssignmentDate,
+            activeShift = snapshot.activeShift,
+            userRole = UserRole.SHIFT_INCHARGE,
+            currentActorUid = currentActorUid,
+            activeShiftInchargeName = activeOfficerLabel,
+            isBusy = isBusy,
+            onAddHandover = onAddShiftHandover,
+            onAcknowledgeHandover = onAcknowledgeShiftHandover,
+            onForwardHandover = onForwardShiftHandover,
+            onDeleteHandover = onDeleteShiftHandover
+          )
+        }
+      }
+
+      // 1c. Saved Today's Rake Maintenance Schedule Board
       item(key = "si_today_rake_schedule") {
         DashboardTodayScheduleCard(
           rakeSchedules = rakeSchedules,

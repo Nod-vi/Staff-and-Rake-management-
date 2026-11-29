@@ -79,6 +79,8 @@ import com.example.model.RakePositionGroup
 import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
 import com.example.model.RakePositionTag
+import com.example.model.ResolvedRoleAccess
+import com.example.model.ShiftSlotAssignment
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
 import com.example.ui.theme.DepotTealOnContainer
@@ -115,7 +117,9 @@ private val RakePosDayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern
 fun RakePositionTabContent(
   rakes: List<RakeFormation>,
   rakePositions: List<RakePositionRecord>,
-  canEdit: Boolean,
+  roleAccess: ResolvedRoleAccess,
+  linkedStaffId: String,
+  assignments: List<ShiftSlotAssignment>,
   isBusy: Boolean,
   onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String) -> Unit,
   modifier: Modifier = Modifier
@@ -132,6 +136,32 @@ fun RakePositionTabContent(
   val activeSession = remember(activeSessionName) {
     RakePositionSession.fromRaw(activeSessionName)
   }
+
+  val hasFullAccess = remember(roleAccess) {
+    RakePositionEngine.hasFullRakePositionAccess(roleAccess)
+  }
+  val isAssignedStationForActiveSession = remember(activeDate, activeSession, linkedStaffId, assignments) {
+    RakePositionEngine.isAssignedStationStaffForSession(
+      date = activeDate,
+      session = activeSession,
+      linkedStaffId = linkedStaffId,
+      assignments = assignments
+    )
+  }
+  val otherSession = if (activeSession == RakePositionSession.MORNING) {
+    RakePositionSession.EVENING
+  } else {
+    RakePositionSession.MORNING
+  }
+  val isAssignedStationForOtherSession = remember(activeDate, otherSession, linkedStaffId, assignments) {
+    RakePositionEngine.isAssignedStationStaffForSession(
+      date = activeDate,
+      session = otherSession,
+      linkedStaffId = linkedStaffId,
+      assignments = assignments
+    )
+  }
+  val canEdit = hasFullAccess || isAssignedStationForActiveSession
 
   val activeDocId = remember(activeDate, activeSession) {
     RakePositionEngine.documentId(activeDate, activeSession)
@@ -373,18 +403,72 @@ fun RakePositionTabContent(
                 tintColor = GlassSurfaceSoft,
                 textColor = MaterialTheme.colorScheme.onSurfaceVariant
               )
-            } else if (hasUnsavedChanges) {
-              GlassPillBadge(
-                text = "Unsaved Changes",
-                tintColor = SafetyAmberContainer,
-                textColor = SafetyAmberOnContainer
-              )
-            } else if (savedRecord != null) {
-              GlassPillBadge(
-                text = "Saved",
-                tintColor = SignalEmeraldContainer,
-                textColor = SignalEmeraldOnContainer
-              )
+            } else {
+              if (!hasFullAccess && isAssignedStationForActiveSession) {
+                val shiftCode = RakePositionEngine.requiredStationShiftForSession(activeSession).code
+                GlassPillBadge(
+                  text = "$shiftCode Station · Edit Enabled",
+                  tintColor = SignalEmeraldContainer,
+                  textColor = SignalEmeraldOnContainer
+                )
+              }
+              if (hasUnsavedChanges) {
+                GlassPillBadge(
+                  text = "Unsaved Changes",
+                  tintColor = SafetyAmberContainer,
+                  textColor = SafetyAmberOnContainer
+                )
+              } else if (savedRecord != null) {
+                GlassPillBadge(
+                  text = "Saved",
+                  tintColor = SignalEmeraldContainer,
+                  textColor = SignalEmeraldOnContainer
+                )
+              }
+            }
+          }
+
+          if (!canEdit) {
+            val requiredShiftCode = RakePositionEngine.requiredStationShiftForSession(activeSession).code
+            val otherShiftCode = RakePositionEngine.requiredStationShiftForSession(otherSession).code
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = GlassSurfaceSoft,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rake_pos_station_shift_notice")
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Text(
+                  text = if (isAssignedStationForOtherSession) {
+                    "You are assigned to $otherShiftCode Station on $activeDate. Switch to ${otherSession.label} to update."
+                  } else {
+                    "${activeSession.label} position is updated by $requiredShiftCode Station assigned staff or ShiftIncharge & above."
+                  },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.weight(1f)
+                )
+                if (isAssignedStationForOtherSession) {
+                  TextButton(
+                    onClick = { activeSessionName = otherSession.name },
+                    modifier = Modifier
+                      .heightIn(min = 48.dp)
+                      .testTag("rake_pos_switch_assigned_session")
+                  ) {
+                    Text(
+                      text = otherSession.label,
+                      fontWeight = FontWeight.Bold
+                    )
+                  }
+                }
+              }
             }
           }
 

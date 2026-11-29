@@ -26,7 +26,10 @@ import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
 import com.example.model.RoleAccessPolicy
 import com.example.model.RoleInvite
+import com.example.model.ShiftHandoverRecord
+import com.example.model.ShiftNotePriority
 import com.example.model.ShiftSlotAssignment
+import com.example.model.ShuntingInstructionRecord
 import com.example.model.StaffLeaveAccount
 import com.example.model.StaffMember
 import com.example.model.UserRole
@@ -309,13 +312,23 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
               importantContactsInitialized = snapshot.getBoolean("importantContactsInitialized") ?: false,
               rakesInitialized = snapshot.getBoolean("rakesInitialized") ?: false,
               rakesSchemaVersion = snapshot.getLong("rakesSchemaVersion") ?: 0L,
+              shiftInchargeSelectorEnabled = snapshot.getBoolean("shiftInchargeSelectorEnabled") ?: true,
+              shiftHandoverAndShuntingEnabled = snapshot.getBoolean("shiftHandoverAndShuntingEnabled") ?: true,
+              activeShiftInchargeShiftKey = snapshot.getString("activeShiftInchargeShiftKey").orEmpty(),
+              activeShiftInchargeStaffId = snapshot.getString("activeShiftInchargeStaffId").orEmpty(),
+              activeShiftInchargeName = snapshot.getString("activeShiftInchargeName").orEmpty(),
+              activeShiftInchargeDesignation = snapshot.getString("activeShiftInchargeDesignation").orEmpty(),
               updatedByUid = snapshot.getString("updatedByUid").orEmpty()
             )
             val parsedAccess = parseRoleMenuAccessFromSnapshot(snapshot.get("roleMenuAccess"))
             val parsedJobCard = parseRoleJobCardAccessFromSnapshot(snapshot.get("roleJobCardAccess"))
+            val selectorEnabled = snapshot.getBoolean("shiftInchargeSelectorEnabled") ?: true
+            val handoverEnabled = snapshot.getBoolean("shiftHandoverAndShuntingEnabled") ?: true
             base.copy(
               roleMenuAccess = parsedAccess,
-              roleJobCardAccess = parsedJobCard
+              roleJobCardAccess = parsedJobCard,
+              shiftInchargeSelectorEnabled = selectorEnabled,
+              shiftHandoverAndShuntingEnabled = handoverEnabled
             )
           } else {
             DepotSettings()
@@ -460,6 +473,125 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             "includeShunterInExport" to false,
             "roleMenuAccess" to cleanAccess,
             "roleJobCardAccess" to cleanJobCard,
+            "updatedByUid" to actorUid,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun updateShiftInchargeSelectorEnabled(enabled: Boolean, updatedByUid: String) {
+    requireAuthUid()
+    val docRef = depotDoc().collection("settings").document("config")
+    val actorUid = updatedByUid.trim().take(128).ifBlank { requireAuthUid() }
+    try {
+      val exists = docRef.existsOfflineAware()
+      if (exists) {
+        docRef.update(
+          mapOf(
+            "shiftInchargeSelectorEnabled" to enabled,
+            "updatedByUid" to actorUid,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+      } else {
+        docRef.set(
+          mapOf(
+            "allowTechnicianShare" to true,
+            "showShunterForTechnicians" to false,
+            "includeShunterInExport" to false,
+            "shiftInchargeSelectorEnabled" to enabled,
+            "updatedByUid" to actorUid,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun updateShiftHandoverAndShuntingEnabled(enabled: Boolean, updatedByUid: String) {
+    requireAuthUid()
+    val docRef = depotDoc().collection("settings").document("config")
+    val actorUid = updatedByUid.trim().take(128).ifBlank { requireAuthUid() }
+    try {
+      val exists = docRef.existsOfflineAware()
+      if (exists) {
+        docRef.update(
+          mapOf(
+            "shiftHandoverAndShuntingEnabled" to enabled,
+            "updatedByUid" to actorUid,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+      } else {
+        docRef.set(
+          mapOf(
+            "allowTechnicianShare" to true,
+            "showShunterForTechnicians" to false,
+            "includeShunterInExport" to false,
+            "shiftHandoverAndShuntingEnabled" to enabled,
+            "updatedByUid" to actorUid,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun updateActiveShiftIncharge(
+    shiftKey: String,
+    staffId: String,
+    staffName: String,
+    designation: String,
+    updatedByUid: String
+  ) {
+    requireAuthUid()
+    val docRef = depotDoc().collection("settings").document("config")
+    val actorUid = updatedByUid.trim().take(128).ifBlank { requireAuthUid() }
+    val cleanShiftKey = shiftKey.trim().take(32)
+    val cleanStaffId = staffId.trim().take(128)
+    val cleanStaffName = staffName.trim().take(100)
+    val cleanDesignation = designation.trim().uppercase().takeIf { it == "SSE" || it == "JE" }.orEmpty()
+    try {
+      val exists = docRef.existsOfflineAware()
+      if (exists) {
+        docRef.update(
+          mapOf(
+            "activeShiftInchargeShiftKey" to cleanShiftKey,
+            "activeShiftInchargeStaffId" to cleanStaffId,
+            "activeShiftInchargeName" to cleanStaffName,
+            "activeShiftInchargeDesignation" to cleanDesignation,
+            "updatedByUid" to actorUid,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+      } else {
+        docRef.set(
+          mapOf(
+            "allowTechnicianShare" to true,
+            "activeShiftInchargeShiftKey" to cleanShiftKey,
+            "activeShiftInchargeStaffId" to cleanStaffId,
+            "activeShiftInchargeName" to cleanStaffName,
+            "activeShiftInchargeDesignation" to cleanDesignation,
             "updatedByUid" to actorUid,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -2615,6 +2747,290 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      throw e
+    }
+  }
+
+  override fun observeShiftHandovers(depotId: String): Flow<List<ShiftHandoverRecord>> = flow {
+    requireAuthUid()
+    val collRef = db.collection("depots").document(depotId).collection("shiftHandovers")
+    emitAll(
+      collRef.snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { doc ->
+            runCatching {
+              doc.toObject(
+                ShiftHandoverRecord::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+              )
+            }.getOrNull()
+          }.sortedWith(
+            compareByDescending<ShiftHandoverRecord> { it.createdAt?.seconds ?: 0L }
+              .thenByDescending { it.date }
+          )
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, collRef.path)
+          throw error
+        }
+    )
+  }
+
+  override suspend fun addShiftHandover(record: ShiftHandoverRecord): String {
+    val authUid = requireAuthUid()
+    val docId = record.id.trim().ifBlank {
+      "ho_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    }
+    val docRef = depotDoc().collection("shiftHandovers").document(docId)
+    val cleanNote = record.note.trim().take(1000)
+    require(cleanNote.isNotBlank()) { "Handover note cannot be empty." }
+    val cleanAuthor = record.createdByName.trim().ifBlank { "Shift Incharge" }.take(100)
+    val payload = mapOf(
+      "userId" to depotId,
+      "date" to record.date.trim().take(10),
+      "fromShift" to record.fromShiftEnum.name,
+      "toShift" to record.toShiftEnum.name,
+      "priority" to record.priorityEnum.name,
+      "note" to cleanNote,
+      "createdByUid" to authUid,
+      "createdByName" to cleanAuthor,
+      "acknowledgedByUid" to "",
+      "acknowledgedByName" to "",
+      "forwardedToDate" to "",
+      "forwardedToShift" to "",
+      "forwardedByUid" to "",
+      "forwardedByName" to "",
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp()
+    )
+    try {
+      docRef.set(payload).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      return docId
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun acknowledgeShiftHandover(
+    handoverId: String,
+    ackByUid: String,
+    ackByName: String
+  ) {
+    val authUid = requireAuthUid()
+    val docRef = depotDoc().collection("shiftHandovers").document(handoverId)
+    val cleanUid = if (ackByUid.isBlank()) "" else authUid
+    val cleanName = if (cleanUid.isBlank()) "" else ackByName.trim().ifBlank { "Shift Incharge" }.take(100)
+    try {
+      docRef.update(
+        mapOf(
+          "acknowledgedByUid" to cleanUid,
+          "acknowledgedByName" to cleanName,
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun forwardShiftHandover(
+    handoverId: String,
+    targetDate: String,
+    targetShift: String,
+    forwardedByUid: String,
+    forwardedByName: String
+  ) {
+    val authUid = requireAuthUid()
+    val docRef = depotDoc().collection("shiftHandovers").document(handoverId)
+    val cleanName = forwardedByName.trim().ifBlank { "Shift Incharge" }.take(100)
+    try {
+      docRef.update(
+        mapOf(
+          "forwardedToDate" to targetDate.trim().take(10),
+          "forwardedToShift" to targetShift.trim().take(20),
+          "forwardedByUid" to authUid,
+          "forwardedByName" to cleanName,
+          "acknowledgedByUid" to "",
+          "acknowledgedByName" to "",
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun deleteShiftHandover(handoverId: String) {
+    requireAuthUid()
+    val docRef = depotDoc().collection("shiftHandovers").document(handoverId)
+    try {
+      docRef.delete().awaitLocalOrServer(OperationType.DELETE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
+    }
+  }
+
+  override fun observeShuntingInstructions(depotId: String): Flow<List<ShuntingInstructionRecord>> = flow {
+    requireAuthUid()
+    val collRef = db.collection("depots").document(depotId).collection("shuntingInstructions")
+    emitAll(
+      collRef.snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { doc ->
+            runCatching {
+              doc.toObject(
+                ShuntingInstructionRecord::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+              )
+            }.getOrNull()
+          }.sortedWith(
+            compareByDescending<ShuntingInstructionRecord> { it.date }
+              .thenByDescending { it.createdAt?.seconds ?: 0L }
+          )
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, collRef.path)
+          throw error
+        }
+    )
+  }
+
+  override suspend fun saveShuntingInstruction(
+    record: ShuntingInstructionRecord,
+    existingDocPresent: Boolean
+  ): String {
+    val authUid = requireAuthUid()
+    val docId = record.id.trim().ifBlank {
+      "shunt_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+    }
+    val docRef = depotDoc().collection("shuntingInstructions").document(docId)
+    val cleanInstructions = record.instructions.trim().take(1200)
+    require(cleanInstructions.isNotBlank()) { "Shunting instructions cannot be empty." }
+    val cleanAuthor = record.createdByName.trim().ifBlank { "SSE" }.take(100)
+    val cleanRole = if (record.createdByRole.equals(UserRole.ADMIN.name, ignoreCase = true)) {
+      UserRole.ADMIN.name
+    } else {
+      UserRole.SSE.name
+    }
+    try {
+      val exists = existingDocPresent || (record.id.isNotBlank() && docRef.existsOfflineAware())
+      if (exists) {
+        docRef.update(
+          mapOf(
+            "date" to record.date.trim().take(10),
+            "shiftType" to record.shiftTypeEnum.name,
+            "priority" to record.priorityEnum.name,
+            "instructions" to cleanInstructions,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+      } else {
+        docRef.set(
+          mapOf(
+            "userId" to depotId,
+            "date" to record.date.trim().take(10),
+            "shiftType" to record.shiftTypeEnum.name,
+            "priority" to record.priorityEnum.name,
+            "instructions" to cleanInstructions,
+            "createdByUid" to authUid,
+            "createdByName" to cleanAuthor,
+            "createdByRole" to cleanRole,
+            "completedByUid" to "",
+            "completedByName" to "",
+            "forwardedToDate" to "",
+            "forwardedToShift" to "",
+            "forwardedByUid" to "",
+            "forwardedByName" to "",
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      }
+      return docId
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun setShuntingInstructionCompleted(
+    instructionId: String,
+    completedByUid: String,
+    completedByName: String
+  ) {
+    val authUid = requireAuthUid()
+    val docRef = depotDoc().collection("shuntingInstructions").document(instructionId)
+    val cleanUid = if (completedByUid.isBlank()) "" else authUid
+    val cleanName = if (cleanUid.isBlank()) "" else completedByName.trim().ifBlank { "Shift Incharge" }.take(100)
+    try {
+      docRef.update(
+        mapOf(
+          "completedByUid" to cleanUid,
+          "completedByName" to cleanName,
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun forwardShuntingInstruction(
+    instructionId: String,
+    targetDate: String,
+    targetShift: String,
+    forwardedByUid: String,
+    forwardedByName: String
+  ) {
+    val authUid = requireAuthUid()
+    val docRef = depotDoc().collection("shuntingInstructions").document(instructionId)
+    val cleanName = forwardedByName.trim().ifBlank { "Shift Incharge" }.take(100)
+    try {
+      docRef.update(
+        mapOf(
+          "forwardedToDate" to targetDate.trim().take(10),
+          "forwardedToShift" to targetShift.trim().take(20),
+          "forwardedByUid" to authUid,
+          "forwardedByName" to cleanName,
+          "completedByUid" to "",
+          "completedByName" to "",
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun deleteShuntingInstruction(instructionId: String) {
+    requireAuthUid()
+    val docRef = depotDoc().collection("shuntingInstructions").document(instructionId)
+    try {
+      docRef.delete().awaitLocalOrServer(OperationType.DELETE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
       throw e
     }
   }

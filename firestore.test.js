@@ -2239,6 +2239,174 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
   );
 });
 
+test("Rake Position: 06/14 Station staff update Morning only, 14/22 Station staff update Evening only, Shed/Night denied, ShiftIncharge+ has full access", async () => {
+  await seedSharedDepotBase();
+  const MORNING_STATION_UID = "station_0614_uid";
+  const EVENING_STATION_UID = "station_1422_uid";
+  const SHED_0614_UID = "shed_0614_uid";
+  const NIGHT_STATION_UID = "station_2206_uid";
+  const targetDate = "2026-11-29";
+  const otherDate = "2026-11-30";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const depot = ctx.firestore().collection("depots").doc(DEPOT_ID);
+    const seedRole = (uid, email, displayName, staffId) =>
+      depot.collection("userRoles").doc(uid).set({
+        uid,
+        email,
+        displayName,
+        role: "TECHNICIAN",
+        staffId,
+        updatedByUid: ADMIN_UID,
+        createdAt: serverTs(),
+        updatedAt: serverTs(),
+      });
+    await seedRole(MORNING_STATION_UID, "morn.stn@rail.in", "Morning Station Staff", "staff_morn_stn");
+    await seedRole(EVENING_STATION_UID, "eve.stn@rail.in", "Evening Station Staff", "staff_eve_stn");
+    await seedRole(SHED_0614_UID, "shed.morn@rail.in", "Shed Morning Staff", "staff_shed_morn");
+    await seedRole(NIGHT_STATION_UID, "night.stn@rail.in", "Night Station Staff", "staff_night_stn");
+
+    const seedAssign = (slotId, date, shiftType, dutyArea, slotIndex, staffId, staffName) =>
+      depot.collection("assignments").doc(slotId).set({
+        userId: DEPOT_ID,
+        date,
+        shiftType,
+        dutyArea,
+        roleType: "GENERAL_DUTY",
+        slotIndex,
+        staffId,
+        staffName,
+        isEmergencyOverride: false,
+        overrideReason: "",
+        createdAt: serverTs(),
+        updatedAt: serverTs(),
+      });
+
+    // 06/14 Station SC slot 0 -> staff_morn_stn
+    await seedAssign(`${targetDate}_SHIFT_06_14_STATION_SC_0`, targetDate, "SHIFT_06_14", "STATION_SC", 0, "staff_morn_stn", "Morning Station Staff");
+    // 14/22 Station SC slot 1 -> staff_eve_stn
+    await seedAssign(`${targetDate}_SHIFT_14_22_STATION_SC_1`, targetDate, "SHIFT_14_22", "STATION_SC", 1, "staff_eve_stn", "Evening Station Staff");
+    // 06/14 Shed slot 1 -> staff_shed_morn
+    await seedAssign(`${targetDate}_SHIFT_06_14_SHED_1`, targetDate, "SHIFT_06_14", "SHED", 1, "staff_shed_morn", "Shed Morning Staff");
+    // 22/06 Station UR slot 0 -> staff_night_stn
+    await seedAssign(`${targetDate}_SHIFT_22_06_STATION_UR_0`, targetDate, "SHIFT_22_06", "STATION_UR", 0, "staff_night_stn", "Night Station Staff");
+  });
+
+  const mornStnDepot = testEnv.authenticatedContext(MORNING_STATION_UID, { email: "morn.stn@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const eveStnDepot = testEnv.authenticatedContext(EVENING_STATION_UID, { email: "eve.stn@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const shedDepot = testEnv.authenticatedContext(SHED_0614_UID, { email: "shed.morn@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const nightDepot = testEnv.authenticatedContext(NIGHT_STATION_UID, { email: "night.stn@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const siDepot = shiftInchargeContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  const morningDocId = `${targetDate}_MORNING`;
+  const eveningDocId = `${targetDate}_EVENING`;
+  const otherDayMorningId = `${otherDate}_MORNING`;
+
+  const makePayload = (date, session, uid, name, positions, labels) => ({
+    userId: DEPOT_ID,
+    date,
+    session,
+    positions,
+    positionLabels: labels,
+    remarks: `${session} update by ${name}`,
+    updatedByUid: uid,
+    updatedByName: name,
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  });
+
+  // Shed 06/14 and Night 22/06 Station staff CANNOT create Morning or Evening rake position
+  await assertFails(
+    shedDepot.collection("rakePositions").doc(morningDocId).set(
+      makePayload(targetDate, "MORNING", SHED_0614_UID, "Shed Morning Staff", { R1: "rake_1" }, { R1: "188396-188397" })
+    )
+  );
+  await assertFails(
+    nightDepot.collection("rakePositions").doc(morningDocId).set(
+      makePayload(targetDate, "MORNING", NIGHT_STATION_UID, "Night Station Staff", { R1: "rake_1" }, { R1: "188396-188397" })
+    )
+  );
+
+  // 14/22 Station staff CANNOT create Morning position; 06/14 Station staff CANNOT create Evening or another date's Morning position
+  await assertFails(
+    eveStnDepot.collection("rakePositions").doc(morningDocId).set(
+      makePayload(targetDate, "MORNING", EVENING_STATION_UID, "Evening Station Staff", { R1: "rake_1" }, { R1: "188396-188397" })
+    )
+  );
+  await assertFails(
+    mornStnDepot.collection("rakePositions").doc(eveningDocId).set(
+      makePayload(targetDate, "EVENING", MORNING_STATION_UID, "Morning Station Staff", { R1: "rake_1" }, { R1: "188396-188397" })
+    )
+  );
+  await assertFails(
+    mornStnDepot.collection("rakePositions").doc(otherDayMorningId).set(
+      makePayload(otherDate, "MORNING", MORNING_STATION_UID, "Morning Station Staff", { R1: "rake_1" }, { R1: "188396-188397" })
+    )
+  );
+
+  // 06/14 Station staff CAN create & update Morning position on their assigned date, CANNOT delete
+  await assertSucceeds(
+    mornStnDepot.collection("rakePositions").doc(morningDocId).set(
+      makePayload(targetDate, "MORNING", MORNING_STATION_UID, "Morning Station Staff", { R1: "rake_1", SC_MEMU: "rake_m1" }, { R1: "188396-188397", SC_MEMU: "258054" })
+    )
+  );
+  await assertSucceeds(
+    mornStnDepot.collection("rakePositions").doc(morningDocId).update({
+      positions: { R1: "rake_1", R2: "rake_2", SC_MEMU: "rake_m1" },
+      positionLabels: { R1: "188396-188397", R2: "188398-188399", SC_MEMU: "258054" },
+      remarks: "Updated R2 at SC platform",
+      updatedByUid: MORNING_STATION_UID,
+      updatedByName: "Morning Station Staff",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(mornStnDepot.collection("rakePositions").doc(morningDocId).delete());
+
+  // 14/22 Station staff CANNOT update Morning position, CAN create & update Evening position on their assigned date, CANNOT delete
+  await assertFails(
+    eveStnDepot.collection("rakePositions").doc(morningDocId).update({
+      remarks: "Evening staff attempting morning edit",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    eveStnDepot.collection("rakePositions").doc(eveningDocId).set(
+      makePayload(targetDate, "EVENING", EVENING_STATION_UID, "Evening Station Staff", { R1: "rake_1", R5: "rake_5" }, { R1: "188396-188397", R5: "188400" })
+    )
+  );
+  await assertSucceeds(
+    eveStnDepot.collection("rakePositions").doc(eveningDocId).update({
+      positions: { R1: "rake_1", R5: "rake_5", R6: "rake_6" },
+      positionLabels: { R1: "188396-188397", R5: "188400", R6: "188401" },
+      remarks: "Updated Evening R6",
+      updatedByUid: EVENING_STATION_UID,
+      updatedByName: "Evening Station Staff",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(eveStnDepot.collection("rakePositions").doc(eveningDocId).delete());
+
+  // ShiftIncharge has FULL access to create, update, and delete Morning & Evening positions on any date
+  await assertSucceeds(
+    siDepot.collection("rakePositions").doc(otherDayMorningId).set(
+      makePayload(otherDate, "MORNING", SHIFT_INCHARGE_UID, "Shift Incharge", { R1: "rake_1" }, { R1: "188396-188397" })
+    )
+  );
+  await assertSucceeds(
+    siDepot.collection("rakePositions").doc(eveningDocId).update({
+      remarks: "Verified by ShiftIncharge",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedByName: "Shift Incharge",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(siDepot.collection("rakePositions").doc(otherDayMorningId).delete());
+});
+
 test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; shed-only staff are read-only", async () => {
   const STATION_TECH_UID = "station-tech-defect";
   const SHED_TECH_UID = "shed-tech-defect";
@@ -2829,6 +2997,462 @@ test("Daily rakeSchedules enforces 3 roads, 12-coach capacity, Basic-Unit vs Coa
   await assertFails(techDepot.collection("rakeSchedules").doc(scheduleDate).delete());
   await assertSucceeds(adminDepot.collection("rakeSchedules").doc(scheduleDate).delete());
 });
+
+test("On-Duty ShiftIncharge selector toggle (Admin-only) and per-shift officer selection rules", async () => {
+  await seedSharedDepotBase();
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+  const siDepot = shiftInchargeContext().firestore().collection("depots").doc(DEPOT_ID);
+  const supDepot = supervisorContext().firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+  const storeDepot = storemateContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  // ShiftIncharge can create initial settings/config with activeShiftIncharge selection (without setting admin-only toggle)
+  await assertSucceeds(
+    siDepot.collection("settings").doc("config").set({
+      allowTechnicianShare: true,
+      activeShiftInchargeShiftKey: "2026-11-29_SHIFT_06_14",
+      activeShiftInchargeStaffId: "staff_je_1",
+      activeShiftInchargeName: "R. SRINIVAS",
+      activeShiftInchargeDesignation: "JE",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Technician CAN read settings/config live to see the selected ShiftIncharge and call 79934 57328
+  await assertSucceeds(techDepot.collection("settings").doc("config").get());
+
+  // Technician and Storemate CANNOT update activeShiftIncharge or toggle shiftInchargeSelectorEnabled
+  await assertFails(
+    techDepot.collection("settings").doc("config").update({
+      activeShiftInchargeShiftKey: "2026-11-29_SHIFT_14_22",
+      activeShiftInchargeStaffId: "staff_sse_1",
+      activeShiftInchargeName: "VENKATA KRISHNA",
+      activeShiftInchargeDesignation: "SSE",
+      updatedByUid: TECH_UID,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    storeDepot.collection("settings").doc("config").update({
+      activeShiftInchargeShiftKey: "2026-11-29_SHIFT_14_22",
+      activeShiftInchargeStaffId: "staff_sse_1",
+      activeShiftInchargeName: "VENKATA KRISHNA",
+      activeShiftInchargeDesignation: "SSE",
+      updatedByUid: STOREMATE_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  // ShiftIncharge CANNOT toggle shiftInchargeSelectorEnabled (Admin-only in Roles Manager)
+  await assertFails(
+    siDepot.collection("settings").doc("config").update({
+      shiftInchargeSelectorEnabled: false,
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Invalid designation (e.g. TECH_1) or invalid shift key is rejected
+  await assertFails(
+    siDepot.collection("settings").doc("config").update({
+      activeShiftInchargeShiftKey: "2026-11-29_SHIFT_14_22",
+      activeShiftInchargeStaffId: "staff_7",
+      activeShiftInchargeName: "P. RAM KUMAR",
+      activeShiftInchargeDesignation: "TECH_1",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    siDepot.collection("settings").doc("config").update({
+      activeShiftInchargeShiftKey: "INVALID_KEY",
+      activeShiftInchargeStaffId: "staff_sse_1",
+      activeShiftInchargeName: "VENKATA KRISHNA",
+      activeShiftInchargeDesignation: "SSE",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  // ShiftIncharge & Supervisor CAN update to a valid SSE/JE officer or clear selection
+  await assertSucceeds(
+    supDepot.collection("settings").doc("config").update({
+      activeShiftInchargeShiftKey: "2026-11-29_SHIFT_14_22",
+      activeShiftInchargeStaffId: "staff_sse_1",
+      activeShiftInchargeName: "VENKATA KRISHNA",
+      activeShiftInchargeDesignation: "SSE",
+      updatedByUid: SUP_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Admin CAN disable shiftInchargeSelectorEnabled in Roles Manager
+  await assertSucceeds(
+    adminDepot.collection("settings").doc("config").update({
+      shiftInchargeSelectorEnabled: false,
+      updatedByUid: ADMIN_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  // When disabled by Admin, ShiftIncharge CANNOT update activeShiftIncharge
+  await assertFails(
+    siDepot.collection("settings").doc("config").update({
+      activeShiftInchargeShiftKey: "2026-11-29_SHIFT_22_06",
+      activeShiftInchargeStaffId: "staff_je_2",
+      activeShiftInchargeName: "K. MAHESH",
+      activeShiftInchargeDesignation: "JE",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Admin CAN re-enable shiftInchargeSelectorEnabled, after which ShiftIncharge can select again
+  await assertSucceeds(
+    adminDepot.collection("settings").doc("config").update({
+      shiftInchargeSelectorEnabled: true,
+      updatedByUid: ADMIN_UID,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    siDepot.collection("settings").doc("config").update({
+      activeShiftInchargeShiftKey: "2026-11-29_SHIFT_22_06",
+      activeShiftInchargeStaffId: "staff_je_2",
+      activeShiftInchargeName: "K. MAHESH",
+      activeShiftInchargeDesignation: "JE",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedAt: serverTs(),
+    })
+  );
+});
+
+test("Shift Handover logs and SSE Shunting Instructions enforce strict ShiftIncharge / SSE / Admin access", async () => {
+  await seedSharedDepotBase();
+  const SSE_HO_UID = "sse_handover_uid";
+  const JE_HO_UID = "je_handover_uid";
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const rolesCol = ctx.firestore().collection("depots").doc(DEPOT_ID).collection("userRoles");
+    await rolesCol.doc(SSE_HO_UID).set({
+      uid: SSE_HO_UID,
+      email: "sse.ho@rail.in",
+      displayName: "SSE RAMA RAO",
+      role: "SSE",
+      staffId: "staff_sse_1",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await rolesCol.doc(JE_HO_UID).set({
+      uid: JE_HO_UID,
+      email: "je.ho@rail.in",
+      displayName: "JE SRINIVAS",
+      role: "JE",
+      staffId: "staff_je_1",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+  });
+
+  const unauthDepot = testEnv.unauthenticatedContext().firestore().collection("depots").doc(DEPOT_ID);
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+  const sseDepot = testEnv.authenticatedContext(SSE_HO_UID, { email: "sse.ho@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const jeDepot = testEnv.authenticatedContext(JE_HO_UID, { email: "je.ho@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const siDepot = shiftInchargeContext().firestore().collection("depots").doc(DEPOT_ID);
+  const supDepot = supervisorContext().firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+  const storeDepot = storemateContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  // --- 1. Shift Handovers ---
+  const handoverPayload = {
+    userId: DEPOT_ID,
+    date: "2026-11-29",
+    fromShift: "SHIFT_06_14",
+    toShift: "SHIFT_14_22",
+    priority: "IMPORTANT",
+    note: "Road 2 rake air brake test pending; hand over R4 pantograph check to 14/22 shift.",
+    createdByUid: SHIFT_INCHARGE_UID,
+    createdByName: "JE R. SRINIVAS",
+    acknowledgedByUid: "",
+    acknowledgedByName: "",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  };
+
+  // Denied for Unauthenticated, Technician, Storemate, JE, and Supervisor
+  await assertFails(unauthDepot.collection("shiftHandovers").get());
+  await assertFails(techDepot.collection("shiftHandovers").get());
+  await assertFails(storeDepot.collection("shiftHandovers").get());
+  await assertFails(jeDepot.collection("shiftHandovers").get());
+  await assertFails(supDepot.collection("shiftHandovers").get());
+  await assertFails(
+    techDepot.collection("shiftHandovers").doc("ho_tech").set({
+      ...handoverPayload,
+      createdByUid: TECH_UID,
+    })
+  );
+
+  // Outgoing ShiftIncharge CAN create handover note
+  await assertSucceeds(siDepot.collection("shiftHandovers").doc("ho_1").set(handoverPayload));
+
+  // ShiftIncharge, SSE, and Admin CAN read shiftHandovers
+  await assertSucceeds(siDepot.collection("shiftHandovers").get());
+  await assertSucceeds(sseDepot.collection("shiftHandovers").get());
+  await assertSucceeds(adminDepot.collection("shiftHandovers").get());
+
+  // Incoming ShiftIncharge / SSE CAN acknowledge handover
+  await assertSucceeds(
+    sseDepot.collection("shiftHandovers").doc("ho_1").update({
+      acknowledgedByUid: SSE_HO_UID,
+      acknowledgedByName: "SSE RAMA RAO",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Technician CANNOT read or delete handover doc
+  await assertFails(techDepot.collection("shiftHandovers").doc("ho_1").get());
+  await assertFails(techDepot.collection("shiftHandovers").doc("ho_1").delete());
+
+  // --- 2. SSE Shunting Instructions ---
+  const shuntingPayload = {
+    userId: DEPOT_ID,
+    date: "2026-11-30",
+    shiftType: "SHIFT_14_22",
+    priority: "URGENT",
+    instructions: "Shunt R4 from Yard Line 3 to Road 1 after 15:00 release; stable MEMU 67785 on Line 5.",
+    createdByUid: SSE_HO_UID,
+    createdByName: "SSE RAMA RAO",
+    createdByRole: "SSE",
+    completedByUid: "",
+    completedByName: "",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  };
+
+  // ShiftIncharge, Technician, Storemate, JE, Supervisor CANNOT create shunting instructions
+  await assertFails(
+    siDepot.collection("shuntingInstructions").doc("shunt_si").set({
+      ...shuntingPayload,
+      createdByUid: SHIFT_INCHARGE_UID,
+      createdByRole: "SSE",
+    })
+  );
+  await assertFails(techDepot.collection("shuntingInstructions").get());
+  await assertFails(storeDepot.collection("shuntingInstructions").get());
+  await assertFails(jeDepot.collection("shuntingInstructions").get());
+  await assertFails(supDepot.collection("shuntingInstructions").get());
+
+  // SSE CAN create shunting instructions for a chosen date and shift
+  await assertSucceeds(sseDepot.collection("shuntingInstructions").doc("shunt_1").set(shuntingPayload));
+
+  // Admin CAN also create shunting instructions
+  await assertSucceeds(
+    adminDepot.collection("shuntingInstructions").doc("shunt_admin").set({
+      ...shuntingPayload,
+      date: "2026-11-30",
+      shiftType: "SHIFT_22_06",
+      createdByUid: ADMIN_UID,
+      createdByName: "VINOD ADMIN",
+      createdByRole: "ADMIN",
+    })
+  );
+
+  // ShiftIncharge CAN read shunting instructions and mark execution completed, but CANNOT alter text or delete
+  await assertSucceeds(siDepot.collection("shuntingInstructions").get());
+  await assertFails(
+    siDepot.collection("shuntingInstructions").doc("shunt_1").update({
+      instructions: "Tampered shunting order",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    siDepot.collection("shuntingInstructions").doc("shunt_1").update({
+      completedByUid: SHIFT_INCHARGE_UID,
+      completedByName: "JE R. SRINIVAS",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(siDepot.collection("shuntingInstructions").doc("shunt_1").delete());
+
+  // SSE and Admin CAN edit and delete shunting instructions, and delete handovers
+  await assertSucceeds(
+    sseDepot.collection("shuntingInstructions").doc("shunt_1").update({
+      date: "2026-12-01",
+      shiftType: "SHIFT_06_14",
+      priority: "IMPORTANT",
+      instructions: "Updated: shunt R4 to Road 2 at 07:30.",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(sseDepot.collection("shuntingInstructions").doc("shunt_1").delete());
+  await assertSucceeds(adminDepot.collection("shuntingInstructions").doc("shunt_admin").delete());
+  await assertSucceeds(adminDepot.collection("shiftHandovers").doc("ho_1").delete());
+});
+
+test("Admin Roles Manager toggle controls Shift Handover & SSE Shunting Instructions access", async () => {
+  await seedSharedDepotBase();
+  const SSE_TOGGLE_UID = "sse-handover-toggle-uid";
+  const nowTs = new Date(Date.now() - 1000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("depots").doc(DEPOT_ID).collection("userRoles").doc(SSE_TOGGLE_UID).set({
+      uid: SSE_TOGGLE_UID,
+      email: "sse.toggle@example.com",
+      displayName: "SSE TOGGLE",
+      role: "SSE",
+      staffId: "staff_sse_toggle",
+      updatedByUid: ADMIN_UID,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    });
+    await db.collection("depots").doc(DEPOT_ID).collection("settings").doc("config").set({
+      allowTechnicianShare: true,
+      showShunterForTechnicians: false,
+      includeShunterInExport: false,
+      shiftInchargeSelectorEnabled: true,
+      shiftHandoverAndShuntingEnabled: true,
+      updatedByUid: ADMIN_UID,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    });
+  });
+
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+  const sseDepot = testEnv.authenticatedContext(SSE_TOGGLE_UID, { email: "sse.toggle@example.com", email_verified: true }).firestore().collection("depots").doc(DEPOT_ID);
+  const siDepot = shiftInchargeContext().firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  // Non-admin roles (SSE, ShiftIncharge, Technician) CANNOT toggle shiftHandoverAndShuntingEnabled
+  await assertFails(
+    sseDepot.collection("settings").doc("config").update({
+      shiftHandoverAndShuntingEnabled: false,
+      updatedByUid: SSE_TOGGLE_UID,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    siDepot.collection("settings").doc("config").update({
+      shiftHandoverAndShuntingEnabled: false,
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    techDepot.collection("settings").doc("config").update({
+      shiftHandoverAndShuntingEnabled: false,
+      updatedByUid: TECH_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Admin CANNOT write non-boolean value
+  await assertFails(
+    adminDepot.collection("settings").doc("config").update({
+      shiftHandoverAndShuntingEnabled: "false",
+      updatedByUid: ADMIN_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Admin CAN disable the Shift Handover & Shunting feature
+  await assertSucceeds(
+    adminDepot.collection("settings").doc("config").update({
+      shiftHandoverAndShuntingEnabled: false,
+      updatedByUid: ADMIN_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  const handoverPayload = {
+    userId: DEPOT_ID,
+    date: "2026-11-30",
+    fromShift: "SHIFT_06_14",
+    toShift: "SHIFT_14_22",
+    priority: "NORMAL",
+    note: "Disabled test handover note",
+    createdByUid: SHIFT_INCHARGE_UID,
+    createdByName: "JE TEST",
+    acknowledgedByUid: "",
+    acknowledgedByName: "",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  };
+
+  const shuntingPayload = {
+    userId: DEPOT_ID,
+    date: "2026-11-30",
+    shiftType: "SHIFT_14_22",
+    priority: "IMPORTANT",
+    instructions: "Disabled test shunting instruction",
+    createdByUid: SSE_TOGGLE_UID,
+    createdByName: "SSE TOGGLE",
+    createdByRole: "SSE",
+    completedByUid: "",
+    completedByName: "",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  };
+
+  // While disabled, ShiftIncharge, SSE, and Admin CANNOT read or write shiftHandovers or shuntingInstructions
+  await assertFails(siDepot.collection("shiftHandovers").get());
+  await assertFails(sseDepot.collection("shiftHandovers").get());
+  await assertFails(adminDepot.collection("shiftHandovers").get());
+  await assertFails(siDepot.collection("shiftHandovers").doc("ho_disabled").set(handoverPayload));
+  await assertFails(siDepot.collection("shuntingInstructions").get());
+  await assertFails(sseDepot.collection("shuntingInstructions").get());
+  await assertFails(sseDepot.collection("shuntingInstructions").doc("shunt_disabled").set(shuntingPayload));
+
+  // Admin CAN re-enable the feature, immediately restoring ShiftIncharge, SSE, and Admin access
+  await assertSucceeds(
+    adminDepot.collection("settings").doc("config").update({
+      shiftHandoverAndShuntingEnabled: true,
+      updatedByUid: ADMIN_UID,
+      updatedAt: serverTs(),
+    })
+  );
+
+  await assertSucceeds(siDepot.collection("shiftHandovers").doc("ho_enabled").set(handoverPayload));
+  await assertSucceeds(sseDepot.collection("shuntingInstructions").doc("shunt_enabled").set(shuntingPayload));
+  await assertSucceeds(siDepot.collection("shuntingInstructions").get());
+  await assertSucceeds(sseDepot.collection("shiftHandovers").get());
+
+  // ShiftIncharge CAN forward both handover notes and shunting instructions to next shift when enabled
+  await assertSucceeds(
+    siDepot.collection("shiftHandovers").doc("ho_enabled").update({
+      forwardedToDate: "2026-11-30",
+      forwardedToShift: "SHIFT_22_06",
+      forwardedByUid: SHIFT_INCHARGE_UID,
+      forwardedByName: "JE TEST",
+      acknowledgedByUid: "",
+      acknowledgedByName: "",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    siDepot.collection("shuntingInstructions").doc("shunt_enabled").update({
+      forwardedToDate: "2026-11-30",
+      forwardedToShift: "SHIFT_22_06",
+      forwardedByUid: SHIFT_INCHARGE_UID,
+      forwardedByName: "JE TEST",
+      completedByUid: "",
+      completedByName: "",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Cleanup
+  await assertSucceeds(adminDepot.collection("shiftHandovers").doc("ho_enabled").delete());
+  await assertSucceeds(adminDepot.collection("shuntingInstructions").doc("shunt_enabled").delete());
+});
+
+
+
+
 
 
 

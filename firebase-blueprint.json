@@ -237,7 +237,13 @@
         "rakesSchemaVersion": { "type": "integer", "description": "Schema revision for seeded coach role formations (v2 = Conv EMU MC/TC/TC and MEMU DMC/TC1/TC2/TC3)" },
         "roleMenuAccess": { "type": "object", "description": "Admin-managed per-role menu access matrix mapping role -> menu -> NONE | READ_ONLY | EDIT_WITH_APPROVAL | FULL_CONTROL" },
         "roleJobCardAccess": { "type": "object", "description": "Admin-managed per-role boolean map controlling whether each role can add online defects to Job Card and close/reopen online defects" },
-        "updatedByUid": { "type": "string", "description": "Admin UID who last changed the setting" },
+        "shiftInchargeSelectorEnabled": { "type": "boolean", "description": "Admin-managed Roles Manager toggle controlling visibility of the On-Duty ShiftIncharge JE/SSE dropdown and Technician direct-call banner" },
+        "shiftHandoverAndShuntingEnabled": { "type": "boolean", "description": "Admin-managed Roles Manager toggle enabling or disabling Shift Handover notes and SSE Shunting Instructions for ShiftIncharge, SSE, and Admin dashboards" },
+        "activeShiftInchargeShiftKey": { "type": "string", "description": "Active shift key YYYY-MM-DD_SHIFT_(06_14|14_22|22_06) for which the on-duty ShiftIncharge was selected (resets automatically on next shift)" },
+        "activeShiftInchargeStaffId": { "type": "string", "description": "Staff ID of the selected JE or SSE on-duty ShiftIncharge" },
+        "activeShiftInchargeName": { "type": "string", "description": "Display name of the selected JE or SSE on-duty ShiftIncharge" },
+        "activeShiftInchargeDesignation": { "type": "string", "enum": ["", "SSE", "JE"], "description": "Designation of the selected on-duty ShiftIncharge" },
+        "updatedByUid": { "type": "string", "description": "UID of the user who last changed the setting" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -418,6 +424,54 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "date", "roads", "remarks", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "ShiftHandoverRecord": {
+      "title": "ShiftHandoverRecord",
+      "description": "Digital shift handover notes left by the outgoing ShiftIncharge for the incoming shift; accessible strictly to ShiftIncharge, SSE, and Admin",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Depot workspace ID (ppio_main)" },
+        "date": { "type": "string", "description": "ISO local date YYYY-MM-DD of the outgoing shift" },
+        "fromShift": { "type": "string", "enum": ["SHIFT_06_14", "SHIFT_14_22", "SHIFT_22_06"], "description": "Outgoing shift leaving the handover note" },
+        "toShift": { "type": "string", "enum": ["SHIFT_06_14", "SHIFT_14_22", "SHIFT_22_06"], "description": "Incoming shift receiving the handover note" },
+        "priority": { "type": "string", "enum": ["NORMAL", "IMPORTANT", "URGENT"] },
+        "note": { "type": "string", "description": "Digital handover notes (1..1000 chars)" },
+        "createdByUid": { "type": "string", "description": "UID of author" },
+        "createdByName": { "type": "string", "description": "Display name of outgoing ShiftIncharge / SSE / Admin" },
+        "acknowledgedByUid": { "type": "string", "description": "UID of incoming ShiftIncharge / SSE / Admin who marked complete" },
+        "acknowledgedByName": { "type": "string", "description": "Name of officer who marked handover complete" },
+        "forwardedToDate": { "type": "string", "description": "Optional ISO date YYYY-MM-DD when explicitly forwarded to next shift" },
+        "forwardedToShift": { "type": "string", "enum": ["", "SHIFT_06_14", "SHIFT_14_22", "SHIFT_22_06"], "description": "Optional target shift when explicitly forwarded" },
+        "forwardedByUid": { "type": "string", "description": "UID of officer who forwarded to next shift" },
+        "forwardedByName": { "type": "string", "description": "Display name of officer who forwarded to next shift" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "fromShift", "toShift", "priority", "note", "createdByUid", "createdByName", "acknowledgedByUid", "acknowledgedByName", "createdAt", "updatedAt"]
+    },
+    "ShuntingInstructionRecord": {
+      "title": "ShuntingInstructionRecord",
+      "description": "Date and shift-specific shunting instructions posted by SSE or Admin for ShiftIncharges; readable strictly by ShiftIncharge, SSE, and Admin",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Depot workspace ID (ppio_main)" },
+        "date": { "type": "string", "description": "ISO local date YYYY-MM-DD for which the shunting order applies" },
+        "shiftType": { "type": "string", "enum": ["SHIFT_06_14", "SHIFT_14_22", "SHIFT_22_06"], "description": "Target shift for the shunting instructions" },
+        "priority": { "type": "string", "enum": ["NORMAL", "IMPORTANT", "URGENT"] },
+        "instructions": { "type": "string", "description": "Shunting instructions details (1..1200 chars)" },
+        "createdByUid": { "type": "string", "description": "UID of SSE or Admin who issued the instruction" },
+        "createdByName": { "type": "string", "description": "Display name of SSE or Admin" },
+        "createdByRole": { "type": "string", "enum": ["SSE", "ADMIN"] },
+        "completedByUid": { "type": "string", "description": "UID of ShiftIncharge / SSE / Admin who marked execution done" },
+        "completedByName": { "type": "string", "description": "Name of officer who marked execution done" },
+        "forwardedToDate": { "type": "string", "description": "Optional ISO date YYYY-MM-DD when explicitly forwarded to next shift" },
+        "forwardedToShift": { "type": "string", "enum": ["", "SHIFT_06_14", "SHIFT_14_22", "SHIFT_22_06"], "description": "Optional target shift when explicitly forwarded" },
+        "forwardedByUid": { "type": "string", "description": "UID of officer who forwarded to next shift" },
+        "forwardedByName": { "type": "string", "description": "Display name of officer who forwarded to next shift" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "shiftType", "priority", "instructions", "createdByUid", "createdByName", "createdByRole", "completedByUid", "completedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -487,7 +541,7 @@
     },
     "/depots/{depotId}/rakePositions/{positionId}": {
       "schema": { "$ref": "#/entities/RakePositionRecord" },
-      "description": "Shared Morning and Evening rake position boards viewable by all signed-in depot staff and editable by roles with RAKES edit or full control"
+      "description": "Shared Morning and Evening rake position boards viewable by all signed-in depot staff; editable by ShiftIncharge & above (full access) plus 06/14 Station assigned staff (Morning) and 14/22 Station assigned staff (Evening)"
     },
     "/depots/{depotId}/onlineDefects/{defectId}": {
       "schema": { "$ref": "#/entities/OnlineDefectRecord" },
@@ -496,6 +550,14 @@
     "/depots/{depotId}/rakeSchedules/{scheduleDate}": {
       "schema": { "$ref": "#/entities/DailyRakeScheduleRecord" },
       "description": "Shared daily Road 1, Road 2, Road 3 rake maintenance schedules viewable by all signed-in depot staff and editable by roles with RAKES edit or full control"
+    },
+    "/depots/{depotId}/shiftHandovers/{handoverId}": {
+      "schema": { "$ref": "#/entities/ShiftHandoverRecord" },
+      "description": "Digital shift handover notes strictly accessible to ShiftIncharge, SSE, and Admin"
+    },
+    "/depots/{depotId}/shuntingInstructions/{instructionId}": {
+      "schema": { "$ref": "#/entities/ShuntingInstructionRecord" },
+      "description": "Date and shift-scoped shunting instructions created by SSE and Admin for ShiftIncharges"
     }
   }
 }

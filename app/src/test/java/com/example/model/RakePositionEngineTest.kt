@@ -183,4 +183,72 @@ class RakePositionEngineTest {
     assertFalse(shareText.contains("67785"))
     assertFalse(shareText.contains("SC MEMU"))
   }
+
+  @Test
+  fun canEditRakePosition_enforcesStationShiftMappingAndShiftInchargeFullAccess() {
+    val date = LocalDate.of(2026, 11, 29)
+    val otherDate = LocalDate.of(2026, 11, 30)
+    val assignments = listOf(
+      ShiftSlotAssignment(
+        id = "${date}_SHIFT_06_14_STATION_SC_0",
+        date = date.toString(),
+        shiftType = ShiftType.SHIFT_06_14.name,
+        dutyArea = DutyArea.STATION_SC.name,
+        slotIndex = 0L,
+        staffId = "staff_morn_stn"
+      ),
+      ShiftSlotAssignment(
+        id = "${date}_SHIFT_14_22_STATION_SC_1",
+        date = date.toString(),
+        shiftType = ShiftType.SHIFT_14_22.name,
+        dutyArea = DutyArea.STATION_SC.name,
+        slotIndex = 1L,
+        staffId = "staff_eve_stn"
+      ),
+      ShiftSlotAssignment(
+        id = "${date}_SHIFT_06_14_SHED_1",
+        date = date.toString(),
+        shiftType = ShiftType.SHIFT_06_14.name,
+        dutyArea = DutyArea.SHED.name,
+        slotIndex = 1L,
+        staffId = "staff_shed_morn"
+      ),
+      ShiftSlotAssignment(
+        id = "${date}_SHIFT_22_06_STATION_UR_0",
+        date = date.toString(),
+        shiftType = ShiftType.SHIFT_22_06.name,
+        dutyArea = DutyArea.STATION_UR.name,
+        slotIndex = 0L,
+        staffId = "staff_night_stn"
+      )
+    )
+
+    val techAccess = RoleAccessPolicy.resolve(UserRole.TECHNICIAN)
+    val storeAccess = RoleAccessPolicy.resolve(UserRole.STOREMATE)
+
+    // 06/14 Station staff -> Morning ONLY on assigned date
+    assertTrue(RakePositionEngine.canEditRakePosition(date, RakePositionSession.MORNING, techAccess, "staff_morn_stn", assignments))
+    assertFalse(RakePositionEngine.canEditRakePosition(date, RakePositionSession.EVENING, techAccess, "staff_morn_stn", assignments))
+    assertFalse(RakePositionEngine.canEditRakePosition(otherDate, RakePositionSession.MORNING, techAccess, "staff_morn_stn", assignments))
+
+    // 14/22 Station staff -> Evening ONLY on assigned date
+    assertTrue(RakePositionEngine.canEditRakePosition(date, RakePositionSession.EVENING, techAccess, "staff_eve_stn", assignments))
+    assertFalse(RakePositionEngine.canEditRakePosition(date, RakePositionSession.MORNING, techAccess, "staff_eve_stn", assignments))
+    assertFalse(RakePositionEngine.canEditRakePosition(otherDate, RakePositionSession.EVENING, techAccess, "staff_eve_stn", assignments))
+
+    // Shed-only staff, Night 22/06 staff, and unlinked staff -> Denied
+    assertFalse(RakePositionEngine.canEditRakePosition(date, RakePositionSession.MORNING, techAccess, "staff_shed_morn", assignments))
+    assertFalse(RakePositionEngine.canEditRakePosition(date, RakePositionSession.EVENING, techAccess, "staff_shed_morn", assignments))
+    assertFalse(RakePositionEngine.canEditRakePosition(date, RakePositionSession.MORNING, techAccess, "staff_night_stn", assignments))
+    assertFalse(RakePositionEngine.canEditRakePosition(date, RakePositionSession.EVENING, techAccess, "staff_night_stn", assignments))
+    assertFalse(RakePositionEngine.canEditRakePosition(date, RakePositionSession.MORNING, storeAccess, "", assignments))
+
+    // ShiftIncharge and above -> Full access across all dates & both sessions even without staff assignment
+    listOf(UserRole.SHIFT_INCHARGE, UserRole.JE, UserRole.SSE, UserRole.SUPERVISOR, UserRole.ADMIN).forEach { role ->
+      val access = RoleAccessPolicy.resolve(role)
+      assertTrue("$role should edit Morning", RakePositionEngine.canEditRakePosition(date, RakePositionSession.MORNING, access, "", emptyList()))
+      assertTrue("$role should edit Evening", RakePositionEngine.canEditRakePosition(date, RakePositionSession.EVENING, access, "", emptyList()))
+      assertTrue("$role should edit other date", RakePositionEngine.canEditRakePosition(otherDate, RakePositionSession.MORNING, access, "", emptyList()))
+    }
+  }
 }

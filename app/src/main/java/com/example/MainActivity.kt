@@ -603,6 +603,8 @@ private fun PpioRosterShell(
   val rakePositions by rosterViewModel.rakePositionsState.collectAsStateWithLifecycle()
   val rakeSchedules by rosterViewModel.rakeSchedulesState.collectAsStateWithLifecycle()
   val onlineDefects by rosterViewModel.onlineDefectsState.collectAsStateWithLifecycle()
+  val shiftHandovers by rosterViewModel.shiftHandoversState.collectAsStateWithLifecycle()
+  val shuntingInstructions by rosterViewModel.shuntingInstructionsState.collectAsStateWithLifecycle()
   val stagedDraftsByDate by rosterViewModel.stagedDraftsByDate.collectAsStateWithLifecycle()
   val isBusy by rosterViewModel.isBusy.collectAsStateWithLifecycle()
   val cacheSyncState by rosterViewModel.cacheSyncState.collectAsStateWithLifecycle()
@@ -1278,7 +1280,9 @@ private fun PpioRosterShell(
                     depotSettings = depotSettings,
                     isBusy = isBusy,
                     onSaveRoleAccess = rosterViewModel::updateRoleMenuAccess,
-                    onResetRoleAccess = rosterViewModel::resetRoleMenuAccess
+                    onResetRoleAccess = rosterViewModel::resetRoleMenuAccess,
+                    onToggleShiftInchargeSelector = rosterViewModel::setShiftInchargeSelectorEnabled,
+                    onToggleShiftHandoverAndShunting = rosterViewModel::setShiftHandoverAndShuntingEnabled
                   )
                   DepotTab.DASHBOARD -> DashboardScreen(
                     selectedDate = selectedDate,
@@ -1354,6 +1358,19 @@ private fun PpioRosterShell(
                     onlineDefects = onlineDefects,
                     onSaveRakePosition = rosterViewModel::saveRakePosition,
                     onArchiveDefectsToJobCard = rosterViewModel::archiveOnlineDefectsToJobCard,
+                    depotSettings = depotSettings,
+                    onSelectShiftIncharge = rosterViewModel::selectActiveShiftIncharge,
+                    currentActorUid = displayedActorUid,
+                    shiftHandovers = shiftHandovers,
+                    shuntingInstructions = shuntingInstructions,
+                    onAddShiftHandover = rosterViewModel::addShiftHandoverNote,
+                    onAcknowledgeShiftHandover = rosterViewModel::acknowledgeShiftHandover,
+                    onForwardShiftHandover = rosterViewModel::forwardShiftHandoverToNextShift,
+                    onDeleteShiftHandover = rosterViewModel::deleteShiftHandover,
+                    onSaveShuntingInstruction = rosterViewModel::saveShuntingInstruction,
+                    onToggleShuntingCompleted = rosterViewModel::toggleShuntingInstructionCompleted,
+                    onForwardShuntingInstruction = rosterViewModel::forwardShuntingInstructionToNextShift,
+                    onDeleteShuntingInstruction = rosterViewModel::deleteShuntingInstruction,
                     onOpenRakesTab = { if (resolvedRoleAccess.canViewRakes) currentTab = DepotTab.RAKES },
                     onOpenRakeSchedule = if (resolvedRoleAccess.canViewRakes) {
                       {

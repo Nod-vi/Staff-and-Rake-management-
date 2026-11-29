@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
@@ -26,11 +27,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material3.Button
@@ -43,6 +46,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,13 +57,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.LeaveBalanceEngine
 import com.example.domain.StaffDutyItem
 import com.example.domain.StaffUpcomingDutySummary
+import com.example.domain.SupervisorAnalyticsEngine
+import com.example.model.DepotSettings
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
@@ -94,7 +102,9 @@ import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
 import com.example.ui.theme.liquidGlassAccent
 import com.example.ui.theme.liquidGlassSurface
+import kotlinx.coroutines.delay
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 private val techDashDateFormatter = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy")
@@ -124,8 +134,32 @@ fun TechnicianDashboardContent(
   onlineDefects: List<com.example.model.OnlineDefectRecord> = emptyList(),
   canArchiveDefectsToJobCard: Boolean = false,
   onArchiveDefectsToJobCard: (List<com.example.model.OnlineDefectRecord>, LocalDate) -> Unit = { _, _ -> },
-  onOpenRakeSchedule: (() -> Unit)? = null
+  onOpenRakeSchedule: (() -> Unit)? = null,
+  depotSettings: DepotSettings = DepotSettings()
 ) {
+  val phoneActions = rememberPhoneActionController()
+  var nowDateTime by remember { mutableStateOf(LocalDateTime.now()) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      delay(30_000L)
+      nowDateTime = LocalDateTime.now()
+    }
+  }
+  val liveShiftSnapshot = remember(nowDateTime, staffList, assignments, leaves) {
+    SupervisorAnalyticsEngine.resolveLiveShiftSnapshot(
+      now = nowDateTime,
+      staffList = staffList,
+      assignments = assignments,
+      leaves = leaves
+    )
+  }
+  val liveShiftKey = remember(liveShiftSnapshot.activeShiftAssignmentDate, liveShiftSnapshot.activeShift) {
+    DepotSettings.liveShiftKey(liveShiftSnapshot.activeShiftAssignmentDate, liveShiftSnapshot.activeShift)
+  }
+  val activeShiftIncharge = remember(depotSettings, liveShiftKey) {
+    depotSettings.activeShiftInchargeFor(liveShiftKey)
+  }
+
   val today = remember { LocalDate.now() }
   var selectedYear by rememberSaveable { mutableIntStateOf(today.year) }
   var showLapDialog by remember { mutableStateOf(false) }
@@ -191,6 +225,128 @@ fun TechnicianDashboardContent(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+      if (depotSettings.shiftInchargeSelectorEnabled) {
+        item(key = "tech_on_duty_shift_incharge") {
+          GlassTile(
+            shape = RoundedCornerShape(22.dp),
+            topColor = GlassSurfaceBright,
+            bottomColor = GlassSurfaceMid,
+            tintColor = SignalEmeraldContainer.copy(alpha = 0.24f),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("tech_shift_incharge_card")
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.SupervisorAccount,
+                    contentDescription = null,
+                    tint = RailwayCobalt,
+                    modifier = Modifier.size(18.dp)
+                  )
+                  Text(
+                    text = stringResource(R.string.tech_si_card_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = RailwayCobalt
+                  )
+                }
+                GlassPillBadge(
+                  text = "${liveShiftSnapshot.activeShift.code} SHIFT",
+                  tintColor = SignalEmeraldContainer.copy(alpha = 0.82f),
+                  textColor = SignalEmeraldOnContainer
+                )
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                Column(
+                  modifier = Modifier.weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  if (activeShiftIncharge != null) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                      if (activeShiftIncharge.designation.isNotBlank()) {
+                        GlassPillBadge(
+                          text = activeShiftIncharge.designation,
+                          tintColor = RailwayCobalt.copy(alpha = 0.14f),
+                          textColor = RailwayCobalt
+                        )
+                      }
+                      Text(
+                        text = activeShiftIncharge.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("tech_shift_incharge_name")
+                      )
+                    }
+                  } else {
+                    Text(
+                      text = stringResource(R.string.tech_si_not_selected, liveShiftSnapshot.activeShift.code),
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.testTag("tech_shift_incharge_name")
+                    )
+                  }
+                  Text(
+                    text = "Shift Incharge · ${DepotSettings.SHIFT_INCHARGE_CONTACT_DISPLAY}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DepotTealOnContainer,
+                    fontWeight = FontWeight.Medium
+                  )
+                }
+
+                Surface(
+                  onClick = {
+                    val label = activeShiftIncharge?.let {
+                      if (it.designation.isNotBlank()) "${it.designation} ${it.name}" else it.name
+                    } ?: "Shift Incharge"
+                    phoneActions.placeCall(DepotSettings.SHIFT_INCHARGE_CONTACT_DIAL, label)
+                  },
+                  shape = CircleShape,
+                  color = SignalEmerald,
+                  contentColor = Color.White,
+                  shadowElevation = 3.dp,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("tech_call_shift_incharge_button")
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      imageVector = Icons.Default.Call,
+                      contentDescription = stringResource(R.string.tech_si_call_cd),
+                      modifier = Modifier.size(22.dp)
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       if (linkedStaff == null || balanceSummary == null || upcomingDuties == null) {
         item(key = "tech_unlinked_card") {
           GlassTile(
