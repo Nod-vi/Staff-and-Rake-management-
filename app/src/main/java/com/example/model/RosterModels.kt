@@ -411,6 +411,7 @@ data class DepotSettings(
   val rakesInitialized: Boolean = false,
   val rakesSchemaVersion: Long = 0L,
   val roleMenuAccess: Map<String, Map<String, String>> = emptyMap(),
+  val roleJobCardAccess: Map<String, Boolean> = emptyMap(),
   val updatedByUid: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null

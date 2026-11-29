@@ -16,9 +16,11 @@ import com.example.model.ImportantContact
 import com.example.domain.RakeFormationEngine
 import com.example.model.DefectSeverity
 import com.example.model.DefectStatus
+import com.example.model.DailyRakeScheduleRecord
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
+import com.example.model.MaintenanceRoad
 import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
@@ -310,7 +312,11 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
               updatedByUid = snapshot.getString("updatedByUid").orEmpty()
             )
             val parsedAccess = parseRoleMenuAccessFromSnapshot(snapshot.get("roleMenuAccess"))
-            base.copy(roleMenuAccess = parsedAccess)
+            val parsedJobCard = parseRoleJobCardAccessFromSnapshot(snapshot.get("roleJobCardAccess"))
+            base.copy(
+              roleMenuAccess = parsedAccess,
+              roleJobCardAccess = parsedJobCard
+            )
           } else {
             DepotSettings()
           }
@@ -339,6 +345,17 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       }
     }
     return RoleAccessPolicy.sanitizeRoleAccessMap(parsed)
+  }
+
+  private fun parseRoleJobCardAccessFromSnapshot(raw: Any?): Map<String, Boolean> {
+    val map = raw as? Map<*, *> ?: return emptyMap()
+    val parsed = linkedMapOf<String, Boolean>()
+    map.forEach { (roleKey, flagValue) ->
+      val roleName = roleKey as? String ?: return@forEach
+      val allowed = flagValue as? Boolean ?: return@forEach
+      parsed[roleName] = allowed
+    }
+    return RoleAccessPolicy.sanitizeJobCardAccessMap(parsed)
   }
 
   override suspend fun updateAllowTechnicianShare(allowed: Boolean, updatedByUid: String) {
@@ -416,18 +433,21 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
 
   override suspend fun updateRoleMenuAccess(
     roleMenuAccess: Map<String, Map<String, String>>,
+    roleJobCardAccess: Map<String, Boolean>,
     updatedByUid: String
   ) {
     requireAuthUid()
     val docRef = depotDoc().collection("settings").document("config")
     val actorUid = updatedByUid.trim().take(128).ifBlank { requireAuthUid() }
     val cleanAccess = RoleAccessPolicy.sanitizeRoleAccessMap(roleMenuAccess)
+    val cleanJobCard = RoleAccessPolicy.sanitizeJobCardAccessMap(roleJobCardAccess)
     try {
       val exists = docRef.existsOfflineAware()
       if (exists) {
         docRef.update(
           mapOf(
             "roleMenuAccess" to cleanAccess,
+            "roleJobCardAccess" to cleanJobCard,
             "updatedByUid" to actorUid,
             "updatedAt" to FieldValue.serverTimestamp()
           )
@@ -439,6 +459,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             "showShunterForTechnicians" to false,
             "includeShunterInExport" to false,
             "roleMenuAccess" to cleanAccess,
+            "roleJobCardAccess" to cleanJobCard,
             "updatedByUid" to actorUid,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -1170,6 +1191,78 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     }
   }
 
+  override fun observeRakeSchedules(depotId: String): Flow<List<DailyRakeScheduleRecord>> = flow {
+    requireAuthUid()
+    val col = db.collection("depots").document(depotId).collection("rakeSchedules")
+    emitAll(
+      col.snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            DailyRakeScheduleRecord::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+          ).sortedByDescending { it.date }
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, col.path)
+          throw error
+        }
+    )
+  }
+
+  override suspend fun saveDailyRakeSchedule(
+    record: DailyRakeScheduleRecord,
+    existingDocPresent: Boolean,
+    updatedByUid: String,
+    updatedByName: String
+  ): String {
+    val authUid = requireAuthUid()
+    val actorUid = updatedByUid.trim().take(128).ifBlank { authUid }
+    val actorName = updatedByName.trim().take(100).ifBlank { "Depot Control" }
+    val cleanDate = record.date.trim().take(10)
+    val docRef = depotDoc().collection("rakeSchedules").document(cleanDate)
+    val serializedRoads = LinkedHashMap<String, Map<String, Any>>()
+    MaintenanceRoad.entries.forEach { road ->
+      val entry = record.roads[road.name] ?: return@forEach
+      if (entry.rakeId.isNotBlank() && entry.rakeName.isNotBlank()) {
+        serializedRoads[road.name] = entry.toFirestoreMap(road)
+      }
+    }
+    val cleanRemarks = record.remarks.trim().take(300)
+    try {
+      val exists = existingDocPresent || docRef.existsOfflineAware()
+      if (exists) {
+        docRef.update(
+          mapOf(
+            "roads" to serializedRoads,
+            "remarks" to cleanRemarks,
+            "updatedByUid" to actorUid,
+            "updatedByName" to actorName,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+      } else {
+        docRef.set(
+          mapOf(
+            "userId" to depotId,
+            "date" to cleanDate,
+            "roads" to serializedRoads,
+            "remarks" to cleanRemarks,
+            "updatedByUid" to actorUid,
+            "updatedByName" to actorName,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      }
+      return cleanDate
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
   override fun observeOnlineDefects(depotId: String): Flow<List<OnlineDefectRecord>> = flow {
     requireAuthUid()
     val col = db.collection("depots").document(depotId).collection("onlineDefects")
@@ -1228,6 +1321,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
           "resolvedByUid" to "",
           "resolvedByName" to "",
           "resolutionNotes" to "",
+          "attendedScheduleDate" to "",
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -1248,23 +1342,30 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     status: DefectStatus,
     resolvedByUid: String,
     resolvedByName: String,
-    resolutionNotes: String
+    resolutionNotes: String,
+    attendedScheduleDate: String
   ) {
     requireAuthUid()
     val cleanId = defectId.trim()
     if (cleanId.isBlank()) return
     val docRef = depotDoc().collection("onlineDefects").document(cleanId)
     val cleanDescription = defectDescription.trim().take(600)
-    val isResolved = status == DefectStatus.RESOLVED
+    val isClosed = status == DefectStatus.RESOLVED || status == DefectStatus.ATTENDED_IN_SHED
+    val cleanScheduleDate = if (status == DefectStatus.ATTENDED_IN_SHED) {
+      attendedScheduleDate.trim().take(10)
+    } else {
+      ""
+    }
     try {
       docRef.update(
         mapOf(
           "defectDescription" to cleanDescription,
           "severity" to severity.name,
           "status" to status.name,
-          "resolvedByUid" to if (isResolved) resolvedByUid.trim().take(128) else "",
-          "resolvedByName" to if (isResolved) resolvedByName.trim().take(100) else "",
-          "resolutionNotes" to if (isResolved) resolutionNotes.trim().take(400) else "",
+          "resolvedByUid" to if (isClosed) resolvedByUid.trim().take(128) else "",
+          "resolvedByName" to if (isClosed) resolvedByName.trim().take(100) else "",
+          "resolutionNotes" to if (isClosed) resolutionNotes.trim().take(400) else "",
+          "attendedScheduleDate" to cleanScheduleDate,
           "updatedAt" to FieldValue.serverTimestamp()
         )
       ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)

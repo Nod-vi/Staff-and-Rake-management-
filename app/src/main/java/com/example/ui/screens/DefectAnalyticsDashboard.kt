@@ -94,6 +94,9 @@ import com.example.ui.theme.SignalCrimsonOnContainer
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
+import com.example.ui.theme.SignalOrange
+import com.example.ui.theme.SignalOrangeContainer
+import com.example.ui.theme.SignalOrangeOnContainer
 import java.util.Locale
 import kotlin.math.ceil
 
@@ -361,9 +364,9 @@ private fun DefectAnalyticsKpiStrip(dashboard: DefectFrequencyDashboardData) {
       modifier = Modifier.weight(1.25f)
     )
     AnalyticsKpiTile(
-      label = "Open / Crit",
+      label = "Open / Shed",
       value = "${dashboard.openDefects}",
-      subValue = "${dashboard.criticalDefects} Critical",
+      subValue = "${dashboard.criticalDefects} Need Shed",
       accentColor = if (dashboard.criticalDefects > 0 || dashboard.openDefects > 0) SignalCrimson else SignalEmerald,
       modifier = Modifier.weight(0.95f)
     )
@@ -560,8 +563,8 @@ private fun RakeTypeFrequencyBarChart(
             if (stat.totalCount > 0 && totalBarHeight > 0.5f) {
               val segments: List<Pair<Int, Color>> = when (breakdownMode) {
                 DefectChartBreakdownMode.SEVERITY -> listOf(
-                  stat.minorCount to RailwayCobalt,
-                  stat.majorCount to SafetyAmber,
+                  stat.minorCount to SignalEmerald,
+                  stat.majorCount to SignalOrange,
                   stat.criticalCount to SignalCrimson
                 )
                 DefectChartBreakdownMode.STATUS -> listOf(
@@ -650,9 +653,9 @@ private fun RakeTypeFrequencyBarChart(
 private fun ChartLegendRow(breakdownMode: DefectChartBreakdownMode) {
   val items = when (breakdownMode) {
     DefectChartBreakdownMode.SEVERITY -> listOf(
-      "Critical" to SignalCrimson,
-      "Major" to SafetyAmber,
-      "Minor" to RailwayCobalt
+      "Need Shed Attention" to SignalCrimson,
+      "Temp. Attended" to SignalOrange,
+      "Attended" to SignalEmerald
     )
     DefectChartBreakdownMode.STATUS -> listOf(
       "Open" to SignalCrimson,
@@ -776,7 +779,7 @@ private fun RakeTypeTooltipCard(
         )
         if (stat.criticalCount > 0) {
           GlassPillBadge(
-            text = "${stat.criticalCount} CRITICAL",
+            text = "${stat.criticalCount} NEED SHED",
             tintColor = SignalCrimsonContainer.copy(alpha = 0.90f),
             textColor = SignalCrimsonOnContainer,
             borderColor = SignalCrimson
@@ -784,18 +787,18 @@ private fun RakeTypeTooltipCard(
         }
         if (stat.majorCount > 0) {
           GlassPillBadge(
-            text = "${stat.majorCount} MAJOR",
-            tintColor = SafetyAmberContainer.copy(alpha = 0.85f),
-            textColor = SafetyAmberOnContainer,
-            borderColor = SafetyAmber
+            text = "${stat.majorCount} TEMP. ATTENDED",
+            tintColor = SignalOrangeContainer.copy(alpha = 0.90f),
+            textColor = SignalOrangeOnContainer,
+            borderColor = SignalOrange
           )
         }
         if (stat.minorCount > 0) {
           GlassPillBadge(
-            text = "${stat.minorCount} MINOR",
-            tintColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-            textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            borderColor = RailwayCobalt
+            text = "${stat.minorCount} ATTENDED",
+            tintColor = SignalEmeraldContainer.copy(alpha = 0.88f),
+            textColor = SignalEmeraldOnContainer,
+            borderColor = SignalEmerald
           )
         }
       }

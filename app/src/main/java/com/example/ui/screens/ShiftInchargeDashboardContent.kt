@@ -92,6 +92,14 @@ fun ShiftInchargeDashboardContent(
   leaves: List<LeaveRecord>,
   dutyPermissions: List<DutyPermissionRecord>,
   importantContacts: List<ImportantContact> = IMPORTANT_DEPOT_CONTACTS,
+  rakes: List<com.example.model.RakeFormation> = emptyList(),
+  rakeSchedules: List<com.example.model.DailyRakeScheduleRecord> = emptyList(),
+  onlineDefects: List<com.example.model.OnlineDefectRecord> = emptyList(),
+  canEditRakeSchedule: Boolean = false,
+  canArchiveDefectsToJobCard: Boolean = false,
+  isBusy: Boolean = false,
+  onArchiveDefectsToJobCard: (List<com.example.model.OnlineDefectRecord>, java.time.LocalDate) -> Unit = { _, _ -> },
+  onOpenRakeSchedule: (() -> Unit)? = null,
   onOpenPermissionsTab: () -> Unit,
   initialDateTime: LocalDateTime? = null
 ) {
@@ -256,6 +264,21 @@ fun ShiftInchargeDashboardContent(
             }
           }
         }
+      }
+
+      // 1b. Saved Today's Rake Maintenance Schedule Board
+      item(key = "si_today_rake_schedule") {
+        DashboardTodayScheduleCard(
+          rakeSchedules = rakeSchedules,
+          rakes = rakes,
+          onlineDefects = onlineDefects,
+          date = nowDateTime.toLocalDate(),
+          canEditSchedule = canEditRakeSchedule,
+          canArchiveDefectsToJobCard = canArchiveDefectsToJobCard,
+          isBusy = isBusy,
+          onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
+          onOpenScheduleTab = onOpenRakeSchedule
+        )
       }
 
       // 2. Present Duty Staff Section (Active Shift — Shed & Pointsman + 08/17 General)

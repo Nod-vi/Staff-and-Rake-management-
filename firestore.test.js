@@ -2324,6 +2324,8 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
   const jeDepot = testEnv.authenticatedContext(JE_UID, { email: "je.defect@rail.in", email_verified: true })
     .firestore().collection("depots").doc(DEPOT_ID);
 
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+
   const makeDefect = (uid, name, role, overrides = {}) => ({
     userId: DEPOT_ID,
     date: "2026-11-28",
@@ -2335,7 +2337,7 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
     coachPosition: 1,
     coachEndTag: "FM",
     defectDescription: "Door interlock indicator flickering at SC platform",
-    severity: "MAJOR",
+    severity: "TEMPORARILY_ATTENDED",
     status: "OPEN",
     reportedByUid: uid,
     reportedByName: name,
@@ -2352,7 +2354,7 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
   await assertFails(unauthDepot.collection("onlineDefects").doc("def_unauth").set(makeDefect("x", "Anon", "TECHNICIAN")));
   await assertFails(shedTechDepot.collection("onlineDefects").doc("def_shed").set(makeDefect(SHED_TECH_UID, "R. YADAGIRI", "Technician")));
 
-  // Station Duty Staff CANNOT spoof another user's reportedByUid or submit blank/invalid severity
+  // Station Duty Staff CANNOT spoof another user's reportedByUid, use retired MINOR/MAJOR/CRITICAL tags, or close ATTENDED immediately on create
   await assertFails(
     stationTechDepot.collection("onlineDefects").doc("def_spoof").set(
       makeDefect(SI_UID, "Shift Incharge", "ShiftIncharge")
@@ -2364,19 +2366,29 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
     )
   );
   await assertFails(
+    stationTechDepot.collection("onlineDefects").doc("def_legacy_minor").set(
+      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Technician", { severity: "MINOR" })
+    )
+  );
+  await assertFails(
+    stationTechDepot.collection("onlineDefects").doc("def_attended_closed").set(
+      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Technician", { severity: "ATTENDED", status: "RESOLVED" })
+    )
+  );
+  await assertFails(
     stationTechDepot.collection("onlineDefects").doc("def_short").set(
       makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Technician", { defectDescription: "x" })
     )
   );
 
-  // Station Duty Staff CAN log a valid OPEN defect
+  // Station Duty Staff CAN log valid OPEN defects with ATTENDED (stays OPEN) and TEMPORARILY_ATTENDED
   await assertSucceeds(
     stationTechDepot.collection("onlineDefects").doc("def_station_1").set(
-      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Station Duty Staff")
+      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Station Duty Staff", { severity: "ATTENDED" })
     )
   );
 
-  // Shift Incharge CAN log a valid OPEN defect
+  // Shift Incharge CAN log a valid OPEN defect with NEED_SHED_ATTENTION
   await assertSucceeds(
     siDepot.collection("onlineDefects").doc("def_si_1").set(
       makeDefect(SI_UID, "Shift Incharge", "ShiftIncharge", {
@@ -2384,7 +2396,7 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
         coachRole: "MC",
         coachPosition: 2,
         coachEndTag: "",
-        severity: "CRITICAL",
+        severity: "NEED_SHED_ATTENTION",
         defectDescription: "Traction motor blower tripped during run",
       })
     )
@@ -2395,8 +2407,8 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
   await assertSucceeds(shedTechDepot.collection("onlineDefects").doc("def_station_1").get());
   await assertFails(unauthDepot.collection("onlineDefects").get());
 
-  // Station Duty Staff CAN resolve their own logged defect, CANNOT resolve SI's defect, CANNOT delete any defect
-  await assertSucceeds(
+  // By default, Technician role CANNOT close or archive even their own defect (Admin controls roleJobCardAccess), and CANNOT delete
+  await assertFails(
     stationTechDepot.collection("onlineDefects").doc("def_station_1").update({
       status: "RESOLVED",
       resolvedByUid: STATION_TECH_UID,
@@ -2416,22 +2428,101 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
   );
   await assertFails(stationTechDepot.collection("onlineDefects").doc("def_station_1").delete());
 
-  // JE (above Shift Incharge) CAN resolve SI's defect, CANNOT mutate immutable coachNumber, and CAN delete
+  // Non-admin CANNOT modify roleJobCardAccess in settings/config
+  await assertFails(
+    jeDepot.collection("settings").doc("config").set({
+      allowTechnicianShare: true,
+      roleJobCardAccess: { TECHNICIAN: true },
+      updatedByUid: JE_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // JE (default roleJobCardAccess = true) CANNOT mutate immutable coachNumber, CANNOT archive without scheduleDate, CAN archive & resolve
   await assertFails(
     jeDepot.collection("onlineDefects").doc("def_si_1").update({
       coachNumber: "999999",
       updatedAt: serverTs(),
     })
   );
-  await assertSucceeds(
+  await assertFails(
     jeDepot.collection("onlineDefects").doc("def_si_1").update({
-      status: "RESOLVED",
+      status: "ATTENDED_IN_SHED",
+      attendedScheduleDate: "",
       resolvedByUid: JE_UID,
       resolvedByName: "JE Officer",
+      resolutionNotes: "Added to Job Card",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    shedTechDepot.collection("onlineDefects").doc("def_si_1").update({
+      status: "ATTENDED_IN_SHED",
+      attendedScheduleDate: "2026-11-29",
+      resolvedByUid: SHED_TECH_UID,
+      resolvedByName: "Shed Tech",
+      resolutionNotes: "Unauthorized archive",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    jeDepot.collection("onlineDefects").doc("def_si_1").update({
+      status: "ATTENDED_IN_SHED",
+      attendedScheduleDate: "2026-11-29",
+      resolvedByUid: JE_UID,
+      resolvedByName: "JE Officer",
+      resolutionNotes: "Added to Job Card (Schedule 29/11/2026)",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Admin customizes roleJobCardAccess: revokes JE (false) and grants TECHNICIAN (true)
+  await assertSucceeds(
+    adminDepot.collection("settings").doc("config").set({
+      allowTechnicianShare: true,
+      roleJobCardAccess: { JE: false, TECHNICIAN: true },
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // With JE revoked by Admin, JE CANNOT close or archive defects
+  await assertFails(
+    jeDepot.collection("onlineDefects").doc("def_si_1").update({
+      status: "RESOLVED",
+      attendedScheduleDate: "",
+      resolvedByUid: JE_UID,
+      resolvedByName: "JE Officer",
+      resolutionNotes: "Revoked JE resolve",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // With TECHNICIAN granted by Admin, Station Tech CAN archive to Job Card and resolve defects
+  await assertSucceeds(
+    stationTechDepot.collection("onlineDefects").doc("def_station_1").update({
+      status: "ATTENDED_IN_SHED",
+      attendedScheduleDate: "2026-11-29",
+      resolvedByUid: STATION_TECH_UID,
+      resolvedByName: "P. RAM KUMAR",
+      resolutionNotes: "Added to Job Card (Schedule 29/11/2026)",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    stationTechDepot.collection("onlineDefects").doc("def_si_1").update({
+      status: "RESOLVED",
+      attendedScheduleDate: "",
+      resolvedByUid: STATION_TECH_UID,
+      resolvedByName: "P. RAM KUMAR",
       resolutionNotes: "Attended in pit line",
       updatedAt: serverTs(),
     })
   );
+
+  // Admin can restore JE and JE still retains delete when DEFECTS is FULL_CONTROL
   await assertSucceeds(jeDepot.collection("onlineDefects").doc("def_si_1").delete());
 });
 
@@ -2562,5 +2653,182 @@ test("Leave cancellation & back-dated modification: staff can only delete own un
   );
   await assertSucceeds(adminDepot.collection("leaves").doc("lv_tech_backdated_admin").delete());
 });
+
+test("Daily rakeSchedules enforces 3 roads, 12-coach capacity, Basic-Unit vs Coach-Wise granularity, and RAKES permissions", async () => {
+  await seedSharedDepotBase();
+  const unauthDepot = testEnv.unauthenticatedContext().firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+  const siDepot = shiftInchargeContext().firestore().collection("depots").doc(DEPOT_ID);
+  const supDepot = supervisorContext().firestore().collection("depots").doc(DEPOT_ID);
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  const scheduleDate = "2026-11-29";
+  const validPayload = {
+    userId: DEPOT_ID,
+    date: scheduleDate,
+    roads: {
+      ROAD_1: {
+        road: "ROAD_1",
+        rakeId: "rake_emu3p_1",
+        rakeName: "188396-188397",
+        rakeCategory: "EMU_3PHASE_12CAR",
+        coachCount: 12,
+        granularity: "BASIC_UNIT_WISE",
+        itemSchedules: { U_1: "IA", U_2: "TRIP", U_3: "IC", U_4: "TRIP" },
+        itemLabels: {
+          U_1: "Unit 1 · DTC 188396 / MC 388",
+          U_2: "Unit 2 · MC 389",
+          U_3: "Unit 3 · MC 390",
+          U_4: "Unit 4 · DTC 188397 / MC 391",
+        },
+        remarks: "Pit 1 inspection",
+      },
+      ROAD_2: {
+        road: "ROAD_2",
+        rakeId: "rake_conv_1",
+        rakeName: "109049B-61B-52B",
+        rakeCategory: "EMU_CONV_9CAR",
+        coachCount: 9,
+        granularity: "COACH_WISE",
+        itemSchedules: { C_1: "IA", C_2: "TRIP", C_9: "IC" },
+        itemLabels: { C_1: "#1 · MC 109049B", C_2: "#2 · TC 109049C", C_9: "#9 · MC 109052B" },
+        remarks: "",
+      },
+      ROAD_3: {
+        road: "ROAD_3",
+        rakeId: "rake_memu_bhel_1",
+        rakeName: "198870-198866-198869",
+        rakeCategory: "MEMU_BHEL",
+        coachCount: 12,
+        granularity: "BASIC_UNIT_WISE",
+        itemSchedules: { U_1: "TRIP", U_2: "IA", U_3: "IC" },
+        itemLabels: {
+          U_1: "Unit 1 · DMC 198870",
+          U_2: "Unit 2 · DMC 198866",
+          U_3: "Unit 3 · DMC 198869",
+        },
+        remarks: "",
+      },
+    },
+    remarks: "Morning shed maintenance lineup",
+    updatedByUid: SHIFT_INCHARGE_UID,
+    updatedByName: "Shift Incharge",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  };
+
+  // Unauthenticated users CANNOT read or write rakeSchedules
+  await assertFails(unauthDepot.collection("rakeSchedules").get());
+  await assertFails(unauthDepot.collection("rakeSchedules").doc(scheduleDate).set(validPayload));
+
+  // Technician CANNOT create rakeSchedules (RAKES is READ_ONLY by default)
+  await assertFails(techDepot.collection("rakeSchedules").doc(scheduleDate).set(validPayload));
+
+  // Reject > 24 coaches on any road (exceeds max complete rake formation bound)
+  await assertFails(
+    siDepot.collection("rakeSchedules").doc(scheduleDate).set({
+      ...validPayload,
+      roads: {
+        ROAD_1: {
+          ...validPayload.roads.ROAD_1,
+          rakeCategory: "VANDE_BHARAT",
+          coachCount: 25,
+        },
+      },
+    })
+  );
+
+  // Allow complete 16-car Vande Bharat rake with Basic-Unit-Wise Weekly/Quarterly schedules
+  await assertSucceeds(
+    siDepot.collection("rakeSchedules").doc("2026-11-25").set({
+      ...validPayload,
+      date: "2026-11-25",
+      roads: {
+        ROAD_1: {
+          road: "ROAD_1",
+          rakeId: "rake_vb_kcg_16",
+          rakeName: "KCG VB",
+          rakeCategory: "VANDE_BHARAT",
+          coachCount: 16,
+          granularity: "BASIC_UNIT_WISE",
+          itemSchedules: { U_1: "QUARTERLY", U_2: "WEEKLY", U_3: "WEEKLY", U_4: "WEEKLY" },
+          itemLabels: {
+            U_1: "235001 + 003 + 011 + 004",
+            U_2: "005 + 012 + 006 + 002",
+            U_3: "003 + 007 + 013 + 008",
+            U_4: "009 + 014 + 010 + 235002",
+          },
+          remarks: "",
+        },
+      },
+    })
+  );
+
+  // Reject Conventional EMU marked as BASIC_UNIT_WISE (must be COACH_WISE)
+  await assertFails(
+    siDepot.collection("rakeSchedules").doc(scheduleDate).set({
+      ...validPayload,
+      roads: {
+        ROAD_2: {
+          ...validPayload.roads.ROAD_2,
+          granularity: "BASIC_UNIT_WISE",
+        },
+      },
+    })
+  );
+
+  // Reject 3-Phase EMU / MEMU / BHEL marked as COACH_WISE (must be BASIC_UNIT_WISE)
+  await assertFails(
+    siDepot.collection("rakeSchedules").doc(scheduleDate).set({
+      ...validPayload,
+      roads: {
+        ROAD_1: {
+          ...validPayload.roads.ROAD_1,
+          granularity: "COACH_WISE",
+        },
+      },
+    })
+  );
+
+  // Reject 4th road key (only ROAD_1, ROAD_2, ROAD_3 allowed)
+  await assertFails(
+    siDepot.collection("rakeSchedules").doc(scheduleDate).set({
+      ...validPayload,
+      roads: {
+        ...validPayload.roads,
+        ROAD_4: { ...validPayload.roads.ROAD_1, road: "ROAD_4" },
+      },
+    })
+  );
+
+  // ShiftIncharge (RAKES FULL_CONTROL) CAN create valid 3-road schedule
+  await assertSucceeds(siDepot.collection("rakeSchedules").doc(scheduleDate).set(validPayload));
+
+  // Technician CAN read/list rakeSchedules
+  await assertSucceeds(techDepot.collection("rakeSchedules").get());
+  await assertSucceeds(techDepot.collection("rakeSchedules").doc(scheduleDate).get());
+
+  // Supervisor CAN update schedule roads and remarks
+  await assertSucceeds(
+    supDepot.collection("rakeSchedules").doc(scheduleDate).update({
+      roads: {
+        ...validPayload.roads,
+        ROAD_2: {
+          ...validPayload.roads.ROAD_2,
+          itemSchedules: { C_1: "IC", C_2: "IA", C_9: "TRIP" },
+        },
+      },
+      remarks: "Updated Road 2 Conv EMU schedule",
+      updatedByUid: SUP_UID,
+      updatedByName: "VENKATA KRISHNA",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Technician CANNOT delete; Admin CAN delete
+  await assertFails(techDepot.collection("rakeSchedules").doc(scheduleDate).delete());
+  await assertSucceeds(adminDepot.collection("rakeSchedules").doc(scheduleDate).delete());
+});
+
 
 

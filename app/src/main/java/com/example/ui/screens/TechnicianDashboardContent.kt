@@ -118,7 +118,13 @@ fun TechnicianDashboardContent(
   onToggleDutyNotifications: (Boolean) -> Unit = {},
   onSelectDutyReminderLeadMinutes: (Int) -> Unit = {},
   onNotificationPermissionChanged: () -> Unit = {},
-  onSendTestDutyNotification: () -> Unit = {}
+  onSendTestDutyNotification: () -> Unit = {},
+  rakes: List<com.example.model.RakeFormation> = emptyList(),
+  rakeSchedules: List<com.example.model.DailyRakeScheduleRecord> = emptyList(),
+  onlineDefects: List<com.example.model.OnlineDefectRecord> = emptyList(),
+  canArchiveDefectsToJobCard: Boolean = false,
+  onArchiveDefectsToJobCard: (List<com.example.model.OnlineDefectRecord>, LocalDate) -> Unit = { _, _ -> },
+  onOpenRakeSchedule: (() -> Unit)? = null
 ) {
   val today = remember { LocalDate.now() }
   var selectedYear by rememberSaveable { mutableIntStateOf(today.year) }
@@ -243,7 +249,35 @@ fun TechnicianDashboardContent(
             }
           }
         }
+        item(key = "tech_unlinked_today_schedule") {
+          DashboardTodayScheduleCard(
+            rakeSchedules = rakeSchedules,
+            rakes = rakes,
+            onlineDefects = onlineDefects,
+            date = today,
+            canEditSchedule = false,
+            canArchiveDefectsToJobCard = canArchiveDefectsToJobCard,
+            isBusy = isBusy,
+            onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
+            onOpenScheduleTab = onOpenRakeSchedule
+          )
+        }
       } else {
+        // 0. Saved Today's Rake Maintenance Schedule Board
+        item(key = "tech_today_rake_schedule") {
+          DashboardTodayScheduleCard(
+            rakeSchedules = rakeSchedules,
+            rakes = rakes,
+            onlineDefects = onlineDefects,
+            date = today,
+            canEditSchedule = false,
+            canArchiveDefectsToJobCard = canArchiveDefectsToJobCard,
+            isBusy = isBusy,
+            onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
+            onOpenScheduleTab = onOpenRakeSchedule
+          )
+        }
+
         // 1. Personal Technician Header + Year selector
         item(key = "tech_profile_header") {
           GlassTile(

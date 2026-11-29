@@ -1,0 +1,450 @@
+package com.example.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+enum class MaintenanceRoad(
+  val label: String,
+  val shortLabel: String,
+  val standardPitCoaches: Int = RakeScheduleEngine.STANDARD_PIT_COACHES_PER_ROAD
+) {
+  ROAD_1("Road 1", "R1"),
+  ROAD_2("Road 2", "R2"),
+  ROAD_3("Road 3", "R3");
+
+  companion object {
+    fun fromKey(raw: String?): MaintenanceRoad? =
+      entries.firstOrNull {
+        it.name.equals(raw?.trim(), ignoreCase = true) ||
+          it.label.equals(raw?.trim(), ignoreCase = true) ||
+          it.shortLabel.equals(raw?.trim(), ignoreCase = true)
+      }
+  }
+}
+
+enum class ScheduleGranularity(
+  val label: String,
+  val shortLabel: String
+) {
+  BASIC_UNIT_WISE("Basic Unit Wise", "Unit Wise"),
+  COACH_WISE("Coach Wise", "Coach Wise");
+
+  companion object {
+    fun fromRaw(raw: String?): ScheduleGranularity =
+      entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: BASIC_UNIT_WISE
+  }
+}
+
+enum class RakeScheduleType(
+  val code: String,
+  val boardLabel: String,
+  val fullLabel: String
+) {
+  NONE("None", "—", "No Schedule"),
+  TRIP("Trip", "Trip", "Trip Schedule"),
+  IA("Ia", "Ia", "IA Schedule"),
+  IC("Ic", "Ic", "IC Schedule"),
+  WEEKLY("Weekly", "Weekly", "Weekly Schedule"),
+  MONTHLY("Monthly", "Monthly", "Monthly Schedule"),
+  QUARTERLY("Quarterly", "Quarterly", "Quarterly Schedule");
+
+  companion object {
+    val emuMemuOptions: List<RakeScheduleType> = listOf(TRIP, IA, IC)
+    val vandeBharatOptions: List<RakeScheduleType> = listOf(TRIP, WEEKLY, MONTHLY, QUARTERLY)
+    val activeOptions: List<RakeScheduleType> = listOf(TRIP, IA, IC, WEEKLY, MONTHLY, QUARTERLY)
+
+    fun fromRaw(raw: String?): RakeScheduleType = when (raw?.trim()?.uppercase()) {
+      "TRIP", "TI" -> TRIP
+      "IA" -> IA
+      "IC" -> IC
+      "WEEKLY", "WEEKLY SCH" -> WEEKLY
+      "MONTHLY", "MONTHLY SCH" -> MONTHLY
+      "QUARTERLY", "QUARTERLY SCH" -> QUARTERLY
+      else -> NONE
+    }
+  }
+}
+
+data class ScheduleTargetItem(
+  val key: String,
+  val title: String,
+  val subtitle: String,
+  val boardExpression: String,
+  val coaches: List<RakeCoach>
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RoadScheduleEntry(
+  val road: String = MaintenanceRoad.ROAD_1.name,
+  val rakeId: String = "",
+  val rakeName: String = "",
+  val rakeCategory: String = RakeCategory.EMU_3PHASE_12CAR.name,
+  val coachCount: Long = 0L,
+  val granularity: String = ScheduleGranularity.BASIC_UNIT_WISE.name,
+  val itemSchedules: Map<String, String> = emptyMap(),
+  val itemLabels: Map<String, String> = emptyMap(),
+  val remarks: String = ""
+) {
+  @get:Exclude
+  val roadEnum: MaintenanceRoad get() = MaintenanceRoad.fromKey(road) ?: MaintenanceRoad.ROAD_1
+
+  @get:Exclude
+  val categoryEnum: RakeCategory get() = RakeCategory.fromRaw(rakeCategory)
+
+  @get:Exclude
+  val granularityEnum: ScheduleGranularity get() = ScheduleGranularity.fromRaw(granularity)
+
+  @get:Exclude
+  val scheduledItemCount: Int
+    get() = itemSchedules.values.count { RakeScheduleType.fromRaw(it) != RakeScheduleType.NONE }
+
+  fun toFirestoreMap(roadKey: MaintenanceRoad): Map<String, Any> {
+    val cleanSchedules = itemSchedules.entries
+      .asSequence()
+      .filter { (k, v) -> k.isNotBlank() && RakeScheduleType.fromRaw(v) != RakeScheduleType.NONE }
+      .take(RakeScheduleEngine.MAX_COACHES_PER_RAKE)
+      .associate { (k, v) -> k.trim().take(24) to RakeScheduleType.fromRaw(v).name }
+    val cleanLabels = itemLabels.entries
+      .asSequence()
+      .filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }
+      .take(RakeScheduleEngine.MAX_COACHES_PER_RAKE)
+      .associate { (k, v) -> k.trim().take(24) to v.trim().take(80) }
+    val resolvedCategory = categoryEnum
+    val resolvedGranularity = RakeScheduleEngine.granularityFor(resolvedCategory)
+    return mapOf(
+      "road" to roadKey.name,
+      "rakeId" to rakeId.trim().take(128),
+      "rakeName" to rakeName.trim().take(80),
+      "rakeCategory" to resolvedCategory.name,
+      "coachCount" to coachCount.coerceIn(1L, RakeScheduleEngine.MAX_COACHES_PER_RAKE.toLong()),
+      "granularity" to resolvedGranularity.name,
+      "itemSchedules" to cleanSchedules,
+      "itemLabels" to cleanLabels,
+      "remarks" to remarks.trim().take(200)
+    )
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class DailyRakeScheduleRecord(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val date: String = "",
+  val roads: Map<String, RoadScheduleEntry> = emptyMap(),
+  val remarks: String = "",
+  val updatedByUid: String = "",
+  val updatedByName: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+  @get:Exclude
+  val assignedRoadCount: Int
+    get() = MaintenanceRoad.entries.count { road ->
+      roads[road.name]?.rakeId?.isNotBlank() == true
+    }
+
+  @get:Exclude
+  val totalCoachesOccupied: Int
+    get() = MaintenanceRoad.entries.sumOf { road ->
+      roads[road.name]?.takeIf { it.rakeId.isNotBlank() }?.coachCount?.toInt() ?: 0
+    }
+
+  @get:Exclude
+  val totalScheduledItems: Int
+    get() = MaintenanceRoad.entries.sumOf { road ->
+      roads[road.name]?.scheduledItemCount ?: 0
+    }
+}
+
+object RakeScheduleEngine {
+
+  const val STANDARD_PIT_COACHES_PER_ROAD = 12
+  const val MAX_COACHES_PER_RAKE = 24
+  const val TOTAL_STANDARD_PIT_CAPACITY = STANDARD_PIT_COACHES_PER_ROAD * 3
+
+  private val shareDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy (EEEE)")
+
+  fun documentId(date: LocalDate): String = date.toString()
+
+  /**
+   * Conventional EMU rakes are scheduled coach-wise.
+   * All other rakes (3-Phase EMU, 3-Phase MEMU, BHEL MEMU, Vande Bharat, Spare Unit)
+   * are scheduled basic-unit-wise where each entire basic unit gets a single schedule type.
+   */
+  fun granularityFor(category: RakeCategory): ScheduleGranularity = when (category) {
+    RakeCategory.EMU_CONV_9CAR -> ScheduleGranularity.COACH_WISE
+    RakeCategory.EMU_3PHASE_12CAR,
+    RakeCategory.MEMU_3PHASE_12CAR,
+    RakeCategory.MEMU_BHEL,
+    RakeCategory.VANDE_BHARAT,
+    RakeCategory.SPARE_UNIT -> ScheduleGranularity.BASIC_UNIT_WISE
+  }
+
+  /**
+   * Schedule types applicable to each rake category:
+   * - EMU, MEMU, BHEL, Spare Unit: Trip, Ia, Ic
+   * - Vande Bharat: Trip, Weekly, Monthly, Quarterly (as written on depot whiteboard)
+   */
+  fun scheduleOptionsFor(category: RakeCategory): List<RakeScheduleType> = when (category) {
+    RakeCategory.VANDE_BHARAT -> RakeScheduleType.vandeBharatOptions
+    RakeCategory.EMU_3PHASE_12CAR,
+    RakeCategory.EMU_CONV_9CAR,
+    RakeCategory.MEMU_3PHASE_12CAR,
+    RakeCategory.MEMU_BHEL,
+    RakeCategory.SPARE_UNIT -> RakeScheduleType.emuMemuOptions
+  }
+
+  /**
+   * Standard basic unit size per rake family:
+   * - 3-Phase EMU: 3-car basic units (DTC/NDTC + MC + TC -> 4 units in 12-car)
+   * - 3-Phase MEMU / BHEL MEMU: 4-car basic units (DMC + TC1 + TC2 + TC3 -> 3 units in 12-car)
+   * - Vande Bharat: 4-car basic units (4 units in 16-car, 5 units in 20-car)
+   * - Spare Unit: 1 single basic unit
+   * - Conventional EMU: 1 coach per target (coach-wise)
+   */
+  fun basicUnitSizeFor(category: RakeCategory): Int = when (category) {
+    RakeCategory.EMU_CONV_9CAR -> 1
+    RakeCategory.EMU_3PHASE_12CAR -> 3
+    RakeCategory.MEMU_3PHASE_12CAR,
+    RakeCategory.MEMU_BHEL,
+    RakeCategory.VANDE_BHARAT -> 4
+    RakeCategory.SPARE_UNIT -> 4
+  }
+
+  /**
+   * Complete rakes (1..24 coaches) can be scheduled on Road 1, Road 2, or Road 3.
+   */
+  fun isEligibleForRoad(rake: RakeFormation): Boolean =
+    rake.id.isNotBlank() && rake.carCount in 1..MAX_COACHES_PER_RAKE
+
+  /**
+   * Returns complete rakes not already assigned to another road.
+   * Keeps the rake currently selected for [road] visible so the picker can highlight it.
+   */
+  fun availableRakesForRoad(
+    road: MaintenanceRoad,
+    allRakes: List<RakeFormation>,
+    currentRoadSelections: Map<MaintenanceRoad, RoadScheduleEntry>
+  ): List<RakeFormation> {
+    val selectedElsewhere = currentRoadSelections.entries
+      .asSequence()
+      .filter { (key, entry) -> key != road && entry.rakeId.isNotBlank() }
+      .map { it.value.rakeId.trim() }
+      .toSet()
+
+    return allRakes
+      .asSequence()
+      .filter { isEligibleForRoad(it) }
+      .filter { rake -> !selectedElsewhere.contains(rake.id.trim()) }
+      .sortedWith(compareBy<RakeFormation>({ it.sortOrder }, { it.rakeName.uppercase() }))
+      .toList()
+  }
+
+  /**
+   * Builds either individual coach schedule targets (Conventional EMU)
+   * or grouped Basic Unit targets (3-Phase EMU, 3-Phase MEMU, BHEL MEMU, Vande Bharat, Spare Unit).
+   * Each target carries a whiteboard-ready [ScheduleTargetItem.boardExpression] such as
+   * `218091 + 101 + 102 + 103` (basic unit) or `109049B` (single coach).
+   */
+  fun buildTargets(rake: RakeFormation): List<ScheduleTargetItem> {
+    val sorted = rake.sortedCoaches.take(MAX_COACHES_PER_RAKE)
+    if (sorted.isEmpty()) return emptyList()
+
+    val category = rake.categoryEnum
+    val granularity = granularityFor(category)
+
+    if (granularity == ScheduleGranularity.COACH_WISE) {
+      return sorted.map { coach ->
+        val altSuffix = coach.altNumber.trim().takeIf { it.isNotBlank() }?.let { "($it)" }.orEmpty()
+        val endSuffix = coach.endTag.trim().takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()
+        val coachNum = coach.coachNumber.trim().ifBlank { "C${coach.position}" }
+        val boardExpr = "$coachNum$altSuffix"
+        ScheduleTargetItem(
+          key = "C_${coach.position}",
+          title = "#${coach.position} · ${coach.coachRoleEnum.code} $boardExpr",
+          subtitle = "${coach.coachRoleEnum.label}$endSuffix",
+          boardExpression = boardExpr,
+          coaches = listOf(coach)
+        )
+      }
+    }
+
+    val unitSize = if (category == RakeCategory.SPARE_UNIT) {
+      sorted.size.coerceAtLeast(1)
+    } else {
+      basicUnitSizeFor(category)
+    }
+
+    return sorted.chunked(unitSize).mapIndexed { idx, chunk ->
+      val unitNumber = idx + 1
+      val firstPos = chunk.first().position
+      val lastPos = chunk.last().position
+      val boardExpr = chunk.joinToString(" + ") { coach ->
+        val num = coach.coachNumber.trim().ifBlank { "${coach.coachRoleEnum.code}${coach.position}" }
+        val alt = coach.altNumber.trim()
+        if (alt.isNotBlank()) "$num($alt)" else num
+      }
+      ScheduleTargetItem(
+        key = "U_$unitNumber",
+        title = "Basic Unit $unitNumber",
+        subtitle = "Coaches $firstPos–$lastPos · ${chunk.size}-Car Unit",
+        boardExpression = boardExpr,
+        coaches = chunk
+      )
+    }
+  }
+
+  /**
+   * Builds a clean entry for a complete rake placed on [road], storing whiteboard-ready labels
+   * (`218091 + 101 + 102 + 103` for Basic Units, or `109049B` for Conv EMU coaches).
+   */
+  fun createEntryForRake(
+    road: MaintenanceRoad,
+    rake: RakeFormation,
+    existingSchedules: Map<String, String> = emptyMap(),
+    remarks: String = ""
+  ): RoadScheduleEntry {
+    val targets = buildTargets(rake)
+    val allowedKeys = targets.map { it.key }.toSet()
+    val allowedTypes = scheduleOptionsFor(rake.categoryEnum).toSet()
+    val cleanSchedules = existingSchedules.entries
+      .filter { (k, v) ->
+        val parsed = RakeScheduleType.fromRaw(v)
+        allowedKeys.contains(k) && parsed != RakeScheduleType.NONE && allowedTypes.contains(parsed)
+      }
+      .associate { (k, v) -> k to RakeScheduleType.fromRaw(v).name }
+    val labels = targets.associate { it.key to it.boardExpression.take(80) }
+    val category = rake.categoryEnum
+    return RoadScheduleEntry(
+      road = road.name,
+      rakeId = rake.id.trim(),
+      rakeName = rake.rakeName.trim(),
+      rakeCategory = category.name,
+      coachCount = rake.carCount.coerceIn(1, MAX_COACHES_PER_RAKE).toLong(),
+      granularity = granularityFor(category).name,
+      itemSchedules = cleanSchedules,
+      itemLabels = labels,
+      remarks = remarks.trim().take(200)
+    )
+  }
+
+  /**
+   * Validates, deduplicates complete rakes across Road 1 / Road 2 / Road 3,
+   * and guarantees Basic-Unit-Wise vs Coach-Wise granularity parity before persistence.
+   */
+  fun sanitizeAndDeduplicate(
+    rawRoads: Map<MaintenanceRoad, RoadScheduleEntry>,
+    allRakes: List<RakeFormation>
+  ): Map<String, RoadScheduleEntry> {
+    val rakesById = allRakes.associateBy { it.id.trim() }
+    val usedRakeIds = LinkedHashSet<String>()
+    val cleanRoads = LinkedHashMap<String, RoadScheduleEntry>()
+
+    MaintenanceRoad.entries.forEach { road ->
+      val raw = rawRoads[road] ?: return@forEach
+      val rakeId = raw.rakeId.trim()
+      if (rakeId.isBlank()) return@forEach
+      if (!usedRakeIds.add(rakeId)) return@forEach
+
+      val liveRake = rakesById[rakeId]
+      if (liveRake != null) {
+        if (!isEligibleForRoad(liveRake)) return@forEach
+        cleanRoads[road.name] = createEntryForRake(
+          road = road,
+          rake = liveRake,
+          existingSchedules = raw.itemSchedules,
+          remarks = raw.remarks
+        )
+      } else {
+        val coachCount = raw.coachCount.toInt()
+        if (coachCount !in 1..MAX_COACHES_PER_RAKE || raw.rakeName.isBlank()) return@forEach
+        val category = raw.categoryEnum
+        val granularity = granularityFor(category)
+        val allowedTypes = scheduleOptionsFor(category).toSet()
+        val cleanSchedules = raw.itemSchedules.entries
+          .asSequence()
+          .filter { (k, v) ->
+            val parsed = RakeScheduleType.fromRaw(v)
+            k.isNotBlank() && parsed != RakeScheduleType.NONE && allowedTypes.contains(parsed)
+          }
+          .take(MAX_COACHES_PER_RAKE)
+          .associate { (k, v) -> k.trim().take(24) to RakeScheduleType.fromRaw(v).name }
+        val cleanLabels = raw.itemLabels.entries
+          .asSequence()
+          .filter { (k, v) -> k.isNotBlank() && v.isNotBlank() }
+          .take(MAX_COACHES_PER_RAKE)
+          .associate { (k, v) -> k.trim().take(24) to v.trim().take(80) }
+        cleanRoads[road.name] = RoadScheduleEntry(
+          road = road.name,
+          rakeId = rakeId.take(128),
+          rakeName = raw.rakeName.trim().take(80),
+          rakeCategory = category.name,
+          coachCount = coachCount.toLong(),
+          granularity = granularity.name,
+          itemSchedules = cleanSchedules,
+          itemLabels = cleanLabels,
+          remarks = raw.remarks.trim().take(200)
+        )
+      }
+    }
+
+    return cleanRoads
+  }
+
+  fun formatShareText(
+    date: LocalDate,
+    roads: Map<MaintenanceRoad, RoadScheduleEntry>,
+    allRakes: List<RakeFormation>,
+    dayRemarks: String = ""
+  ): String {
+    val rakesById = allRakes.associateBy { it.id.trim() }
+    return buildString {
+      appendLine("TODAY'S SCHEDULE")
+      appendLine("Date: ${date.format(shareDateFormatter)}")
+      appendLine()
+      MaintenanceRoad.entries.forEach { road ->
+        val entry = roads[road]
+        if (entry == null || entry.rakeId.isBlank()) {
+          appendLine("${road.shortLabel} (${road.label}): — Open —")
+        } else {
+          val liveRake = rakesById[entry.rakeId.trim()]
+          val rakeName = liveRake?.rakeName?.takeIf { it.isNotBlank() } ?: entry.rakeName
+          val category = liveRake?.categoryEnum ?: entry.categoryEnum
+          val granularity = granularityFor(category)
+          val coachCount = liveRake?.carCount ?: entry.coachCount.toInt()
+          appendLine("${road.shortLabel} / ${category.shortLabel} → $rakeName ($coachCount-Car · ${granularity.label})")
+          if (liveRake != null) {
+            val targets = buildTargets(liveRake)
+            targets.forEach { target ->
+              val type = RakeScheduleType.fromRaw(entry.itemSchedules[target.key])
+              appendLine("  • ${target.boardExpression}  ⇒  ${type.boardLabel}")
+            }
+          } else {
+            val keys = (entry.itemLabels.keys + entry.itemSchedules.keys).distinct()
+            keys.forEach { key ->
+              val type = RakeScheduleType.fromRaw(entry.itemSchedules[key])
+              val lbl = entry.itemLabels[key]?.ifBlank { key } ?: key
+              appendLine("  • $lbl  ⇒  ${type.boardLabel}")
+            }
+          }
+          if (entry.remarks.isNotBlank()) {
+            appendLine("  Note: ${entry.remarks.trim()}")
+          }
+        }
+        appendLine()
+      }
+      val cleanRemarks = dayRemarks.trim()
+      if (cleanRemarks.isNotBlank()) {
+        appendLine("Depot Remarks: $cleanRemarks")
+      }
+    }.trimEnd()
+  }
+}

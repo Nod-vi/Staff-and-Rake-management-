@@ -28,15 +28,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +86,10 @@ import com.example.model.RakeCoach
 import com.example.model.RakeFormation
 import com.example.model.ResolvedRoleAccess
 import com.example.model.StaffMember
+import com.example.ui.components.VoiceListeningBanner
+import com.example.ui.components.VoiceRemarkToggleButton
+import com.example.ui.components.VoiceTranscriptFormatter
+import com.example.ui.components.rememberVoiceDictationController
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
 import com.example.ui.theme.DepotTealOnContainer
@@ -101,6 +110,11 @@ import com.example.ui.theme.SignalCrimsonOnContainer
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
+import com.example.ui.theme.SignalOrange
+import com.example.ui.theme.SignalOrangeContainer
+import com.example.ui.theme.SignalOrangeOnContainer
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 private enum class DefectStatusFilter(val label: String) {
   OPEN("Open"),
@@ -140,10 +154,13 @@ fun OnlineDefectsScreen(
   var selectedRakeId by rememberSaveable { mutableStateOf("") }
   var selectedCoachPosition by rememberSaveable { mutableStateOf<Long?>(null) }
   var defectDescription by rememberSaveable { mutableStateOf("") }
-  var selectedSeverityName by rememberSaveable { mutableStateOf(DefectSeverity.MINOR.name) }
-  val selectedSeverity = DefectSeverity.fromRaw(selectedSeverityName)
+  var selectedAttentionTagName by rememberSaveable { mutableStateOf<String?>(null) }
+  val selectedAttentionTag = selectedAttentionTagName?.let { raw ->
+    DefectSeverity.entries.firstOrNull { it.name == raw }
+  }
 
   var showRakePickerDialog by remember { mutableStateOf(false) }
+  var defectSearchQuery by rememberSaveable { mutableStateOf("") }
   var statusFilterName by rememberSaveable { mutableStateOf(DefectStatusFilter.OPEN.name) }
   val statusFilter = DefectStatusFilter.entries.firstOrNull { it.name == statusFilterName } ?: DefectStatusFilter.OPEN
   var scopeFilterName by rememberSaveable { mutableStateOf(DefectScopeFilter.ALL_RAKES.name) }
@@ -156,6 +173,38 @@ fun OnlineDefectsScreen(
   var resolvingDefect by remember { mutableStateOf<OnlineDefectRecord?>(null) }
   var resolutionNotesInput by remember { mutableStateOf("") }
   var deletingDefect by remember { mutableStateOf<OnlineDefectRecord?>(null) }
+
+  val defectVoiceController = rememberVoiceDictationController(
+    onFinalTranscript = { spoken ->
+      defectDescription = VoiceTranscriptFormatter.mergeTranscript(
+        existingText = defectDescription,
+        spokenText = spoken,
+        maxLength = 600
+      )
+    },
+    onStatusMessage = onNotifyMessage
+  )
+
+  val resolutionVoiceController = rememberVoiceDictationController(
+    onFinalTranscript = { spoken ->
+      resolutionNotesInput = VoiceTranscriptFormatter.mergeTranscript(
+        existingText = resolutionNotesInput,
+        spokenText = spoken,
+        maxLength = 400
+      )
+    },
+    onStatusMessage = onNotifyMessage
+  )
+
+  LaunchedEffect(selectedRakeId, selectedCoachPosition) {
+    defectVoiceController.stop()
+  }
+
+  LaunchedEffect(resolvingDefect?.id) {
+    if (resolvingDefect == null) {
+      resolutionVoiceController.stop()
+    }
+  }
 
   val sortedRakes = remember(rakes) {
     rakes.sortedWith(compareBy<RakeFormation>({ it.sortOrder }, { it.rakeName.uppercase() }))
@@ -184,34 +233,74 @@ fun OnlineDefectsScreen(
     else -> DefectScopeFilter.ALL_RAKES
   }
 
-  val openTotal = remember(defects) { defects.count { it.isOpen } }
-  val resolvedTotal = remember(defects) { defects.count { !it.isOpen } }
+  // Archived "Attended in Shed" remarks are hidden from the standard Defects menu and only surfaced on search
+  val activeMenuDefects = remember(defects) { defects.filter { it.isActiveInDefectsMenu } }
+  val archivedShedDefects = remember(defects) { defects.filter { it.isArchivedInShed } }
+  val isSearching = defectSearchQuery.trim().isNotBlank()
+
+  val openTotal = remember(activeMenuDefects) { activeMenuDefects.count { it.isOpen } }
+  val resolvedTotal = remember(activeMenuDefects) { activeMenuDefects.count { !it.isOpen } }
 
   val filteredDefects = remember(
-    defects,
+    activeMenuDefects,
     statusFilter,
     effectiveScope,
     selectedRake,
     selectedCoach,
     activeCategoryFilter,
-    rakeCategoryById
+    rakeCategoryById,
+    defectSearchQuery,
+    isSearching
   ) {
-    defects.filter { defect ->
-      val statusMatches = when (statusFilter) {
-        DefectStatusFilter.OPEN -> defect.isOpen
-        DefectStatusFilter.RESOLVED -> !defect.isOpen
-        DefectStatusFilter.ALL -> true
+    activeMenuDefects.filter { defect ->
+      val statusMatches = if (isSearching) {
+        true
+      } else {
+        when (statusFilter) {
+          DefectStatusFilter.OPEN -> defect.isOpen
+          DefectStatusFilter.RESOLVED -> !defect.isOpen
+          DefectStatusFilter.ALL -> true
+        }
       }
-      val scopeMatches = when (effectiveScope) {
-        DefectScopeFilter.ALL_RAKES -> true
-        DefectScopeFilter.SELECTED_RAKE -> selectedRake != null && defect.rakeId == selectedRake.id
-        DefectScopeFilter.SELECTED_COACH -> selectedRake != null && selectedCoach != null &&
-          defect.rakeId == selectedRake.id &&
-          defect.coachNumber.equals(selectedCoach.coachNumber, ignoreCase = true)
+      val scopeMatches = if (isSearching) {
+        true
+      } else {
+        when (effectiveScope) {
+          DefectScopeFilter.ALL_RAKES -> true
+          DefectScopeFilter.SELECTED_RAKE -> selectedRake != null && defect.rakeId == selectedRake.id
+          DefectScopeFilter.SELECTED_COACH -> selectedRake != null && selectedCoach != null &&
+            defect.rakeId == selectedRake.id &&
+            defect.coachNumber.equals(selectedCoach.coachNumber, ignoreCase = true)
+        }
       }
       val categoryMatches = activeCategoryFilter == null ||
         OnlineDefectEngine.resolveRakeCategory(defect, rakeCategoryById) == activeCategoryFilter
-      statusMatches && scopeMatches && categoryMatches
+      val queryMatches = !isSearching || OnlineDefectEngine.matchesSearchQuery(defect, defectSearchQuery)
+      statusMatches && scopeMatches && categoryMatches && queryMatches
+    }
+  }
+
+  val searchedAttendedInShedDefects = remember(
+    archivedShedDefects,
+    defectSearchQuery,
+    isSearching,
+    activeCategoryFilter,
+    rakeCategoryById
+  ) {
+    if (!isSearching) {
+      emptyList()
+    } else {
+      archivedShedDefects
+        .filter { defect ->
+          val categoryMatches = activeCategoryFilter == null ||
+            OnlineDefectEngine.resolveRakeCategory(defect, rakeCategoryById) == activeCategoryFilter
+          categoryMatches && OnlineDefectEngine.matchesSearchQuery(defect, defectSearchQuery)
+        }
+        .sortedWith(
+          compareByDescending<OnlineDefectRecord> { it.attendedScheduleDate }
+            .thenByDescending { it.updatedAt?.seconds ?: 0L }
+            .thenByDescending { it.date }
+        )
     }
   }
 
@@ -284,7 +373,12 @@ fun OnlineDefectsScreen(
                       append(" · ${selectedRake.rakeName} · Coach ${selectedCoach.coachNumber}")
                     }
                   }
-                  val shareBody = OnlineDefectEngine.formatShareText(filteredDefects, header)
+                  val defectsToShare = if (isSearching) {
+                    filteredDefects + searchedAttendedInShedDefects
+                  } else {
+                    filteredDefects
+                  }
+                  val shareBody = OnlineDefectEngine.formatShareText(defectsToShare, header)
                   val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_SUBJECT, header)
@@ -421,6 +515,7 @@ fun OnlineDefectsScreen(
                     selectedRakeId = ""
                     selectedCoachPosition = null
                     defectDescription = ""
+                    selectedAttentionTagName = null
                   },
                   modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -604,8 +699,10 @@ fun OnlineDefectsScreen(
                     onClick = {
                       if (isSelected) {
                         selectedCoachPosition = null
+                        selectedAttentionTagName = null
                       } else {
                         selectedCoachPosition = coach.position
+                        selectedAttentionTagName = null
                       }
                     }
                   )
@@ -661,6 +758,7 @@ fun OnlineDefectsScreen(
                           onClick = {
                             selectedCoachPosition = null
                             defectDescription = ""
+                            selectedAttentionTagName = null
                           },
                           modifier = Modifier
                             .size(48.dp)
@@ -676,48 +774,42 @@ fun OnlineDefectsScreen(
                     }
 
                     if (canLogDefects) {
-                      // Severity Selector
+                      // Voice-to-Text Header Row for Hands-Free Coach Inspection
+                      val voicePrompt = stringResource(R.string.defect_voice_prompt, coach.coachNumber)
                       Row(
-                        modifier = Modifier
-                          .fillMaxWidth()
-                          .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                       ) {
-                        Text(
-                          text = "Severity:",
-                          style = MaterialTheme.typography.labelMedium,
-                          fontWeight = FontWeight.SemiBold,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        DefectSeverity.entries.forEach { sev ->
-                          val isSevSelected = selectedSeverity == sev
-                          val (sevTint, sevInk, sevBorder) = severityBadgeStyle(sev)
-                          FilterChip(
-                            selected = isSevSelected,
-                            onClick = { selectedSeverityName = sev.name },
-                            label = {
-                              Text(
-                                text = sev.label,
-                                fontWeight = if (isSevSelected) FontWeight.Bold else FontWeight.Medium
-                              )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                              selectedContainerColor = sevTint,
-                              selectedLabelColor = sevInk
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                              enabled = true,
-                              selected = isSevSelected,
-                              selectedBorderColor = sevBorder,
-                              selectedBorderWidth = 1.5.dp
-                            ),
-                            modifier = Modifier
-                              .heightIn(min = 48.dp)
-                              .testTag("defect_severity_${sev.name}")
+                        Column(modifier = Modifier.weight(1f)) {
+                          Text(
+                            text = stringResource(R.string.defect_description_label),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                          )
+                          Text(
+                            text = "Type or dictate hands-free while inspecting",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                           )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        VoiceRemarkToggleButton(
+                          isListening = defectVoiceController.isListening,
+                          enabled = !isBusy,
+                          onClick = { defectVoiceController.toggle(voicePrompt) },
+                          modifier = Modifier.testTag("defect_voice_input_button")
+                        )
                       }
+
+                      // Live Listening Banner with Partial Speech Preview
+                      VoiceListeningBanner(
+                        isListening = defectVoiceController.isListening,
+                        partialTranscript = defectVoiceController.partialTranscript,
+                        soundLevel = defectVoiceController.soundLevel,
+                        onStopClick = { defectVoiceController.stop() }
+                      )
 
                       // Defect Details Text Box
                       OutlinedTextField(
@@ -739,16 +831,100 @@ fun OnlineDefectsScreen(
                           .testTag("defect_description_input")
                       )
 
-                      // Submit Button
+                      // Required 3-Box Station Action Selector before Saving (Green / Orange / Red)
+                      Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                        Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                          Text(
+                            text = "Select Status Before Saving *",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                          )
+                          if (selectedAttentionTag == null) {
+                            Text(
+                              text = "Required",
+                              style = MaterialTheme.typography.labelSmall,
+                              fontWeight = FontWeight.Bold,
+                              color = SignalCrimson
+                            )
+                          }
+                        }
+
+                        Column(
+                          modifier = Modifier.fillMaxWidth(),
+                          verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                          DefectSeverity.entries.forEach { tagOption ->
+                            val isTagSelected = selectedAttentionTag == tagOption
+                            val (tagTint, tagInk, tagBorder) = severityBadgeStyle(tagOption)
+                            Surface(
+                              shape = RoundedCornerShape(14.dp),
+                              color = if (isTagSelected) tagTint else GlassSurfaceSoft,
+                              border = BorderStroke(
+                                width = if (isTagSelected) 2.dp else 1.2.dp,
+                                color = if (isTagSelected) tagBorder else tagBorder.copy(alpha = 0.45f)
+                              ),
+                              modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { selectedAttentionTagName = tagOption.name }
+                                .testTag("defect_status_box_${tagOption.name}")
+                            ) {
+                              Row(
+                                modifier = Modifier
+                                  .fillMaxWidth()
+                                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                              ) {
+                                Icon(
+                                  imageVector = if (isTagSelected) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+                                  contentDescription = tagOption.label,
+                                  tint = tagBorder,
+                                  modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                  Text(
+                                    text = tagOption.label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isTagSelected) tagInk else MaterialTheme.colorScheme.onSurface
+                                  )
+                                  if (tagOption == DefectSeverity.ATTENDED && isTagSelected) {
+                                    Text(
+                                      text = "Remains open in Today's Schedule until closed or added to Job Card",
+                                      style = MaterialTheme.typography.labelSmall,
+                                      color = tagInk
+                                    )
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+
+                      // Submit Button (requires description + one of the 3 boxes selected)
                       Button(
                         onClick = {
+                          defectVoiceController.stop()
                           val text = defectDescription.trim()
-                          if (text.length >= 2) {
-                            onLogDefect(selectedRake, coach, text, selectedSeverity)
+                          val chosenTag = selectedAttentionTag
+                          if (text.length >= 2 && chosenTag != null) {
+                            onLogDefect(selectedRake, coach, text, chosenTag)
                             defectDescription = ""
+                            selectedAttentionTagName = null
                           }
                         },
-                        enabled = !isBusy && defectDescription.trim().length >= 2,
+                        enabled = !isBusy && defectDescription.trim().length >= 2 && selectedAttentionTag != null,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                           containerColor = RailwayCobalt,
@@ -806,7 +982,7 @@ fun OnlineDefectsScreen(
         }
       }
 
-      // 4. Logged Online Defects Filter Bar
+      // 4. Logged Online Defects Search & Filter Bar
       item(key = "defect_filters") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Row(
@@ -815,91 +991,126 @@ fun OnlineDefectsScreen(
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
             Text(
-              text = "Logged Online Defects (${filteredDefects.size})",
+              text = if (isSearching) {
+                "Search Results (${filteredDefects.size + searchedAttendedInShedDefects.size})"
+              } else {
+                "Logged Online Defects (${filteredDefects.size})"
+              },
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold
             )
           }
 
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-          ) {
-            DefectStatusFilter.entries.forEach { filter ->
-              val isSelected = statusFilter == filter
-              FilterChip(
-                selected = isSelected,
-                onClick = { statusFilterName = filter.name },
-                label = {
-                  val count = when (filter) {
-                    DefectStatusFilter.OPEN -> openTotal
-                    DefectStatusFilter.RESOLVED -> resolvedTotal
-                    DefectStatusFilter.ALL -> defects.size
-                  }
-                  Text("${filter.label} ($count)")
-                },
-                modifier = Modifier
-                  .heightIn(min = 48.dp)
-                  .testTag("defect_status_filter_${filter.name}")
-              )
-            }
-            if (activeCategoryFilter != null) {
-              FilterChip(
-                selected = true,
-                onClick = { activeCategoryFilterName = null },
-                label = { Text("Type: ${activeCategoryFilter.label}") },
-                trailingIcon = {
+          OutlinedTextField(
+            value = defectSearchQuery,
+            onValueChange = { if (it.length <= 80) defectSearchQuery = it },
+            placeholder = { Text("Search rake remarks, coach no., or schedule date…") },
+            leadingIcon = {
+              Icon(imageVector = Icons.Filled.Search, contentDescription = null)
+            },
+            trailingIcon = {
+              if (defectSearchQuery.isNotBlank()) {
+                IconButton(
+                  onClick = { defectSearchQuery = "" },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("defect_search_clear_btn")
+                ) {
                   Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = "Clear rake type filter",
-                    modifier = Modifier.size(16.dp)
+                    contentDescription = "Clear defect search"
                   )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = RailwayCobalt.copy(alpha = 0.16f),
-                  selectedLabelColor = RailwayCobalt,
-                  selectedTrailingIconColor = RailwayCobalt
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                  enabled = true,
-                  selected = true,
-                  selectedBorderColor = RailwayCobalt
-                ),
-                modifier = Modifier
-                  .heightIn(min = 48.dp)
-                  .testTag("defect_active_category_filter_chip")
-              )
-            }
-          }
+                }
+              }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("defect_search_input")
+          )
 
-          if (selectedRake != null) {
+          if (!isSearching) {
             Row(
               modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
               horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-              FilterChip(
-                selected = effectiveScope == DefectScopeFilter.ALL_RAKES,
-                onClick = { scopeFilterName = DefectScopeFilter.ALL_RAKES.name },
-                label = { Text("All Rakes") },
-                modifier = Modifier.heightIn(min = 48.dp)
-              )
-              FilterChip(
-                selected = effectiveScope == DefectScopeFilter.SELECTED_RAKE,
-                onClick = { scopeFilterName = DefectScopeFilter.SELECTED_RAKE.name },
-                label = { Text(selectedRake.rakeName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                modifier = Modifier.heightIn(min = 48.dp)
-              )
-              if (selectedCoach != null) {
+              DefectStatusFilter.entries.forEach { filter ->
+                val isSelected = statusFilter == filter
                 FilterChip(
-                  selected = effectiveScope == DefectScopeFilter.SELECTED_COACH,
-                  onClick = { scopeFilterName = DefectScopeFilter.SELECTED_COACH.name },
-                  label = { Text("Coach ${selectedCoach.coachNumber}") },
+                  selected = isSelected,
+                  onClick = { statusFilterName = filter.name },
+                  label = {
+                    val count = when (filter) {
+                      DefectStatusFilter.OPEN -> openTotal
+                      DefectStatusFilter.RESOLVED -> resolvedTotal
+                      DefectStatusFilter.ALL -> activeMenuDefects.size
+                    }
+                    Text("${filter.label} ($count)")
+                  },
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("defect_status_filter_${filter.name}")
+                )
+              }
+              if (activeCategoryFilter != null) {
+                FilterChip(
+                  selected = true,
+                  onClick = { activeCategoryFilterName = null },
+                  label = { Text("Type: ${activeCategoryFilter.label}") },
+                  trailingIcon = {
+                    Icon(
+                      imageVector = Icons.Filled.Close,
+                      contentDescription = "Clear rake type filter",
+                      modifier = Modifier.size(16.dp)
+                    )
+                  },
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = RailwayCobalt.copy(alpha = 0.16f),
+                    selectedLabelColor = RailwayCobalt,
+                    selectedTrailingIconColor = RailwayCobalt
+                  ),
+                  border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = true,
+                    selectedBorderColor = RailwayCobalt
+                  ),
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("defect_active_category_filter_chip")
+                )
+              }
+            }
+
+            if (selectedRake != null) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                FilterChip(
+                  selected = effectiveScope == DefectScopeFilter.ALL_RAKES,
+                  onClick = { scopeFilterName = DefectScopeFilter.ALL_RAKES.name },
+                  label = { Text("All Rakes") },
                   modifier = Modifier.heightIn(min = 48.dp)
                 )
+                FilterChip(
+                  selected = effectiveScope == DefectScopeFilter.SELECTED_RAKE,
+                  onClick = { scopeFilterName = DefectScopeFilter.SELECTED_RAKE.name },
+                  label = { Text(selectedRake.rakeName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                  modifier = Modifier.heightIn(min = 48.dp)
+                )
+                if (selectedCoach != null) {
+                  FilterChip(
+                    selected = effectiveScope == DefectScopeFilter.SELECTED_COACH,
+                    onClick = { scopeFilterName = DefectScopeFilter.SELECTED_COACH.name },
+                    label = { Text("Coach ${selectedCoach.coachNumber}") },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                  )
+                }
               }
             }
           }
@@ -907,7 +1118,8 @@ fun OnlineDefectsScreen(
       }
 
       // 5. Logged Defects List or Empty State
-      if (filteredDefects.isEmpty()) {
+      val noResultsAtAll = filteredDefects.isEmpty() && (!isSearching || searchedAttendedInShedDefects.isEmpty())
+      if (noResultsAtAll) {
         item(key = "defect_empty_state") {
           GlassTile(
             shape = RoundedCornerShape(20.dp),
@@ -929,12 +1141,14 @@ fun OnlineDefectsScreen(
                 modifier = Modifier.size(34.dp)
               )
               Text(
-                text = "No defects in this view",
+                text = if (isSearching) "No matching rake remarks found" else "No defects in this view",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
               )
               Text(
-                text = if (canLogDefects) {
+                text = if (isSearching) {
+                  "No active or Attended in Shed remarks match \"${defectSearchQuery.trim()}\"."
+                } else if (canLogDefects) {
                   "Select a rake above and tap any coach in its formation to log an online defect."
                 } else {
                   "Logged online defects for depot rakes will appear here in real time."
@@ -946,29 +1160,99 @@ fun OnlineDefectsScreen(
           }
         }
       } else {
-        items(filteredDefects, key = { it.id }) { defect ->
-          val canUpdateThis = OnlineDefectEngine.canUpdateDefect(
-            defect = defect,
-            actorUid = currentActorUid,
-            roleAccess = roleAccess,
-            linkedStaff = linkedStaff
-          )
-          OnlineDefectCard(
-            defect = defect,
-            canUpdate = canUpdateThis,
-            canDelete = canDeleteDefects,
-            isBusy = isBusy,
-            onResolve = {
-              resolvingDefect = defect
-              resolutionNotesInput = ""
-            },
-            onReopen = {
-              onResolveOrReopenDefect(defect, false, "")
-            },
-            onDelete = {
-              deletingDefect = defect
+        if (filteredDefects.isNotEmpty()) {
+          if (isSearching) {
+            item(key = "defect_search_active_header") {
+              Text(
+                text = "Active Online Remarks (${filteredDefects.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("defect_search_active_section_header")
+              )
             }
-          )
+          }
+          items(filteredDefects, key = { it.id }) { defect ->
+            val canUpdateThis = OnlineDefectEngine.canUpdateDefect(
+              defect = defect,
+              actorUid = currentActorUid,
+              roleAccess = roleAccess,
+              linkedStaff = linkedStaff
+            )
+            OnlineDefectCard(
+              defect = defect,
+              canUpdate = canUpdateThis,
+              canDelete = canDeleteDefects,
+              isBusy = isBusy,
+              onResolve = {
+                resolvingDefect = defect
+                resolutionNotesInput = ""
+              },
+              onReopen = {
+                onResolveOrReopenDefect(defect, false, "")
+              },
+              onDelete = {
+                deletingDefect = defect
+              }
+            )
+          }
+        }
+
+        // Archived remarks only appear when searching for rake remarks, under "Attended in Shed" with schedule date
+        if (isSearching && searchedAttendedInShedDefects.isNotEmpty()) {
+          item(key = "defect_attended_in_shed_header") {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = DepotTealContainer.copy(alpha = 0.55f),
+              border = BorderStroke(1.dp, DepotTeal.copy(alpha = 0.55f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("defect_attended_in_shed_section_header")
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+              ) {
+                Text(
+                  text = "Attended in Shed (${searchedAttendedInShedDefects.size})",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.ExtraBold,
+                  color = DepotTealOnContainer
+                )
+                GlassPillBadge(
+                  text = "JOB CARD ARCHIVE",
+                  tintColor = SignalEmeraldContainer.copy(alpha = 0.85f),
+                  textColor = SignalEmeraldOnContainer,
+                  borderColor = SignalEmerald
+                )
+              }
+            }
+          }
+
+          items(searchedAttendedInShedDefects, key = { "shed_${it.id}" }) { defect ->
+            val canUpdateThis = OnlineDefectEngine.canUpdateDefect(
+              defect = defect,
+              actorUid = currentActorUid,
+              roleAccess = roleAccess,
+              linkedStaff = linkedStaff
+            )
+            OnlineDefectCard(
+              defect = defect,
+              canUpdate = canUpdateThis,
+              canDelete = canDeleteDefects,
+              isBusy = isBusy,
+              onResolve = {},
+              onReopen = {
+                onResolveOrReopenDefect(defect, false, "")
+              },
+              onDelete = {
+                deletingDefect = defect
+              }
+            )
+          }
         }
       }
     }
@@ -984,6 +1268,7 @@ fun OnlineDefectsScreen(
         selectedRakeId = rake.id
         selectedCoachPosition = null
         defectDescription = ""
+        selectedAttentionTagName = null
         showRakePickerDialog = false
       },
       onDismiss = { showRakePickerDialog = false }
@@ -992,8 +1277,12 @@ fun OnlineDefectsScreen(
 
   // Resolve Defect Dialog
   resolvingDefect?.let { target ->
+    val resolutionVoicePrompt = stringResource(R.string.defect_resolution_voice_prompt)
     AlertDialog(
-      onDismissRequest = { resolvingDefect = null },
+      onDismissRequest = {
+        resolutionVoiceController.stop()
+        resolvingDefect = null
+      },
       title = { Text("Resolve Defect · Coach ${target.coachNumber}") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1007,6 +1296,34 @@ fun OnlineDefectsScreen(
             onValueChange = { if (it.length <= 400) resolutionNotesInput = it },
             label = { Text("Action Taken / Remarks (Optional)") },
             placeholder = { Text("e.g. Attended at SC, replaced valve / reset relay") },
+            trailingIcon = {
+              IconButton(
+                onClick = { resolutionVoiceController.toggle(resolutionVoicePrompt) },
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("defect_resolution_voice_button")
+              ) {
+                Icon(
+                  imageVector = if (resolutionVoiceController.isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                  contentDescription = stringResource(
+                    if (resolutionVoiceController.isListening) R.string.defect_voice_stop_cd else R.string.defect_resolution_voice_cd
+                  ),
+                  tint = if (resolutionVoiceController.isListening) SignalCrimson else RailwayCobalt
+                )
+              }
+            },
+            supportingText = if (resolutionVoiceController.isListening) {
+              {
+                val live = resolutionVoiceController.partialTranscript
+                Text(
+                  text = if (live.isNotBlank()) "Listening: $live" else stringResource(R.string.defect_voice_listening_status),
+                  color = SignalCrimson,
+                  style = MaterialTheme.typography.labelSmall
+                )
+              }
+            } else {
+              null
+            },
             minLines = 2,
             maxLines = 4,
             modifier = Modifier
@@ -1018,6 +1335,7 @@ fun OnlineDefectsScreen(
       confirmButton = {
         Button(
           onClick = {
+            resolutionVoiceController.stop()
             onResolveOrReopenDefect(target, true, resolutionNotesInput.trim())
             resolvingDefect = null
           },
@@ -1030,7 +1348,10 @@ fun OnlineDefectsScreen(
       },
       dismissButton = {
         TextButton(
-          onClick = { resolvingDefect = null },
+          onClick = {
+            resolutionVoiceController.stop()
+            resolvingDefect = null
+          },
           modifier = Modifier.heightIn(min = 48.dp)
         ) {
           Text("Cancel")
@@ -1200,12 +1521,24 @@ private fun OnlineDefectCard(
 ) {
   val (sevTint, sevInk, sevBorder) = severityBadgeStyle(defect.severityEnum)
   val isOpen = defect.isOpen
+  val isAttendedInShed = defect.isArchivedInShed
+  val formattedScheduleDate = remember(defect.attendedScheduleDate) {
+    val raw = defect.attendedScheduleDate.trim()
+    if (raw.isBlank()) ""
+    else runCatching {
+      LocalDate.parse(raw).format(DateTimeFormatter.ofPattern("dd MMM yyyy"))
+    }.getOrDefault(raw)
+  }
 
   GlassTile(
     shape = RoundedCornerShape(20.dp),
     topColor = GlassSurfaceBright,
     bottomColor = GlassSurfaceMid,
-    tintColor = if (isOpen) sevBorder.copy(alpha = 0.05f) else SignalEmerald.copy(alpha = 0.04f),
+    tintColor = when {
+      isOpen -> sevBorder.copy(alpha = 0.05f)
+      isAttendedInShed -> DepotTeal.copy(alpha = 0.07f)
+      else -> SignalEmerald.copy(alpha = 0.04f)
+    },
     modifier = Modifier
       .fillMaxWidth()
       .testTag("defect_card_${defect.id}")
@@ -1221,11 +1554,35 @@ private fun OnlineDefectCard(
         verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         GlassPillBadge(
-          text = if (isOpen) "OPEN" else "RESOLVED",
-          tintColor = if (isOpen) SignalCrimsonContainer.copy(alpha = 0.85f) else SignalEmeraldContainer.copy(alpha = 0.85f),
-          textColor = if (isOpen) SignalCrimsonOnContainer else SignalEmeraldOnContainer,
-          borderColor = if (isOpen) SignalCrimson else SignalEmerald
+          text = when {
+            isOpen -> "OPEN"
+            isAttendedInShed -> "ATTENDED IN SHED"
+            else -> "RESOLVED"
+          },
+          tintColor = when {
+            isOpen -> SignalCrimsonContainer.copy(alpha = 0.85f)
+            isAttendedInShed -> DepotTealContainer.copy(alpha = 0.88f)
+            else -> SignalEmeraldContainer.copy(alpha = 0.85f)
+          },
+          textColor = when {
+            isOpen -> SignalCrimsonOnContainer
+            isAttendedInShed -> DepotTealOnContainer
+            else -> SignalEmeraldOnContainer
+          },
+          borderColor = when {
+            isOpen -> SignalCrimson
+            isAttendedInShed -> DepotTeal
+            else -> SignalEmerald
+          }
         )
+        if (isAttendedInShed && formattedScheduleDate.isNotBlank()) {
+          GlassPillBadge(
+            text = "SCHEDULE: $formattedScheduleDate",
+            tintColor = SignalEmeraldContainer.copy(alpha = 0.88f),
+            textColor = SignalEmeraldOnContainer,
+            borderColor = SignalEmerald
+          )
+        }
         GlassPillBadge(
           text = defect.severityEnum.label.uppercase(),
           tintColor = sevTint,
@@ -1271,11 +1628,11 @@ private fun OnlineDefectCard(
         color = MaterialTheme.colorScheme.onSurfaceVariant
       )
 
-      if (!isOpen && (defect.resolvedByName.isNotBlank() || defect.resolutionNotes.isNotBlank())) {
+      if (!isOpen && (isAttendedInShed || defect.resolvedByName.isNotBlank() || defect.resolutionNotes.isNotBlank())) {
         Surface(
           shape = RoundedCornerShape(12.dp),
-          color = SignalEmeraldContainer.copy(alpha = 0.55f),
-          border = BorderStroke(1.dp, SignalEmerald.copy(alpha = 0.45f)),
+          color = if (isAttendedInShed) DepotTealContainer.copy(alpha = 0.55f) else SignalEmeraldContainer.copy(alpha = 0.55f),
+          border = BorderStroke(1.dp, if (isAttendedInShed) DepotTeal.copy(alpha = 0.50f) else SignalEmerald.copy(alpha = 0.45f)),
           modifier = Modifier.fillMaxWidth()
         ) {
           Column(
@@ -1283,16 +1640,28 @@ private fun OnlineDefectCard(
             verticalArrangement = Arrangement.spacedBy(2.dp)
           ) {
             Text(
-              text = "Resolved by ${defect.resolvedByName.ifBlank { "Depot Control" }}",
+              text = if (isAttendedInShed) {
+                val schedPart = if (formattedScheduleDate.isNotBlank()) " · Schedule Date: $formattedScheduleDate" else ""
+                "Attended in Shed$schedPart"
+              } else {
+                "Resolved by ${defect.resolvedByName.ifBlank { "Depot Control" }}"
+              },
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
-              color = SignalEmeraldOnContainer
+              color = if (isAttendedInShed) DepotTealOnContainer else SignalEmeraldOnContainer
             )
+            if (isAttendedInShed && defect.resolvedByName.isNotBlank()) {
+              Text(
+                text = "Added to Job Card by ${defect.resolvedByName}",
+                style = MaterialTheme.typography.labelSmall,
+                color = DepotTealOnContainer
+              )
+            }
             if (defect.resolutionNotes.isNotBlank()) {
               Text(
                 text = defect.resolutionNotes,
                 style = MaterialTheme.typography.bodySmall,
-                color = SignalEmeraldOnContainer
+                color = if (isAttendedInShed) DepotTealOnContainer else SignalEmeraldOnContainer
               )
             }
           }
@@ -1578,17 +1947,17 @@ private fun DefectRakePickerDialog(
 }
 
 private fun severityBadgeStyle(severity: DefectSeverity): Triple<Color, Color, Color> = when (severity) {
-  DefectSeverity.MINOR -> Triple(
-    DepotTealContainer.copy(alpha = 0.80f),
-    DepotTealOnContainer,
-    DepotTeal
+  DefectSeverity.ATTENDED -> Triple(
+    SignalEmeraldContainer.copy(alpha = 0.88f),
+    SignalEmeraldOnContainer,
+    SignalEmerald
   )
-  DefectSeverity.MAJOR -> Triple(
-    SafetyAmberContainer.copy(alpha = 0.85f),
-    SafetyAmberOnContainer,
-    SafetyAmber
+  DefectSeverity.TEMPORARILY_ATTENDED -> Triple(
+    SignalOrangeContainer.copy(alpha = 0.90f),
+    SignalOrangeOnContainer,
+    SignalOrange
   )
-  DefectSeverity.CRITICAL -> Triple(
+  DefectSeverity.NEED_SHED_ATTENTION -> Triple(
     SignalCrimsonContainer.copy(alpha = 0.88f),
     SignalCrimsonOnContainer,
     SignalCrimson

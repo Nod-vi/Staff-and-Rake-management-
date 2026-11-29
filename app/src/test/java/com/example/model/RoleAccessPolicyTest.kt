@@ -123,4 +123,33 @@ class RoleAccessPolicyTest {
     assertEquals(setOf("SSE"), clean.keys)
     assertEquals(mapOf("SCHEDULE" to "READ_ONLY"), clean["SSE"])
   }
+
+  @Test
+  fun roleJobCardAccess_defaultsOverridesAdminLockAndReset() {
+    assertTrue(RoleAccessPolicy.resolve(UserRole.ADMIN).canManageDefectJobCard)
+    assertTrue(RoleAccessPolicy.resolve(UserRole.SUPERVISOR).canManageDefectJobCard)
+    assertTrue(RoleAccessPolicy.resolve(UserRole.SSE).canManageDefectJobCard)
+    assertTrue(RoleAccessPolicy.resolve(UserRole.JE).canManageDefectJobCard)
+    assertTrue(RoleAccessPolicy.resolve(UserRole.SHIFT_INCHARGE).canManageDefectJobCard)
+    assertFalse(RoleAccessPolicy.resolve(UserRole.STOREMATE).canManageDefectJobCard)
+    assertFalse(RoleAccessPolicy.resolve(UserRole.TECHNICIAN).canManageDefectJobCard)
+
+    // Admin cannot be disabled even if tampered map includes ADMIN -> false
+    val tampered = mapOf(
+      UserRole.ADMIN.name to false,
+      "BOGUS_ROLE" to true,
+      UserRole.JE.name to false,
+      UserRole.TECHNICIAN.name to true
+    )
+    val sanitized = RoleAccessPolicy.sanitizeJobCardAccessMap(tampered)
+    assertEquals(mapOf(UserRole.JE.name to false, UserRole.TECHNICIAN.name to true), sanitized)
+    assertTrue(RoleAccessPolicy.resolve(UserRole.ADMIN, emptyMap(), tampered).canManageDefectJobCard)
+    assertFalse(RoleAccessPolicy.resolve(UserRole.JE, emptyMap(), sanitized).canManageDefectJobCard)
+    assertTrue(RoleAccessPolicy.resolve(UserRole.TECHNICIAN, emptyMap(), sanitized).canManageDefectJobCard)
+
+    // Resetting JE removes custom override and restores default (true)
+    val afterReset = RoleAccessPolicy.withoutJobCardOverride(sanitized, UserRole.JE)
+    assertTrue(RoleAccessPolicy.resolve(UserRole.JE, emptyMap(), afterReset).canManageDefectJobCard)
+    assertTrue(RoleAccessPolicy.resolve(UserRole.TECHNICIAN, emptyMap(), afterReset).canManageDefectJobCard)
+  }
 }

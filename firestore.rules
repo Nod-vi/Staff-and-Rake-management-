@@ -120,16 +120,38 @@ service cloud.firestore {
              (isSignedIn() && isStationDutyStaff(request.auth.uid));
     }
 
+    function defaultJobCardAccess(role) {
+      return role in ['ADMIN', 'SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE'];
+    }
+
+    function canManageDefectJobCard() {
+      let role = callerRole();
+      let sp = settingsDocPath();
+      let rjca = exists(sp) ? get(sp).data.get('roleJobCardAccess', {}) : {};
+      let hasOverride = rjca is map && (role in rjca) && (rjca[role] is bool);
+      return role == 'ADMIN'
+        ? true
+        : (role == '' ? false : (hasOverride ? rjca[role] : defaultJobCardAccess(role)));
+    }
+
     function canUpdateOnlineDefect() {
-      let lvl = callerMenuLevel('DEFECTS');
-      return lvl == 'FULL_CONTROL' ||
-             (existing().reportedByUid == request.auth.uid &&
-              (lvl == 'EDIT_WITH_APPROVAL' || (isSignedIn() && isStationDutyStaff(request.auth.uid))));
+      return canManageDefectJobCard();
     }
 
     function isValidRoleMenuAccess(accessMap) {
       return accessMap is map &&
              accessMap.keys().hasOnly(['SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE', 'STOREMATE', 'TECHNICIAN']);
+    }
+
+    function isValidRoleJobCardAccess(accessMap) {
+      return accessMap is map &&
+             accessMap.keys().hasOnly(['SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE', 'STOREMATE', 'TECHNICIAN']) &&
+             (!('SUPERVISOR' in accessMap) || accessMap['SUPERVISOR'] is bool) &&
+             (!('SSE' in accessMap) || accessMap['SSE'] is bool) &&
+             (!('JE' in accessMap) || accessMap['JE'] is bool) &&
+             (!('SHIFT_INCHARGE' in accessMap) || accessMap['SHIFT_INCHARGE'] is bool) &&
+             (!('STOREMATE' in accessMap) || accessMap['STOREMATE'] is bool) &&
+             (!('TECHNICIAN' in accessMap) || accessMap['TECHNICIAN'] is bool);
     }
 
     function canUpdateStaffDoc(staffId, diffKeys) {
@@ -226,6 +248,7 @@ service cloud.firestore {
               incoming().allowTechnicianShare == true &&
               !('importantContactsInitialized' in incoming()) &&
               !('roleMenuAccess' in incoming()) &&
+              !('roleJobCardAccess' in incoming()) &&
               (
                 resolvedRoleMenuLevel(role, 'SCHEDULE') == 'FULL_CONTROL' ||
                 resolvedRoleMenuLevel(role, 'DUTIES') == 'FULL_CONTROL' ||
@@ -235,7 +258,7 @@ service cloud.firestore {
 
     function canUpdateSettings(diffKeys) {
       let role = callerRole();
-      return (role == 'ADMIN' && diffKeys.hasOnly(['allowTechnicianShare', 'showShunterForTechnicians', 'includeShunterInExport', 'importantContactsInitialized', 'rakesInitialized', 'rakesSchemaVersion', 'roleMenuAccess', 'updatedByUid', 'updatedAt'])) ||
+      return (role == 'ADMIN' && diffKeys.hasOnly(['allowTechnicianShare', 'showShunterForTechnicians', 'includeShunterInExport', 'importantContactsInitialized', 'rakesInitialized', 'rakesSchemaVersion', 'roleMenuAccess', 'roleJobCardAccess', 'updatedByUid', 'updatedAt'])) ||
              (role != '' && diffKeys.hasOnly(['rakesInitialized', 'rakesSchemaVersion', 'updatedByUid', 'updatedAt']) && resolvedRoleMenuLevel(role, 'RAKES') in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']) ||
              (role != '' && diffKeys.hasOnly(['showShunterForTechnicians', 'includeShunterInExport', 'rakesInitialized', 'rakesSchemaVersion', 'updatedByUid', 'updatedAt']) &&
               (resolvedRoleMenuLevel(role, 'SCHEDULE') == 'FULL_CONTROL' || resolvedRoleMenuLevel(role, 'DUTIES') == 'FULL_CONTROL'));
@@ -469,6 +492,7 @@ service cloud.firestore {
              (!('rakesInitialized' in data) || data.rakesInitialized is bool) &&
              (!('rakesSchemaVersion' in data) || (data.rakesSchemaVersion is int && data.rakesSchemaVersion >= 0 && data.rakesSchemaVersion <= 100)) &&
              (!('roleMenuAccess' in data) || isValidRoleMenuAccess(data.roleMenuAccess)) &&
+             (!('roleJobCardAccess' in data) || isValidRoleJobCardAccess(data.roleJobCardAccess)) &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128;
     }
 
@@ -575,23 +599,58 @@ service cloud.firestore {
              data.coachPosition is int && data.coachPosition >= 0 && data.coachPosition <= 24 &&
              data.coachEndTag is string && data.coachEndTag.size() <= 20 &&
              data.defectDescription is string && data.defectDescription.size() >= 2 && data.defectDescription.size() <= 600 &&
-             data.severity in ['MINOR', 'MAJOR', 'CRITICAL'] &&
-             data.status in ['OPEN', 'RESOLVED'] &&
+             data.severity in ['ATTENDED', 'TEMPORARILY_ATTENDED', 'NEED_SHED_ATTENTION'] &&
+             data.status in ['OPEN', 'RESOLVED', 'ATTENDED_IN_SHED'] &&
              data.reportedByUid is string && data.reportedByUid.size() >= 1 && data.reportedByUid.size() <= 128 &&
              data.reportedByName is string && data.reportedByName.size() >= 1 && data.reportedByName.size() <= 100 &&
              data.reportedByRole is string && data.reportedByRole.size() <= 40 &&
              data.resolvedByUid is string && data.resolvedByUid.size() <= 128 &&
              data.resolvedByName is string && data.resolvedByName.size() <= 100 &&
-             data.resolutionNotes is string && data.resolutionNotes.size() <= 400;
+             data.resolutionNotes is string && data.resolutionNotes.size() <= 400 &&
+             (!('attendedScheduleDate' in data) || (data.attendedScheduleDate is string && (data.attendedScheduleDate == '' || isValidDateString(data.attendedScheduleDate))));
     }
 
     function isValidOnlineDefectUpdate(data) {
       return data.defectDescription is string && data.defectDescription.size() >= 2 && data.defectDescription.size() <= 600 &&
-             data.severity in ['MINOR', 'MAJOR', 'CRITICAL'] &&
-             data.status in ['OPEN', 'RESOLVED'] &&
+             data.severity in ['ATTENDED', 'TEMPORARILY_ATTENDED', 'NEED_SHED_ATTENTION', 'MINOR', 'MAJOR', 'CRITICAL'] &&
+             data.status in ['OPEN', 'RESOLVED', 'ATTENDED_IN_SHED'] &&
              data.resolvedByUid is string && data.resolvedByUid.size() <= 128 &&
              data.resolvedByName is string && data.resolvedByName.size() <= 100 &&
-             data.resolutionNotes is string && data.resolutionNotes.size() <= 400;
+             data.resolutionNotes is string && data.resolutionNotes.size() <= 400 &&
+             (!('attendedScheduleDate' in data) || (data.attendedScheduleDate is string && (data.attendedScheduleDate == '' || isValidDateString(data.attendedScheduleDate)))) &&
+             (data.status != 'ATTENDED_IN_SHED' || ('attendedScheduleDate' in data && isValidDateString(data.attendedScheduleDate)));
+    }
+
+    function isValidRoadScheduleEntry(entry, roadKey) {
+      return entry is map &&
+             entry.keys().hasAll(['road', 'rakeId', 'rakeName', 'rakeCategory', 'coachCount', 'granularity', 'itemSchedules', 'itemLabels', 'remarks']) &&
+             entry.keys().hasOnly(['road', 'rakeId', 'rakeName', 'rakeCategory', 'coachCount', 'granularity', 'itemSchedules', 'itemLabels', 'remarks']) &&
+             entry.road == roadKey &&
+             entry.rakeId is string && entry.rakeId.size() >= 1 && entry.rakeId.size() <= 128 &&
+             entry.rakeName is string && entry.rakeName.size() >= 1 && entry.rakeName.size() <= 80 &&
+             entry.rakeCategory in ['EMU_3PHASE_12CAR', 'EMU_CONV_9CAR', 'MEMU_3PHASE_12CAR', 'MEMU_BHEL', 'VANDE_BHARAT', 'SPARE_UNIT'] &&
+             entry.coachCount is int && entry.coachCount >= 1 && entry.coachCount <= 24 &&
+             entry.granularity in ['BASIC_UNIT_WISE', 'COACH_WISE'] &&
+             ((entry.rakeCategory == 'EMU_CONV_9CAR' && entry.granularity == 'COACH_WISE') ||
+              (entry.rakeCategory != 'EMU_CONV_9CAR' && entry.granularity == 'BASIC_UNIT_WISE')) &&
+             entry.itemSchedules is map && entry.itemSchedules.size() <= 24 &&
+             entry.itemLabels is map && entry.itemLabels.size() <= 24 &&
+             entry.remarks is string && entry.remarks.size() <= 200;
+    }
+
+    function isValidDailyRakeSchedule(data, depotId, scheduleDate) {
+      return data.userId is string && data.userId == depotId &&
+             isValidDateString(data.date) &&
+             data.date == scheduleDate &&
+             data.roads is map &&
+             data.roads.size() <= 3 &&
+             data.roads.keys().hasOnly(['ROAD_1', 'ROAD_2', 'ROAD_3']) &&
+             (!('ROAD_1' in data.roads) || isValidRoadScheduleEntry(data.roads['ROAD_1'], 'ROAD_1')) &&
+             (!('ROAD_2' in data.roads) || isValidRoadScheduleEntry(data.roads['ROAD_2'], 'ROAD_2')) &&
+             (!('ROAD_3' in data.roads) || isValidRoadScheduleEntry(data.roads['ROAD_3'], 'ROAD_3')) &&
+             data.remarks is string && data.remarks.size() <= 300 &&
+             data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
+             data.updatedByName is string && data.updatedByName.size() <= 100;
     }
 
     match /depots/{depotId} {
@@ -855,7 +914,7 @@ service cloud.firestore {
         allow create: if isSharedDepot(depotId) &&
                          settingId == 'config' &&
                          incoming().keys().hasAll(['allowTechnicianShare', 'updatedByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['allowTechnicianShare', 'showShunterForTechnicians', 'includeShunterInExport', 'importantContactsInitialized', 'rakesInitialized', 'rakesSchemaVersion', 'roleMenuAccess', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['allowTechnicianShare', 'showShunterForTechnicians', 'includeShunterInExport', 'importantContactsInitialized', 'rakesInitialized', 'rakesSchemaVersion', 'roleMenuAccess', 'roleJobCardAccess', 'updatedByUid', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidDepotSettings(incoming()) &&
@@ -1016,21 +1075,46 @@ service cloud.firestore {
                          isSharedDepot(depotId) &&
                          isValidId(defectId) &&
                          incoming().keys().hasAll(['userId', 'date', 'rakeId', 'rakeName', 'rakeCategory', 'coachNumber', 'coachRole', 'coachPosition', 'coachEndTag', 'defectDescription', 'severity', 'status', 'reportedByUid', 'reportedByName', 'reportedByRole', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'date', 'rakeId', 'rakeName', 'rakeCategory', 'coachNumber', 'coachRole', 'coachPosition', 'coachEndTag', 'defectDescription', 'severity', 'status', 'reportedByUid', 'reportedByName', 'reportedByRole', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'date', 'rakeId', 'rakeName', 'rakeCategory', 'coachNumber', 'coachRole', 'coachPosition', 'coachEndTag', 'defectDescription', 'severity', 'status', 'reportedByUid', 'reportedByName', 'reportedByRole', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'attendedScheduleDate', 'createdAt', 'updatedAt']) &&
                          incoming().reportedByUid == request.auth.uid &&
                          incoming().status == 'OPEN' &&
                          incoming().resolvedByUid == '' &&
                          incoming().resolvedByName == '' &&
                          incoming().resolutionNotes == '' &&
+                         (!('attendedScheduleDate' in incoming()) || incoming().attendedScheduleDate == '') &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidOnlineDefect(incoming(), depotId);
         allow update: if isSharedDepot(depotId) &&
                          isValidId(defectId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['defectDescription', 'severity', 'status', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['defectDescription', 'severity', 'status', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'attendedScheduleDate', 'updatedAt']) &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidOnlineDefectUpdate(incoming()) &&
                          canUpdateOnlineDefect();
+      }
+
+      match /rakeSchedules/{scheduleDate} {
+        // Viewable by all signed-in depot staff in Rakes > Today's Schedule; editable by roles with RAKES edit/full control
+        allow list: if isSignedIn() && isSharedDepot(depotId);
+        allow get: if isSignedIn() && isSharedDepot(depotId) && isValidDateString(scheduleDate);
+        allow delete: if hasFullControl('RAKES') && isSharedDepot(depotId) && isValidDateString(scheduleDate);
+        allow create: if hasEditOrFullControl('RAKES') &&
+                         isSharedDepot(depotId) &&
+                         isValidDateString(scheduleDate) &&
+                         incoming().keys().hasAll(['userId', 'date', 'roads', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'date', 'roads', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidDailyRakeSchedule(incoming(), depotId, scheduleDate);
+        allow update: if hasEditOrFullControl('RAKES') &&
+                         isSharedDepot(depotId) &&
+                         isValidDateString(scheduleDate) &&
+                         isValidDailyRakeSchedule(incoming(), depotId, scheduleDate) &&
+                         incoming().userId == existing().userId &&
+                         incoming().date == existing().date &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['roads', 'remarks', 'updatedByUid', 'updatedByName', 'updatedAt']);
       }
     }
   }

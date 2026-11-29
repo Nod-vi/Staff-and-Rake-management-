@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -114,7 +115,7 @@ fun RolesManagerScreen(
   userRole: UserRole,
   depotSettings: DepotSettings,
   isBusy: Boolean,
-  onSaveRoleAccess: (UserRole, Map<DepotMenuItem, MenuAccessLevel>) -> Unit,
+  onSaveRoleAccess: (UserRole, Map<DepotMenuItem, MenuAccessLevel>, Boolean) -> Unit,
   onResetRoleAccess: (UserRole) -> Unit,
   modifier: Modifier = Modifier
 ) {
@@ -165,13 +166,16 @@ fun RolesManagerScreen(
   }
 
   var selectedRole by remember { mutableStateOf(UserRole.SSE) }
-  val persistedForSelected = remember(selectedRole, depotSettings.roleMenuAccess) {
-    RoleAccessPolicy.resolve(selectedRole, depotSettings.roleMenuAccess).levels
+  val persistedResolved = remember(selectedRole, depotSettings.roleMenuAccess, depotSettings.roleJobCardAccess) {
+    RoleAccessPolicy.resolve(selectedRole, depotSettings.roleMenuAccess, depotSettings.roleJobCardAccess)
   }
+  val persistedForSelected = persistedResolved.levels
+  val persistedJobCardAccess = persistedResolved.canManageDefectJobCard
   val draftLevels = remember { mutableStateMapOf<DepotMenuItem, MenuAccessLevel>() }
   val lastEnabledLevels = remember { mutableStateMapOf<DepotMenuItem, MenuAccessLevel>() }
+  var draftJobCardAccess by remember { mutableStateOf(persistedJobCardAccess) }
 
-  LaunchedEffect(selectedRole, persistedForSelected) {
+  LaunchedEffect(selectedRole, persistedForSelected, persistedJobCardAccess) {
     draftLevels.clear()
     lastEnabledLevels.clear()
     DepotMenuItem.entries.forEach { menu ->
@@ -181,14 +185,21 @@ fun RolesManagerScreen(
         lastEnabledLevels[menu] = level
       }
     }
+    draftJobCardAccess = persistedJobCardAccess
   }
 
   val isAdminSelected = selectedRole == UserRole.ADMIN
-  val hasUnsavedChanges = !isAdminSelected && DepotMenuItem.entries.any { menu ->
-    val draft = draftLevels[menu] ?: persistedForSelected[menu]
-    draft != persistedForSelected[menu]
-  }
-  val hasCustomOverrides = !isAdminSelected && depotSettings.roleMenuAccess.containsKey(selectedRole.name)
+  val hasUnsavedChanges = !isAdminSelected && (
+    draftJobCardAccess != persistedJobCardAccess ||
+      DepotMenuItem.entries.any { menu ->
+        val draft = draftLevels[menu] ?: persistedForSelected[menu]
+        draft != persistedForSelected[menu]
+      }
+    )
+  val hasCustomOverrides = !isAdminSelected && (
+    depotSettings.roleMenuAccess.containsKey(selectedRole.name) ||
+      depotSettings.roleJobCardAccess.containsKey(selectedRole.name)
+    )
 
   val enabledCount = DepotMenuItem.entries.count { (draftLevels[it] ?: MenuAccessLevel.NONE).isAccessible }
   val fullCount = DepotMenuItem.entries.count { draftLevels[it] == MenuAccessLevel.FULL_CONTROL }
@@ -321,7 +332,10 @@ fun RolesManagerScreen(
             ) {
               ROLE_MANAGER_ORDER.forEach { role ->
                 val isSelected = selectedRole == role
-                val isCustom = role != UserRole.ADMIN && depotSettings.roleMenuAccess.containsKey(role.name)
+                val isCustom = role != UserRole.ADMIN && (
+                  depotSettings.roleMenuAccess.containsKey(role.name) ||
+                    depotSettings.roleJobCardAccess.containsKey(role.name)
+                  )
                 RoleSelectorChip(
                   role = role,
                   selected = isSelected,
@@ -342,12 +356,14 @@ fun RolesManagerScreen(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
               ) {
-                Row(
+                Column(
                   modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween
+                  verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                  Column(modifier = Modifier.weight(1f)) {
+                  Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                  ) {
                     Text(
                       text = roleDisplayHeading(selectedRole),
                       style = MaterialTheme.typography.titleSmall,
@@ -361,24 +377,31 @@ fun RolesManagerScreen(
                     )
                   }
                   if (!isAdminSelected) {
-                    OutlinedButton(
-                      onClick = { onResetRoleAccess(selectedRole) },
-                      enabled = !isBusy && (hasCustomOverrides || hasUnsavedChanges),
-                      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                      modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("roles_reset_button")
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.End
                     ) {
-                      Icon(
-                        imageVector = Icons.Filled.RestartAlt,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                      )
-                      Spacer(modifier = Modifier.width(4.dp))
-                      Text(
-                        text = stringResource(R.string.roles_manager_reset_button),
-                        style = MaterialTheme.typography.labelMedium
-                      )
+                      OutlinedButton(
+                        onClick = { onResetRoleAccess(selectedRole) },
+                        enabled = !isBusy && (hasCustomOverrides || hasUnsavedChanges),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier
+                          .heightIn(min = 48.dp)
+                          .testTag("roles_reset_button")
+                      ) {
+                        Icon(
+                          imageVector = Icons.Filled.RestartAlt,
+                          contentDescription = null,
+                          modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                          text = stringResource(R.string.roles_manager_reset_button),
+                          style = MaterialTheme.typography.labelMedium,
+                          maxLines = 1,
+                          softWrap = false
+                        )
+                      }
                     }
                   }
                 }
@@ -415,64 +438,186 @@ fun RolesManagerScreen(
             modifier = Modifier.fillMaxWidth(),
             tintColor = SignalEmeraldContainer.copy(alpha = 0.45f)
           ) {
-            Row(
+            Column(
               modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp)
+              verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              Column(modifier = Modifier.weight(1f)) {
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+              ) {
                 Text(
                   text = "Unsaved changes for ${selectedRole.label}",
-                  style = MaterialTheme.typography.labelLarge,
+                  style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                   color = NavyInk
                 )
                 Text(
                   text = "Applies live across all ${selectedRole.label} devices",
-                  style = MaterialTheme.typography.labelSmall,
+                  style = MaterialTheme.typography.bodySmall,
                   color = SteelSecondaryInk
                 )
               }
-              OutlinedButton(
-                onClick = {
-                  DepotMenuItem.entries.forEach { menu ->
-                    draftLevels[menu] = persistedForSelected[menu] ?: RoleAccessPolicy.defaultAccess(selectedRole, menu)
-                  }
-                },
-                enabled = !isBusy,
-                modifier = Modifier
-                  .heightIn(min = 48.dp)
-                  .testTag("roles_discard_button")
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
-                Text("Discard")
-              }
-              Button(
-                onClick = {
-                  val snapshot = DepotMenuItem.entries.associateWith { menu ->
-                    draftLevels[menu] ?: persistedForSelected[menu] ?: RoleAccessPolicy.defaultAccess(selectedRole, menu)
-                  }
-                  onSaveRoleAccess(selectedRole, snapshot)
-                },
-                enabled = !isBusy,
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = RailwayCobalt,
-                  contentColor = Color.White
-                ),
-                modifier = Modifier
-                  .heightIn(min = 48.dp)
-                  .testTag("roles_save_button")
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.Save,
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.roles_manager_save_button))
+                OutlinedButton(
+                  onClick = {
+                    DepotMenuItem.entries.forEach { menu ->
+                      draftLevels[menu] = persistedForSelected[menu] ?: RoleAccessPolicy.defaultAccess(selectedRole, menu)
+                    }
+                    draftJobCardAccess = persistedJobCardAccess
+                  },
+                  enabled = !isBusy,
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("roles_discard_button")
+                ) {
+                  Text(
+                    text = "Discard",
+                    maxLines = 1,
+                    softWrap = false
+                  )
+                }
+                Button(
+                  onClick = {
+                    val snapshot = DepotMenuItem.entries.associateWith { menu ->
+                      draftLevels[menu] ?: persistedForSelected[menu] ?: RoleAccessPolicy.defaultAccess(selectedRole, menu)
+                    }
+                    onSaveRoleAccess(selectedRole, snapshot, draftJobCardAccess)
+                  },
+                  enabled = !isBusy,
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = RailwayCobalt,
+                    contentColor = Color.White
+                  ),
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("roles_save_button")
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Save,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = stringResource(R.string.roles_manager_save_button),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
               }
             }
+          }
+        }
+      }
+
+      // Dedicated Admin-Customizable Control: Online Defects -> Add to Job Card & Close Defects
+      item(key = "defect_job_card_control") {
+        val effectiveJobCard = if (isAdminSelected) true else draftJobCardAccess
+        GlassTile(
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("role_defect_job_card_card"),
+          topColor = if (effectiveJobCard) GlassSurfaceBright else GlassSurfaceMid,
+          bottomColor = GlassSurfaceSoft,
+          tintColor = if (effectiveJobCard) {
+            SignalEmeraldContainer.copy(alpha = 0.24f)
+          } else {
+            Color.Transparent
+          }
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              GlassIconOrb(
+                modifier = Modifier.size(42.dp),
+                tintColor = if (effectiveJobCard) {
+                  SignalEmeraldContainer.copy(alpha = 0.78f)
+                } else {
+                  GlassSurfaceSoft
+                }
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.AssignmentTurnedIn,
+                  contentDescription = "Job Card and Defect Closing Control",
+                  tint = if (effectiveJobCard) SignalEmeraldOnContainer else SteelSecondaryInk,
+                  modifier = Modifier.size(22.dp)
+                )
+              }
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  Text(
+                    text = "Job Card & Close Defects",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = NavyInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                  )
+                  GlassPillBadge(
+                    text = if (effectiveJobCard) "Allowed" else "Restricted",
+                    tintColor = if (effectiveJobCard) {
+                      SignalEmeraldContainer.copy(alpha = 0.80f)
+                    } else {
+                      GlassSurfaceSoft
+                    },
+                    textColor = if (effectiveJobCard) SignalEmeraldOnContainer else SteelSecondaryInk,
+                    maxLines = 1
+                  )
+                }
+                Text(
+                  text = "Add online defects to Job Card (Today's Schedule) and close or reopen online defects",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = SteelSecondaryInk
+                )
+              }
+              Switch(
+                checked = effectiveJobCard,
+                onCheckedChange = { enabled ->
+                  if (!isAdminSelected) {
+                    draftJobCardAccess = enabled
+                  }
+                },
+                enabled = !isAdminSelected,
+                colors = SwitchDefaults.colors(
+                  checkedThumbColor = Color.White,
+                  checkedTrackColor = SignalEmerald
+                ),
+                modifier = Modifier.testTag("role_defect_job_card_toggle")
+              )
+            }
+            Text(
+              text = when {
+                isAdminSelected -> "Admin always has permission to add defects to Job Card and close online defects."
+                effectiveJobCard -> "${selectedRole.label} can check defects in Today's Schedule to add to Job Card and resolve/close online defects."
+                else -> "${selectedRole.label} cannot add defects to Job Card or close online defects."
+              },
+              style = MaterialTheme.typography.labelSmall,
+              color = if (effectiveJobCard) NavyInk.copy(alpha = 0.78f) else SteelSecondaryInk
+            )
           }
         }
       }
@@ -527,7 +672,7 @@ fun RolesManagerScreen(
               val snapshot = DepotMenuItem.entries.associateWith { menu ->
                 draftLevels[menu] ?: persistedForSelected[menu] ?: RoleAccessPolicy.defaultAccess(selectedRole, menu)
               }
-              onSaveRoleAccess(selectedRole, snapshot)
+              onSaveRoleAccess(selectedRole, snapshot, draftJobCardAccess)
             },
             enabled = !isBusy,
             colors = ButtonDefaults.buttonColors(
@@ -672,6 +817,7 @@ private fun MenuAccessCard(
         }
         Column(modifier = Modifier.weight(1f)) {
           Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
@@ -681,7 +827,8 @@ private fun MenuAccessCard(
               fontWeight = FontWeight.Bold,
               color = NavyInk,
               maxLines = 1,
-              overflow = TextOverflow.Ellipsis
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false)
             )
             GlassPillBadge(
               text = level.shortLabel,

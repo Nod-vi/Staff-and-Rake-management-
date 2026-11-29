@@ -9,20 +9,31 @@ import com.google.firebase.firestore.ServerTimestamp
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
-enum class DefectSeverity(val label: String) {
-  MINOR("Minor"),
-  MAJOR("Major"),
-  CRITICAL("Critical");
+enum class DefectSeverity(
+  val label: String,
+  val shortLabel: String
+) {
+  ATTENDED("Attended", "Attended"),
+  TEMPORARILY_ATTENDED("Temporarily Attended", "Temp. Attended"),
+  NEED_SHED_ATTENTION("Need Shed Attention", "Need Shed Attn.");
 
   companion object {
-    fun fromRaw(value: String?): DefectSeverity =
-      entries.firstOrNull { it.name.equals(value?.trim(), ignoreCase = true) } ?: MINOR
+    fun fromRaw(value: String?): DefectSeverity {
+      val clean = value?.trim()?.uppercase().orEmpty()
+      return when (clean) {
+        "ATTENDED", "MINOR" -> ATTENDED
+        "TEMPORARILY_ATTENDED", "MAJOR" -> TEMPORARILY_ATTENDED
+        "NEED_SHED_ATTENTION", "CRITICAL" -> NEED_SHED_ATTENTION
+        else -> NEED_SHED_ATTENTION
+      }
+    }
   }
 }
 
 enum class DefectStatus(val label: String) {
   OPEN("Open"),
-  RESOLVED("Resolved");
+  RESOLVED("Resolved"),
+  ATTENDED_IN_SHED("Attended in Shed");
 
   companion object {
     fun fromRaw(value: String?): DefectStatus =
@@ -37,7 +48,7 @@ enum class DefectTimeWindow(val label: String, val days: Long?) {
 }
 
 enum class DefectChartBreakdownMode(val label: String) {
-  SEVERITY("Severity"),
+  SEVERITY("Condition"),
   STATUS("Open / Resolved")
 }
 
@@ -95,7 +106,7 @@ data class OnlineDefectRecord(
   val coachPosition: Long = 0L,
   val coachEndTag: String = "",
   val defectDescription: String = "",
-  val severity: String = DefectSeverity.MINOR.name,
+  val severity: String = DefectSeverity.NEED_SHED_ATTENTION.name,
   val status: String = DefectStatus.OPEN.name,
   val reportedByUid: String = "",
   val reportedByName: String = "",
@@ -103,6 +114,7 @@ data class OnlineDefectRecord(
   val resolvedByUid: String = "",
   val resolvedByName: String = "",
   val resolutionNotes: String = "",
+  val attendedScheduleDate: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -114,6 +126,12 @@ data class OnlineDefectRecord(
 
   @get:Exclude
   val isOpen: Boolean get() = statusEnum == DefectStatus.OPEN
+
+  @get:Exclude
+  val isArchivedInShed: Boolean get() = statusEnum == DefectStatus.ATTENDED_IN_SHED
+
+  @get:Exclude
+  val isActiveInDefectsMenu: Boolean get() = !isArchivedInShed
 }
 
 object OnlineDefectEngine {
@@ -128,21 +146,24 @@ object OnlineDefectEngine {
   ): Boolean = roleAccess.canLogDefects || (linkedStaff?.stationDuty == true)
 
   /**
-   * Shift Incharge & above (FULL_CONTROL on DEFECTS) can resolve, reopen, or edit any defect.
-   * Station duty staff can resolve/reopen defects they logged themselves.
+   * Closing, resolving, or reopening any online defect is controlled per role by Admin
+   * via the "Add to Job Card & Close Defects" permission in Roles Manager.
    */
   fun canUpdateDefect(
     defect: OnlineDefectRecord,
     actorUid: String,
     roleAccess: ResolvedRoleAccess,
     linkedStaff: StaffMember?
-  ): Boolean {
-    if (roleAccess.canManageDefects) return true
-    if (!canLogOnlineDefects(roleAccess, linkedStaff)) return false
-    return actorUid.isNotBlank() && defect.reportedByUid == actorUid
-  }
+  ): Boolean = roleAccess.canManageDefectJobCard
 
   fun canDeleteDefect(roleAccess: ResolvedRoleAccess): Boolean = roleAccess.canManageDefects
+
+  /**
+   * Adding active online defects from a scheduled rake into the shed Job Card (archiving them
+   * under Attended in Shed) is controlled per role by Admin in Roles Manager.
+   */
+  fun canArchiveToJobCard(roleAccess: ResolvedRoleAccess): Boolean =
+    roleAccess.canManageDefectJobCard
 
   /**
    * Resolves the canonical [RakeCategory] for a defect, falling back to the matching
@@ -194,7 +215,7 @@ object OnlineDefectEngine {
     val total = scopedDefects.size
     val open = scopedDefects.count { it.isOpen }
     val resolved = total - open
-    val critical = scopedDefects.count { it.severityEnum == DefectSeverity.CRITICAL }
+    val critical = scopedDefects.count { it.severityEnum == DefectSeverity.NEED_SHED_ATTENTION }
 
     val groupedByCategory = scopedDefects.groupBy { resolveRakeCategory(it, rakeCategoryById) }
 
@@ -203,9 +224,9 @@ object OnlineDefectEngine {
       val catTotal = items.size
       val catOpen = items.count { it.isOpen }
       val catResolved = catTotal - catOpen
-      val catCritical = items.count { it.severityEnum == DefectSeverity.CRITICAL }
-      val catMajor = items.count { it.severityEnum == DefectSeverity.MAJOR }
-      val catMinor = items.count { it.severityEnum == DefectSeverity.MINOR }
+      val catCritical = items.count { it.severityEnum == DefectSeverity.NEED_SHED_ATTENTION }
+      val catMajor = items.count { it.severityEnum == DefectSeverity.TEMPORARILY_ATTENDED }
+      val catMinor = items.count { it.severityEnum == DefectSeverity.ATTENDED }
       val fleetCount = fleetCountsByCategory[category] ?: 0
       val share = if (total > 0) ((catTotal * 100f) / total.toFloat()).roundToInt() else 0
       val perRake = if (fleetCount > 0) catTotal.toFloat() / fleetCount.toFloat() else 0f
@@ -218,7 +239,7 @@ object OnlineDefectEngine {
           compareBy<List<OnlineDefectRecord>>(
             { it.size },
             { list -> list.count { it.isOpen } },
-            { list -> list.count { it.severityEnum == DefectSeverity.CRITICAL } }
+            { list -> list.count { it.severityEnum == DefectSeverity.NEED_SHED_ATTENTION } }
           )
         )
 
@@ -272,7 +293,7 @@ object OnlineDefectEngine {
           coachNumber = latest.coachNumber.trim().uppercase(),
           totalCount = group.size,
           openCount = group.count { it.isOpen },
-          criticalCount = group.count { it.severityEnum == DefectSeverity.CRITICAL },
+          criticalCount = group.count { it.severityEnum == DefectSeverity.NEED_SHED_ATTENTION },
           latestDate = latest.date.trim(),
           latestDescription = latest.defectDescription.trim()
         )
@@ -322,6 +343,78 @@ object OnlineDefectEngine {
     return defects.count { it.isOpen && it.rakeId.trim() == cleanRakeId }
   }
 
+  /**
+   * Returns all active (OPEN) online defects matching a scheduled rake by [rakeId]
+   * (with case-insensitive [rakeName] fallback for legacy entries).
+   */
+  fun activeDefectsForRake(
+    defects: List<OnlineDefectRecord>,
+    rakeId: String,
+    rakeName: String = ""
+  ): List<OnlineDefectRecord> {
+    val cleanId = rakeId.trim()
+    val cleanName = rakeName.trim()
+    if (cleanId.isBlank() && cleanName.isBlank()) return emptyList()
+    return defects.filter { d ->
+      d.isOpen && (
+        (cleanId.isNotBlank() && d.rakeId.trim() == cleanId) ||
+          (cleanName.isNotBlank() && d.rakeName.trim().equals(cleanName, ignoreCase = true))
+        )
+    }
+  }
+
+  /**
+   * Returns defects already archived to Job Card ("Attended in Shed") for a rake on [scheduleDateIso].
+   */
+  fun attendedDefectsForRakeOnDate(
+    defects: List<OnlineDefectRecord>,
+    rakeId: String,
+    rakeName: String,
+    scheduleDateIso: String
+  ): List<OnlineDefectRecord> {
+    val cleanId = rakeId.trim()
+    val cleanName = rakeName.trim()
+    val cleanDate = scheduleDateIso.trim()
+    if (cleanDate.isBlank() || (cleanId.isBlank() && cleanName.isBlank())) return emptyList()
+    return defects.filter { d ->
+      d.isArchivedInShed &&
+        d.attendedScheduleDate.trim() == cleanDate &&
+        (
+          (cleanId.isNotBlank() && d.rakeId.trim() == cleanId) ||
+            (cleanName.isNotBlank() && d.rakeName.trim().equals(cleanName, ignoreCase = true))
+          )
+    }
+  }
+
+  /**
+   * Multi-token case-insensitive search across rake name, coach number, defect remark,
+   * reporter, schedule date, and resolution notes so searching a rake surfaces both active
+   * remarks and archived "Attended in Shed" remarks.
+   */
+  fun matchesSearchQuery(
+    defect: OnlineDefectRecord,
+    rawQuery: String
+  ): Boolean {
+    val tokens = rawQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
+    if (tokens.isEmpty()) return true
+    val haystack = buildString {
+      append(defect.rakeName).append(' ')
+      append(defect.rakeId).append(' ')
+      append(defect.rakeCategory).append(' ')
+      append(defect.coachNumber).append(' ')
+      append(defect.coachRole).append(' ')
+      append(defect.defectDescription).append(' ')
+      append(defect.reportedByName).append(' ')
+      append(defect.resolvedByName).append(' ')
+      append(defect.resolutionNotes).append(' ')
+      append(defect.date).append(' ')
+      append(defect.attendedScheduleDate).append(' ')
+      append(defect.statusEnum.label).append(' ')
+      append(defect.severityEnum.label)
+    }.lowercase()
+    return tokens.all { token -> haystack.contains(token) }
+  }
+
   fun formatShareText(
     defects: List<OnlineDefectRecord>,
     headerTitle: String = "PPIO ONLINE DEFECTS"
@@ -329,7 +422,16 @@ object OnlineDefectEngine {
     if (defects.isEmpty()) return "$headerTitle\nNo defects in current filter."
     return buildString {
       appendLine(headerTitle)
-      appendLine("Total: ${defects.size} (${defects.count { it.isOpen }} Open, ${defects.count { !it.isOpen }} Resolved)")
+      val openCount = defects.count { it.isOpen }
+      val attendedCount = defects.count { it.isArchivedInShed }
+      val resolvedCount = defects.size - openCount - attendedCount
+      appendLine(
+        buildString {
+          append("Total: ${defects.size} ($openCount Open, $resolvedCount Resolved")
+          if (attendedCount > 0) append(", $attendedCount Attended in Shed")
+          append(")")
+        }
+      )
       appendLine()
       defects.forEachIndexed { idx, d ->
         val posRole = if (d.coachPosition > 0L && d.coachRole.isNotBlank()) {
@@ -339,13 +441,20 @@ object OnlineDefectEngine {
         } else {
           ""
         }
-        val statusTag = if (d.isOpen) "OPEN" else "RESOLVED"
-        appendLine("${idx + 1}. [${statusTag} | ${d.severityEnum.label.uppercase()}] ${d.rakeName} — Coach ${d.coachNumber}$posRole")
+        val statusTag = when (d.statusEnum) {
+          DefectStatus.OPEN -> "OPEN"
+          DefectStatus.RESOLVED -> "RESOLVED"
+          DefectStatus.ATTENDED_IN_SHED ->
+            if (d.attendedScheduleDate.isNotBlank()) "ATTENDED IN SHED · ${d.attendedScheduleDate}"
+            else "ATTENDED IN SHED"
+        }
+        appendLine("${idx + 1}. [$statusTag | ${d.severityEnum.label.uppercase()}] ${d.rakeName} — Coach ${d.coachNumber}$posRole")
         appendLine("   Defect: ${d.defectDescription}")
         appendLine("   Logged: ${d.date} by ${d.reportedByName.ifBlank { "Depot Staff" }}")
         if (!d.isOpen && (d.resolvedByName.isNotBlank() || d.resolutionNotes.isNotBlank())) {
           val notePart = d.resolutionNotes.trim().takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
-          appendLine("   Resolved by: ${d.resolvedByName.ifBlank { "Depot Control" }}$notePart")
+          val actionVerb = if (d.isArchivedInShed) "Added to Job Card by" else "Resolved by"
+          appendLine("   $actionVerb: ${d.resolvedByName.ifBlank { "Depot Control" }}$notePart")
         }
       }
     }.trimEnd()

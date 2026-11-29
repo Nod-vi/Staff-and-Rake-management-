@@ -601,6 +601,7 @@ private fun PpioRosterShell(
   val importantContacts by rosterViewModel.importantContactsState.collectAsStateWithLifecycle()
   val rakes by rosterViewModel.rakesState.collectAsStateWithLifecycle()
   val rakePositions by rosterViewModel.rakePositionsState.collectAsStateWithLifecycle()
+  val rakeSchedules by rosterViewModel.rakeSchedulesState.collectAsStateWithLifecycle()
   val onlineDefects by rosterViewModel.onlineDefectsState.collectAsStateWithLifecycle()
   val stagedDraftsByDate by rosterViewModel.stagedDraftsByDate.collectAsStateWithLifecycle()
   val isBusy by rosterViewModel.isBusy.collectAsStateWithLifecycle()
@@ -648,6 +649,7 @@ private fun PpioRosterShell(
   }
 
   var openLeaveCalendarSignal by rememberSaveable(shellKey) { mutableIntStateOf(0) }
+  var openRakeScheduleSignal by rememberSaveable(shellKey) { mutableIntStateOf(0) }
   var prefillLeaveStaffId by rememberSaveable(shellKey) { mutableStateOf<String?>(null) }
   var prefillLeaveTypeName by rememberSaveable(shellKey) { mutableStateOf<String?>(null) }
   var prefillLeaveSignal by rememberSaveable(shellKey) { mutableIntStateOf(0) }
@@ -1228,12 +1230,15 @@ private fun PpioRosterShell(
                   )
                   DepotTab.RAKES -> RakeManagerScreen(
                     rakes = rakes,
+                    rakeSchedules = rakeSchedules,
+                    openScheduleSignal = openRakeScheduleSignal,
                     userRole = activeRole,
                     roleAccess = resolvedRoleAccess,
                     isBusy = isBusy,
                     onSaveRake = rosterViewModel::saveRakeFormation,
                     onReverseRake = rosterViewModel::reverseRakeFormation,
                     onDeleteRake = rosterViewModel::deleteRakeFormation,
+                    onSaveRakeSchedule = rosterViewModel::saveDailyRakeSchedule,
                     onNotifyMessage = rosterViewModel::postStatusMessage
                   )
                   DepotTab.DEFECTS -> {
@@ -1345,8 +1350,17 @@ private fun PpioRosterShell(
                     rakesCount = rakes.size,
                     rakes = rakes,
                     rakePositions = rakePositions,
+                    rakeSchedules = rakeSchedules,
+                    onlineDefects = onlineDefects,
                     onSaveRakePosition = rosterViewModel::saveRakePosition,
+                    onArchiveDefectsToJobCard = rosterViewModel::archiveOnlineDefectsToJobCard,
                     onOpenRakesTab = { if (resolvedRoleAccess.canViewRakes) currentTab = DepotTab.RAKES },
+                    onOpenRakeSchedule = if (resolvedRoleAccess.canViewRakes) {
+                      {
+                        openRakeScheduleSignal += 1
+                        currentTab = DepotTab.RAKES
+                      }
+                    } else null,
                     dutyNotificationsEnabled = dutyNotificationsEnabled,
                     dutyReminderLeadMinutes = dutyReminderLeadMinutes,
                     nextScheduledReminder = nextScheduledReminder,

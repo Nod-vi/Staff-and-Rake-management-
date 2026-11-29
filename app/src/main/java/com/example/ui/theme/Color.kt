@@ -50,6 +50,10 @@ val SafetyAmber = Color(0xFFF59E0B)
 val SafetyAmberContainer = Color(0xCCFEF3C7)
 val SafetyAmberOnContainer = Color(0xFF92400E)
 
+val SignalOrange = Color(0xFFEA580C)
+val SignalOrangeContainer = Color(0xCCFFEDD5)
+val SignalOrangeOnContainer = Color(0xFF9A3412)
+
 val SignalCrimson = Color(0xFFFF3B30)
 val SignalCrimsonContainer = Color(0xCCFEE2E2)
 val SignalCrimsonOnContainer = Color(0xFF991B1B)

@@ -62,6 +62,9 @@ import com.example.model.ImportantContact
 import com.example.model.LapUpdateStatus
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
+import com.example.model.DailyRakeScheduleRecord
+import com.example.model.OnlineDefectEngine
+import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
@@ -142,8 +145,12 @@ fun DashboardScreen(
   rakesCount: Int = 0,
   rakes: List<RakeFormation> = emptyList(),
   rakePositions: List<RakePositionRecord> = emptyList(),
+  rakeSchedules: List<DailyRakeScheduleRecord> = emptyList(),
+  onlineDefects: List<OnlineDefectRecord> = emptyList(),
   onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String) -> Unit = { _, _, _, _ -> },
+  onArchiveDefectsToJobCard: (List<OnlineDefectRecord>, LocalDate) -> Unit = { _, _ -> },
   onOpenRakesTab: () -> Unit = {},
+  onOpenRakeSchedule: (() -> Unit)? = null,
   dutyNotificationsEnabled: Boolean = true,
   dutyReminderLeadMinutes: Int = TechnicianDutyNotifier.DEFAULT_LEAD_MINUTES,
   nextScheduledReminder: ScheduledDutyReminderInfo? = null,
@@ -171,6 +178,14 @@ fun DashboardScreen(
         leaves = leaves,
         dutyPermissions = dutyPermissions,
         importantContacts = importantContacts,
+        rakes = rakes,
+        rakeSchedules = rakeSchedules,
+        onlineDefects = onlineDefects,
+        canEditRakeSchedule = roleAccess.canEditRakes,
+        canArchiveDefectsToJobCard = OnlineDefectEngine.canArchiveToJobCard(roleAccess),
+        isBusy = isBusy,
+        onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
+        onOpenRakeSchedule = onOpenRakeSchedule,
         onOpenPermissionsTab = onOpenPermissionsTab
       )
     }
@@ -210,7 +225,13 @@ fun DashboardScreen(
         onToggleDutyNotifications = onToggleDutyNotifications,
         onSelectDutyReminderLeadMinutes = onSelectDutyReminderLeadMinutes,
         onNotificationPermissionChanged = onNotificationPermissionChanged,
-        onSendTestDutyNotification = onSendTestDutyNotification
+        onSendTestDutyNotification = onSendTestDutyNotification,
+        rakes = rakes,
+        rakeSchedules = rakeSchedules,
+        onlineDefects = onlineDefects,
+        canArchiveDefectsToJobCard = OnlineDefectEngine.canArchiveToJobCard(roleAccess),
+        onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
+        onOpenRakeSchedule = onOpenRakeSchedule
       )
     }
     return
@@ -499,6 +520,24 @@ fun DashboardScreen(
                   onOpenShiftsTab = onOpenShiftsTab
                 )
               }
+            }
+
+            // Saved Today's Rake Maintenance Schedule Board (visible to all roles)
+            item(key = "dash_today_rake_schedule", contentType = "today_rake_schedule") {
+              DashboardTodayScheduleCard(
+                rakeSchedules = rakeSchedules,
+                rakes = rakes,
+                onlineDefects = onlineDefects,
+                date = today,
+                canEditSchedule = roleAccess.canEditRakes,
+                canArchiveDefectsToJobCard = OnlineDefectEngine.canArchiveToJobCard(roleAccess),
+                isBusy = isBusy,
+                onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
+                onOpenScheduleTab = onOpenRakeSchedule
+              )
+            }
+
+            if (isSupervisorOrAdmin) {
 
               item(key = "dash_quick_actions", contentType = "quick_actions") {
                 SupervisorQuickActionsGrid(

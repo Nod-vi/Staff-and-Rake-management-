@@ -55,8 +55,8 @@ enum class DepotMenuItem(
     DEFECTS -> when (level) {
       MenuAccessLevel.NONE -> "Hidden from navigation"
       MenuAccessLevel.READ_ONLY -> "View online defects (Station Duty Staff can still log)"
-      MenuAccessLevel.EDIT_WITH_APPROVAL -> "Log online defects and resolve own logged defects"
-      MenuAccessLevel.FULL_CONTROL -> "Log, resolve, reopen, and delete any online defect"
+      MenuAccessLevel.EDIT_WITH_APPROVAL -> "Log online defects (Job Card & closing controlled below)"
+      MenuAccessLevel.FULL_CONTROL -> "Log & delete online defects (Job Card & closing controlled below)"
     }
     STAFF -> when (level) {
       MenuAccessLevel.NONE -> "Hidden from navigation"
@@ -108,7 +108,8 @@ enum class MenuAccessLevel(
 
 data class ResolvedRoleAccess(
   val role: UserRole,
-  val levels: Map<DepotMenuItem, MenuAccessLevel>
+  val levels: Map<DepotMenuItem, MenuAccessLevel>,
+  val canManageDefectJobCard: Boolean = RoleAccessPolicy.defaultJobCardAccess(role)
 ) {
   fun accessFor(item: DepotMenuItem): MenuAccessLevel {
     if (role == UserRole.ADMIN) return MenuAccessLevel.FULL_CONTROL
@@ -257,21 +258,38 @@ object RoleAccessPolicy {
   fun defaultMatrixForRole(role: UserRole): Map<DepotMenuItem, MenuAccessLevel> =
     DepotMenuItem.entries.associateWith { defaultAccess(role, it) }
 
+  fun defaultJobCardAccess(role: UserRole): Boolean = when (role) {
+    UserRole.ADMIN,
+    UserRole.SUPERVISOR,
+    UserRole.SSE,
+    UserRole.JE,
+    UserRole.SHIFT_INCHARGE -> true
+    UserRole.STOREMATE,
+    UserRole.TECHNICIAN -> false
+  }
+
   fun resolve(
     role: UserRole,
-    overrides: Map<String, Map<String, String>> = emptyMap()
+    overrides: Map<String, Map<String, String>> = emptyMap(),
+    jobCardOverrides: Map<String, Boolean> = emptyMap()
   ): ResolvedRoleAccess {
     if (role == UserRole.ADMIN) {
       return ResolvedRoleAccess(
         role = UserRole.ADMIN,
-        levels = DepotMenuItem.entries.associateWith { MenuAccessLevel.FULL_CONTROL }
+        levels = DepotMenuItem.entries.associateWith { MenuAccessLevel.FULL_CONTROL },
+        canManageDefectJobCard = true
       )
     }
     val roleOverrides = overrides[role.name].orEmpty()
     val resolved = DepotMenuItem.entries.associateWith { menu ->
       MenuAccessLevel.fromRaw(roleOverrides[menu.name]) ?: defaultAccess(role, menu)
     }
-    return ResolvedRoleAccess(role = role, levels = resolved)
+    val resolvedJobCard = jobCardOverrides[role.name] ?: defaultJobCardAccess(role)
+    return ResolvedRoleAccess(
+      role = role,
+      levels = resolved,
+      canManageDefectJobCard = resolvedJobCard
+    )
   }
 
   fun sanitizeRoleAccessMap(raw: Map<String, Map<String, String>>): Map<String, Map<String, String>> {
@@ -289,6 +307,17 @@ object RoleAccessPolicy {
       if (cleanMenus.isNotEmpty()) {
         clean[role.name] = cleanMenus
       }
+    }
+    return clean
+  }
+
+  fun sanitizeJobCardAccessMap(raw: Map<String, Boolean>): Map<String, Boolean> {
+    val clean = linkedMapOf<String, Boolean>()
+    raw.forEach { (roleKey, allowed) ->
+      val role = UserRole.entries.firstOrNull { it.name.equals(roleKey.trim(), ignoreCase = true) }
+        ?: return@forEach
+      if (role == UserRole.ADMIN) return@forEach
+      clean[role.name] = allowed
     }
     return clean
   }
@@ -311,6 +340,26 @@ object RoleAccessPolicy {
     role: UserRole
   ): Map<String, Map<String, String>> {
     val next = sanitizeRoleAccessMap(current).toMutableMap()
+    next.remove(role.name)
+    return next
+  }
+
+  fun withJobCardOverride(
+    current: Map<String, Boolean>,
+    role: UserRole,
+    allowed: Boolean
+  ): Map<String, Boolean> {
+    if (role == UserRole.ADMIN) return sanitizeJobCardAccessMap(current)
+    val next = sanitizeJobCardAccessMap(current).toMutableMap()
+    next[role.name] = allowed
+    return next
+  }
+
+  fun withoutJobCardOverride(
+    current: Map<String, Boolean>,
+    role: UserRole
+  ): Map<String, Boolean> {
+    val next = sanitizeJobCardAccessMap(current).toMutableMap()
     next.remove(role.name)
     return next
   }

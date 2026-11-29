@@ -36,6 +36,8 @@ import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
 import com.example.model.MenuAccessLevel
+import com.example.model.DailyRakeScheduleRecord
+import com.example.model.MaintenanceRoad
 import com.example.model.OnlineDefectEngine
 import com.example.model.OnlineDefectRecord
 import com.example.model.PermissionReliefType
@@ -44,6 +46,8 @@ import com.example.model.RakeFormation
 import com.example.model.RakePositionEngine
 import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
+import com.example.model.RakeScheduleEngine
+import com.example.model.RoadScheduleEntry
 import com.example.model.ResolvedRoleAccess
 import com.example.model.RoleAccessPolicy
 import com.example.model.ShiftSlotAssignment
@@ -74,6 +78,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 
 sealed interface UiState<out T> {
@@ -279,15 +284,19 @@ class RosterViewModel(
     _userRole,
     depotSettingsState
   ) { role, settings ->
-    RoleAccessPolicy.resolve(role, settings.roleMenuAccess)
+    RoleAccessPolicy.resolve(role, settings.roleMenuAccess, settings.roleJobCardAccess)
   }.stateIn(
     viewModelScope,
     SharingStarted.Eagerly,
-    RoleAccessPolicy.resolve(initialRole, emptyMap())
+    RoleAccessPolicy.resolve(initialRole, emptyMap(), emptyMap())
   )
 
   private fun currentAccess(): ResolvedRoleAccess =
-    RoleAccessPolicy.resolve(_userRole.value, depotSettingsState.value.roleMenuAccess)
+    RoleAccessPolicy.resolve(
+      _userRole.value,
+      depotSettingsState.value.roleMenuAccess,
+      depotSettingsState.value.roleJobCardAccess
+    )
 
   val leaveAccountsState: StateFlow<List<StaffLeaveAccount>> = _syncRetryTrigger
     .flatMapLatest {
@@ -399,6 +408,17 @@ class RosterViewModel(
       repository.observeRakePositions(depotId)
         .catch { error ->
           Log.w(TAG, "Error observing rake positions", unwrapFirestoreError(error))
+          emit(emptyList())
+        }
+    }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  // Daily Road 1 / Road 2 / Road 3 Rake Maintenance Schedules visible to all signed-in depot staff
+  val rakeSchedulesState: StateFlow<List<DailyRakeScheduleRecord>> = _syncRetryTrigger
+    .flatMapLatest {
+      repository.observeRakeSchedules(depotId)
+        .catch { error ->
+          Log.w(TAG, "Error observing rake schedules", unwrapFirestoreError(error))
           emit(emptyList())
         }
     }
@@ -1377,7 +1397,8 @@ class RosterViewModel(
 
   fun updateRoleMenuAccess(
     targetRole: UserRole,
-    menuLevels: Map<DepotMenuItem, MenuAccessLevel>
+    menuLevels: Map<DepotMenuItem, MenuAccessLevel>,
+    canManageDefectJobCard: Boolean
   ) {
     if (!currentAccess().canAccessRolesManager) {
       _actionStatus.value = "Only Admin can configure role menu access."
@@ -1392,16 +1413,22 @@ class RosterViewModel(
       role = targetRole,
       menuLevels = menuLevels
     )
+    val updatedJobCard = RoleAccessPolicy.withJobCardOverride(
+      current = depotSettingsState.value.roleJobCardAccess,
+      role = targetRole,
+      allowed = canManageDefectJobCard
+    )
     viewModelScope.launch {
       _isBusy.value = true
       try {
         withContext(NonCancellable) {
           repository.updateRoleMenuAccess(
             roleMenuAccess = updatedMatrix,
+            roleJobCardAccess = updatedJobCard,
             updatedByUid = _actorUid.value
           )
         }
-        _actionStatus.value = "Saved menu access rules for ${targetRole.label}."
+        _actionStatus.value = "Saved access & Job Card rules for ${targetRole.label}."
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -1425,12 +1452,17 @@ class RosterViewModel(
       current = depotSettingsState.value.roleMenuAccess,
       role = targetRole
     )
+    val updatedJobCard = RoleAccessPolicy.withoutJobCardOverride(
+      current = depotSettingsState.value.roleJobCardAccess,
+      role = targetRole
+    )
     viewModelScope.launch {
       _isBusy.value = true
       try {
         withContext(NonCancellable) {
           repository.updateRoleMenuAccess(
             roleMenuAccess = updatedMatrix,
+            roleJobCardAccess = updatedJobCard,
             updatedByUid = _actorUid.value
           )
         }
@@ -2657,6 +2689,55 @@ class RosterViewModel(
     }
   }
 
+  fun saveDailyRakeSchedule(
+    date: LocalDate,
+    roads: Map<MaintenanceRoad, RoadScheduleEntry>,
+    remarks: String
+  ) {
+    if (!currentAccess().canEditRakes) {
+      _actionStatus.value = "Edit or Full Control on Rake Manager is required to update Today's Schedule."
+      return
+    }
+    val dateStr = RakeScheduleEngine.documentId(date)
+    val existingRecord = rakeSchedulesState.value.firstOrNull {
+      it.id == dateStr || it.date == dateStr
+    }
+    val cleanRoads = RakeScheduleEngine.sanitizeAndDeduplicate(
+      rawRoads = roads,
+      allRakes = rakesState.value
+    )
+    val cleanRemarks = remarks.trim().take(300)
+    val record = DailyRakeScheduleRecord(
+      id = dateStr,
+      userId = depotId,
+      date = dateStr,
+      roads = cleanRoads,
+      remarks = cleanRemarks
+    )
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.saveDailyRakeSchedule(
+            record = record,
+            existingDocPresent = existingRecord != null,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        val assignedCount = cleanRoads.size
+        val scheduledItems = cleanRoads.values.sumOf { it.scheduledItemCount }
+        _actionStatus.value = "Saved Rake Schedule for $dateStr ($assignedCount/3 roads · $scheduledItems scheduled)."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to save rake schedule: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
   private fun currentLinkedStaff(): StaffMember? {
     val linkedId = currentUserProfile.value?.staffId?.trim().orEmpty()
     if (linkedId.isBlank()) return null
@@ -2732,7 +2813,7 @@ class RosterViewModel(
     val access = currentAccess()
     val linkedStaff = currentLinkedStaff()
     if (!OnlineDefectEngine.canUpdateDefect(defect, _actorUid.value, access, linkedStaff)) {
-      _actionStatus.value = "You do not have permission to update this defect."
+      _actionStatus.value = "Admin role permission for Job Card & closing defects is required."
       return
     }
     val nextStatus = if (resolve) DefectStatus.RESOLVED else DefectStatus.OPEN
@@ -2760,6 +2841,55 @@ class RosterViewModel(
         throw e
       } catch (e: Exception) {
         _actionStatus.value = "Failed to update defect: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun archiveOnlineDefectsToJobCard(
+    defects: List<OnlineDefectRecord>,
+    scheduleDate: LocalDate
+  ) {
+    val access = currentAccess()
+    if (!OnlineDefectEngine.canArchiveToJobCard(access)) {
+      _actionStatus.value = "Your role is not permitted to add online defects to Job Card. Ask Admin to enable it in Roles Manager."
+      return
+    }
+    val targets = defects.filter { it.id.isNotBlank() && it.isOpen }
+    if (targets.isEmpty()) {
+      _actionStatus.value = "Select at least one active remark to add to Job Card."
+      return
+    }
+    val scheduleDateIso = scheduleDate.toString()
+    val displayDate = scheduleDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+    val actorName = _actorName.value.trim().ifBlank { _userRole.value.label }
+    val note = "Added to Job Card (Schedule $displayDate)"
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        var archivedCount = 0
+        withContext(NonCancellable) {
+          targets.forEach { defect ->
+            repository.updateOnlineDefect(
+              defectId = defect.id,
+              defectDescription = defect.defectDescription,
+              severity = defect.severityEnum,
+              status = DefectStatus.ATTENDED_IN_SHED,
+              resolvedByUid = _actorUid.value,
+              resolvedByName = actorName,
+              resolutionNotes = note,
+              attendedScheduleDate = scheduleDateIso
+            )
+            archivedCount += 1
+          }
+        }
+        val label = if (archivedCount == 1) "remark" else "remarks"
+        _actionStatus.value = "Added $archivedCount $label to Job Card — archived under Attended in Shed ($displayDate)."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to archive remarks to Job Card: ${e.localizedMessage ?: "Error"}"
       } finally {
         _isBusy.value = false
       }

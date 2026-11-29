@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
@@ -62,10 +64,15 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.RakeFormationEngine
 import com.example.model.CoachRole
+import com.example.model.DailyRakeScheduleRecord
+import com.example.model.MaintenanceRoad
 import com.example.model.RakeCategory
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
+import com.example.model.RakeScheduleEngine
+import com.example.model.RoadScheduleEntry
 import com.example.model.UserRole
+import java.time.LocalDate
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
 import com.example.ui.theme.DepotTealOnContainer
@@ -87,21 +94,43 @@ import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
 
+private enum class RakeManagerSubTab {
+  FORMATIONS,
+  SCHEDULE
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RakeManagerScreen(
   rakes: List<RakeFormation>,
+  rakeSchedules: List<DailyRakeScheduleRecord> = emptyList(),
+  openScheduleSignal: Int = 0,
   userRole: UserRole,
   roleAccess: com.example.model.ResolvedRoleAccess = com.example.model.RoleAccessPolicy.resolve(userRole, emptyMap()),
   isBusy: Boolean,
   onSaveRake: (RakeFormation, Boolean) -> Unit,
   onReverseRake: (RakeFormation) -> Unit,
   onDeleteRake: (RakeFormation) -> Unit,
+  onSaveRakeSchedule: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit = { _, _, _ -> },
   onNotifyMessage: (String) -> Unit
 ) {
   val canEdit = roleAccess.canEditRakes
   val canDelete = roleAccess.canDeleteRakes
   val clipboardManager = LocalClipboardManager.current
+
+  var activeSubTabName by rememberSaveable { mutableStateOf(RakeManagerSubTab.FORMATIONS.name) }
+  androidx.compose.runtime.LaunchedEffect(openScheduleSignal) {
+    if (openScheduleSignal > 0) {
+      activeSubTabName = RakeManagerSubTab.SCHEDULE.name
+    }
+  }
+  val activeSubTab = remember(activeSubTabName) {
+    RakeManagerSubTab.entries.firstOrNull { it.name == activeSubTabName } ?: RakeManagerSubTab.FORMATIONS
+  }
+  val todayScheduleRoadsCount = remember(rakeSchedules) {
+    val todayId = RakeScheduleEngine.documentId(LocalDate.now())
+    rakeSchedules.firstOrNull { it.id == todayId || it.date == todayId }?.assignedRoadCount ?: 0
+  }
 
   var searchQuery by rememberSaveable { mutableStateOf("") }
   var selectedCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -126,18 +155,126 @@ fun RakeManagerScreen(
     }
   }
 
-  Box(
+  Column(
     modifier = Modifier.fillMaxSize(),
-    contentAlignment = Alignment.TopCenter
+    horizontalAlignment = Alignment.CenterHorizontally
   ) {
-    LazyColumn(
+    // Sub-tab switcher: Formations | Today's Schedule
+    GlassTile(
+      shape = RoundedCornerShape(18.dp),
+      topColor = GlassSurfaceBright,
+      bottomColor = GlassSurfaceMid,
       modifier = Modifier
-        .fillMaxSize()
+        .fillMaxWidth()
         .widthIn(max = 760.dp)
-        .testTag("rake_manager_list"),
-      contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)
+        .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp)
+        .testTag("rake_subtab_bar")
     ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        val formationsSelected = activeSubTab == RakeManagerSubTab.FORMATIONS
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = if (formationsSelected) RailwayCobalt else Color.Transparent,
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .clickable { activeSubTabName = RakeManagerSubTab.FORMATIONS.name }
+            .testTag("rake_subtab_formations")
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+          ) {
+            Icon(
+              imageVector = Icons.Default.Train,
+              contentDescription = null,
+              tint = if (formationsSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = stringResource(R.string.rake_subtab_formations),
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = if (formationsSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1
+            )
+          }
+        }
+
+        val scheduleSelected = activeSubTab == RakeManagerSubTab.SCHEDULE
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = if (scheduleSelected) DepotTeal else Color.Transparent,
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .clickable { activeSubTabName = RakeManagerSubTab.SCHEDULE.name }
+            .testTag("rake_subtab_schedule")
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.EventNote,
+              contentDescription = null,
+              tint = if (scheduleSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = if (todayScheduleRoadsCount > 0) {
+                "${stringResource(R.string.rake_subtab_schedule)} ($todayScheduleRoadsCount/3)"
+              } else {
+                stringResource(R.string.rake_subtab_schedule)
+              },
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = if (scheduleSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1
+            )
+          }
+        }
+      }
+    }
+
+    if (activeSubTab == RakeManagerSubTab.SCHEDULE) {
+      RakeScheduleTabContent(
+        rakes = rakes,
+        rakeSchedules = rakeSchedules,
+        canEdit = canEdit,
+        isBusy = isBusy,
+        onSaveSchedule = onSaveRakeSchedule,
+        onNotifyMessage = onNotifyMessage,
+        modifier = Modifier.weight(1f)
+      )
+    } else {
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f),
+        contentAlignment = Alignment.TopCenter
+      ) {
+        LazyColumn(
+          modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 760.dp)
+            .testTag("rake_manager_list"),
+          contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
       // Hero Fleet Summary Card
       item(key = "rake_hero_header") {
         GlassTile(
@@ -386,8 +523,10 @@ fun RakeManagerScreen(
         }
       }
 
-      item(key = "rake_bottom_spacer") {
-        Spacer(modifier = Modifier.height(24.dp))
+          item(key = "rake_bottom_spacer") {
+            Spacer(modifier = Modifier.height(24.dp))
+          }
+        }
       }
     }
   }

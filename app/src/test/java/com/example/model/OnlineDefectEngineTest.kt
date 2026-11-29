@@ -57,9 +57,15 @@ class OnlineDefectEngineTest {
   }
 
   @Test
-  fun stationDutyStaff_canResolveOwnDefectButNotAnotherStaffsDefect() {
-    val techAccess = RoleAccessPolicy.resolve(UserRole.TECHNICIAN)
-    val siAccess = RoleAccessPolicy.resolve(UserRole.SHIFT_INCHARGE)
+  fun canUpdateDefect_honorsAdminRoleJobCardAccessOverrides() {
+    val defaultTechAccess = RoleAccessPolicy.resolve(UserRole.TECHNICIAN)
+    val defaultSiAccess = RoleAccessPolicy.resolve(UserRole.SHIFT_INCHARGE)
+    val customOverrides = mapOf(
+      UserRole.TECHNICIAN.name to true,
+      UserRole.SHIFT_INCHARGE.name to false
+    )
+    val grantedTechAccess = RoleAccessPolicy.resolve(UserRole.TECHNICIAN, emptyMap(), customOverrides)
+    val revokedSiAccess = RoleAccessPolicy.resolve(UserRole.SHIFT_INCHARGE, emptyMap(), customOverrides)
 
     val ownDefect = OnlineDefectRecord(
       id = "def_1",
@@ -74,10 +80,25 @@ class OnlineDefectEngineTest {
       reportedByUid = "uid_other_staff"
     )
 
-    assertTrue(OnlineDefectEngine.canUpdateDefect(ownDefect, "uid_station_tech", techAccess, stationTechStaff))
-    assertFalse(OnlineDefectEngine.canUpdateDefect(otherDefect, "uid_station_tech", techAccess, stationTechStaff))
-    assertFalse(OnlineDefectEngine.canUpdateDefect(ownDefect, "uid_station_tech", techAccess, shedOnlyTechStaff))
-    assertTrue(OnlineDefectEngine.canUpdateDefect(otherDefect, "uid_si", siAccess, null))
+    // By default Technician cannot close/archive even own defects; Shift Incharge can
+    assertFalse(OnlineDefectEngine.canUpdateDefect(ownDefect, "uid_station_tech", defaultTechAccess, stationTechStaff))
+    assertFalse(OnlineDefectEngine.canUpdateDefect(otherDefect, "uid_station_tech", defaultTechAccess, stationTechStaff))
+    assertTrue(OnlineDefectEngine.canUpdateDefect(otherDefect, "uid_si", defaultSiAccess, null))
+
+    // When Admin customizes roleJobCardAccess, permissions follow the override dynamically
+    assertTrue(OnlineDefectEngine.canUpdateDefect(ownDefect, "uid_station_tech", grantedTechAccess, stationTechStaff))
+    assertTrue(OnlineDefectEngine.canUpdateDefect(otherDefect, "uid_station_tech", grantedTechAccess, shedOnlyTechStaff))
+    assertFalse(OnlineDefectEngine.canUpdateDefect(otherDefect, "uid_si", revokedSiAccess, null))
+  }
+
+  @Test
+  fun severityFromRaw_mapsNewTagsAndLegacyValuesBackwardsCompatibly() {
+    assertEquals(DefectSeverity.ATTENDED, DefectSeverity.fromRaw("ATTENDED"))
+    assertEquals(DefectSeverity.TEMPORARILY_ATTENDED, DefectSeverity.fromRaw("TEMPORARILY_ATTENDED"))
+    assertEquals(DefectSeverity.NEED_SHED_ATTENTION, DefectSeverity.fromRaw("NEED_SHED_ATTENTION"))
+    assertEquals(DefectSeverity.ATTENDED, DefectSeverity.fromRaw("MINOR"))
+    assertEquals(DefectSeverity.TEMPORARILY_ATTENDED, DefectSeverity.fromRaw("MAJOR"))
+    assertEquals(DefectSeverity.NEED_SHED_ATTENTION, DefectSeverity.fromRaw("CRITICAL"))
   }
 
   @Test
@@ -108,7 +129,7 @@ class OnlineDefectEngineTest {
           coachRole = "DTC",
           coachPosition = 1L,
           defectDescription = "Cab wiper motor sluggish",
-          severity = DefectSeverity.MAJOR.name,
+          severity = DefectSeverity.TEMPORARILY_ATTENDED.name,
           status = DefectStatus.OPEN.name,
           reportedByName = "P. RAM KUMAR"
         )
@@ -117,7 +138,7 @@ class OnlineDefectEngineTest {
 
     assertTrue(text.contains("188396-188397"))
     assertTrue(text.contains("Coach 188396 (1.DTC)"))
-    assertTrue(text.contains("MAJOR"))
+    assertTrue(text.contains("TEMPORARILY ATTENDED"))
     assertTrue(text.contains("Cab wiper motor sluggish"))
     assertTrue(text.contains("P. RAM KUMAR"))
   }
@@ -139,7 +160,7 @@ class OnlineDefectEngineTest {
         rakeCategory = RakeCategory.EMU_3PHASE_12CAR.name,
         coachNumber = "188396",
         defectDescription = "Door closing slow",
-        severity = DefectSeverity.CRITICAL.name,
+        severity = DefectSeverity.NEED_SHED_ATTENTION.name,
         status = DefectStatus.OPEN.name
       ),
       // Blank rakeCategory should fall back to matching RakeFormation category
@@ -151,7 +172,7 @@ class OnlineDefectEngineTest {
         rakeCategory = "",
         coachNumber = "188396",
         defectDescription = "Door relay tripped again",
-        severity = DefectSeverity.MAJOR.name,
+        severity = DefectSeverity.TEMPORARILY_ATTENDED.name,
         status = DefectStatus.RESOLVED.name
       ),
       // Older than 7D (40 days ago) — included in ALL_TIME, excluded from LAST_7_DAYS / LAST_30_DAYS
@@ -163,7 +184,7 @@ class OnlineDefectEngineTest {
         rakeCategory = RakeCategory.MEMU_3PHASE_12CAR.name,
         coachNumber = "90122",
         defectDescription = "Cab fan noisy",
-        severity = DefectSeverity.MINOR.name,
+        severity = DefectSeverity.ATTENDED.name,
         status = DefectStatus.OPEN.name
       )
     )

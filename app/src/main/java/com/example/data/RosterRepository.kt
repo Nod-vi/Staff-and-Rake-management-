@@ -13,6 +13,7 @@ import com.example.model.DefectStatus
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
+import com.example.model.DailyRakeScheduleRecord
 import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
@@ -47,6 +48,7 @@ interface RosterRepository {
   )
   suspend fun updateRoleMenuAccess(
     roleMenuAccess: Map<String, Map<String, String>>,
+    roleJobCardAccess: Map<String, Boolean> = emptyMap(),
     updatedByUid: String
   )
   fun observeAppRelease(depotId: String): Flow<AppReleaseConfig>
@@ -86,6 +88,14 @@ interface RosterRepository {
     updatedByName: String
   ): String
 
+  fun observeRakeSchedules(depotId: String): Flow<List<DailyRakeScheduleRecord>>
+  suspend fun saveDailyRakeSchedule(
+    record: DailyRakeScheduleRecord,
+    existingDocPresent: Boolean,
+    updatedByUid: String,
+    updatedByName: String
+  ): String
+
   fun observeOnlineDefects(depotId: String): Flow<List<OnlineDefectRecord>>
   suspend fun addOnlineDefect(defect: OnlineDefectRecord): String
   suspend fun updateOnlineDefect(
@@ -95,7 +105,8 @@ interface RosterRepository {
     status: DefectStatus,
     resolvedByUid: String,
     resolvedByName: String,
-    resolutionNotes: String
+    resolutionNotes: String,
+    attendedScheduleDate: String = ""
   )
   suspend fun deleteOnlineDefect(defectId: String)
 

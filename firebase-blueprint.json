@@ -236,6 +236,7 @@
         "rakesInitialized": { "type": "boolean", "description": "True once default EMU/MEMU/Vande Bharat rake formations have been seeded so deleted defaults never re-appear" },
         "rakesSchemaVersion": { "type": "integer", "description": "Schema revision for seeded coach role formations (v2 = Conv EMU MC/TC/TC and MEMU DMC/TC1/TC2/TC3)" },
         "roleMenuAccess": { "type": "object", "description": "Admin-managed per-role menu access matrix mapping role -> menu -> NONE | READ_ONLY | EDIT_WITH_APPROVAL | FULL_CONTROL" },
+        "roleJobCardAccess": { "type": "object", "description": "Admin-managed per-role boolean map controlling whether each role can add online defects to Job Card and close/reopen online defects" },
         "updatedByUid": { "type": "string", "description": "Admin UID who last changed the setting" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -388,8 +389,9 @@
         "coachPosition": { "type": "integer", "description": "1-based coach position in the rake formation" },
         "coachEndTag": { "type": "string", "description": "Optional leading/trailing end tag" },
         "defectDescription": { "type": "string", "description": "Detailed description of the online defect" },
-        "severity": { "type": "string", "enum": ["MINOR", "MAJOR", "CRITICAL"] },
-        "status": { "type": "string", "enum": ["OPEN", "RESOLVED"] },
+        "severity": { "type": "string", "enum": ["ATTENDED", "TEMPORARILY_ATTENDED", "NEED_SHED_ATTENTION"], "description": "Station attention status tag selected before saving (Green = ATTENDED, Orange = TEMPORARILY_ATTENDED, Red = NEED_SHED_ATTENTION)" },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED", "ATTENDED_IN_SHED"] },
+        "attendedScheduleDate": { "type": "string", "description": "Optional ISO date YYYY-MM-DD of the shed schedule when the remark was added to Job Card and archived under Attended in Shed" },
         "reportedByUid": { "type": "string", "description": "Firebase Auth UID of reporter" },
         "reportedByName": { "type": "string", "description": "Display name of reporter" },
         "reportedByRole": { "type": "string", "description": "Role label of reporter" },
@@ -400,6 +402,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "date", "rakeId", "rakeName", "rakeCategory", "coachNumber", "coachRole", "coachPosition", "coachEndTag", "defectDescription", "severity", "status", "reportedByUid", "reportedByName", "reportedByRole", "resolvedByUid", "resolvedByName", "resolutionNotes", "createdAt", "updatedAt"]
+    },
+    "DailyRakeScheduleRecord": {
+      "title": "DailyRakeScheduleRecord",
+      "description": "Daily depot maintenance road schedule for Road 1, Road 2, and Road 3 (12-coach shed pit standard; full complete rake support up to 24 coaches) with basic-unit-wise schedules for 3-phase EMU/MEMU/BHEL/Vande Bharat and coach-wise schedules for Conventional EMU",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Depot workspace ID (ppio_main)" },
+        "date": { "type": "string", "description": "ISO local date YYYY-MM-DD matching document ID" },
+        "roads": { "type": "object", "description": "Map of ROAD_1, ROAD_2, ROAD_3 to road maintenance schedule entries (1..24 coaches)" },
+        "remarks": { "type": "string", "description": "Optional overall maintenance day remarks" },
+        "updatedByUid": { "type": "string", "description": "UID of last editor" },
+        "updatedByName": { "type": "string", "description": "Display name of last editor" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "date", "roads", "remarks", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -474,6 +492,10 @@
     "/depots/{depotId}/onlineDefects/{defectId}": {
       "schema": { "$ref": "#/entities/OnlineDefectRecord" },
       "description": "Shared online rake & coach defect logs readable by all signed-in depot staff and logged by Station Duty Staff and Shift Incharge & above roles"
+    },
+    "/depots/{depotId}/rakeSchedules/{scheduleDate}": {
+      "schema": { "$ref": "#/entities/DailyRakeScheduleRecord" },
+      "description": "Shared daily Road 1, Road 2, Road 3 rake maintenance schedules viewable by all signed-in depot staff and editable by roles with RAKES edit or full control"
     }
   }
 }
