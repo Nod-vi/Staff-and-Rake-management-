@@ -109,7 +109,6 @@ import java.time.temporal.TemporalAdjusters
 private enum class SupervisorDashboardMode(val label: String, val tag: String) {
   OVERVIEW("Overview", "dashboard_mode_analytics"),
   PERFORMANCE("Performance", "dashboard_mode_performance"),
-  WEEKLY_GRID("Weekly Grid", "dashboard_mode_weekly_calendar"),
   RAKE_POSITION("Rake Position", "dashboard_mode_rake_position")
 }
 
@@ -153,8 +152,9 @@ fun DashboardScreen(
   rakePositions: List<RakePositionRecord> = emptyList(),
   rakeSchedules: List<DailyRakeScheduleRecord> = emptyList(),
   onlineDefects: List<OnlineDefectRecord> = emptyList(),
-  onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String) -> Unit = { _, _, _, _ -> },
+  onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String, Map<String, String>, Map<String, String>) -> Unit = { _, _, _, _, _, _ -> },
   onArchiveDefectsToJobCard: (List<OnlineDefectRecord>, LocalDate) -> Unit = { _, _ -> },
+  onReassignRakeScheduleRoads: (LocalDate, Map<com.example.model.MaintenanceRoad, com.example.model.RoadScheduleEntry>) -> Unit = { _, _ -> },
   onOpenRakesTab: () -> Unit = {},
   onOpenRakeSchedule: (() -> Unit)? = null,
   dutyNotificationsEnabled: Boolean = true,
@@ -208,6 +208,7 @@ fun DashboardScreen(
         isBusy = isBusy,
         onSelectShiftIncharge = onSelectShiftIncharge,
         onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
+        onReassignRakeScheduleRoads = onReassignRakeScheduleRoads,
         onOpenRakeSchedule = onOpenRakeSchedule,
         onOpenPermissionsTab = onOpenPermissionsTab,
         shiftHandovers = shiftHandovers,
@@ -280,7 +281,6 @@ fun DashboardScreen(
     } else {
       listOf(
         SupervisorDashboardMode.OVERVIEW,
-        SupervisorDashboardMode.WEEKLY_GRID,
         SupervisorDashboardMode.RAKE_POSITION
       )
     }
@@ -458,22 +458,6 @@ fun DashboardScreen(
         )
       }
 
-      SupervisorDashboardMode.WEEKLY_GRID -> {
-        WeeklyRosterCalendarGrid(
-          selectedDate = selectedDate,
-          staffList = staffList,
-          assignments = assignments,
-          leaves = leaves,
-          dutyLocks = dutyLocks,
-          userRole = userRole,
-          roleAccess = roleAccess,
-          isBusy = isBusy,
-          onSelectDate = onSelectDate,
-          onAutoAssignWeek = onAutoAssignWeek,
-          modifier = Modifier.weight(1f)
-        )
-      }
-
       SupervisorDashboardMode.PERFORMANCE -> {
         SupervisorPerformanceTab(
           selectedDate = selectedDate,
@@ -567,9 +551,11 @@ fun DashboardScreen(
                 onlineDefects = onlineDefects,
                 date = today,
                 canEditSchedule = roleAccess.canEditRakes,
+                canChangeRoadNumbers = com.example.model.RakeScheduleEngine.canChangeScheduleRoads(userRole),
                 canArchiveDefectsToJobCard = OnlineDefectEngine.canArchiveToJobCard(roleAccess),
                 isBusy = isBusy,
                 onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
+                onReassignScheduleRoads = onReassignRakeScheduleRoads,
                 onOpenScheduleTab = onOpenRakeSchedule
               )
             }
@@ -1080,7 +1066,7 @@ private fun RoleDashboardRakePositionShell(
   linkedStaffId: String,
   assignments: List<ShiftSlotAssignment>,
   isBusy: Boolean,
-  onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String) -> Unit,
+  onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String, Map<String, String>, Map<String, String>) -> Unit,
   primaryContent: @Composable () -> Unit
 ) {
   Column(

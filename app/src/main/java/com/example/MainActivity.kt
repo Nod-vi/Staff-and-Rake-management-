@@ -1241,6 +1241,7 @@ private fun PpioRosterShell(
                     onReverseRake = rosterViewModel::reverseRakeFormation,
                     onDeleteRake = rosterViewModel::deleteRakeFormation,
                     onSaveRakeSchedule = rosterViewModel::saveDailyRakeSchedule,
+                    onReassignRakeScheduleRoads = rosterViewModel::reassignDailyRakeScheduleRoads,
                     onNotifyMessage = rosterViewModel::postStatusMessage
                   )
                   DepotTab.DEFECTS -> {
@@ -1358,6 +1359,9 @@ private fun PpioRosterShell(
                     onlineDefects = onlineDefects,
                     onSaveRakePosition = rosterViewModel::saveRakePosition,
                     onArchiveDefectsToJobCard = rosterViewModel::archiveOnlineDefectsToJobCard,
+                    onReassignRakeScheduleRoads = { scheduleDate, updatedRoads ->
+                      rosterViewModel.reassignDailyRakeScheduleRoads(scheduleDate, updatedRoads)
+                    },
                     depotSettings = depotSettings,
                     onSelectShiftIncharge = rosterViewModel::selectActiveShiftIncharge,
                     currentActorUid = displayedActorUid,

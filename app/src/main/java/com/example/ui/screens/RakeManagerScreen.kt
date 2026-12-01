@@ -69,6 +69,7 @@ import com.example.model.MaintenanceRoad
 import com.example.model.RakeCategory
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
+import com.example.model.RakeLastMaintenanceDates
 import com.example.model.RakeScheduleEngine
 import com.example.model.RoadScheduleEntry
 import com.example.model.UserRole
@@ -84,6 +85,8 @@ import com.example.ui.theme.GlassSurfaceMid
 import com.example.ui.theme.GlassSurfaceSoft
 import com.example.ui.theme.GlassTile
 import com.example.ui.theme.RailwayCobalt
+import com.example.ui.theme.RailwayCobaltContainer
+import com.example.ui.theme.RailwayCobaltOnContainer
 import com.example.ui.theme.SafetyAmber
 import com.example.ui.theme.SafetyAmberContainer
 import com.example.ui.theme.SafetyAmberOnContainer
@@ -112,10 +115,12 @@ fun RakeManagerScreen(
   onReverseRake: (RakeFormation) -> Unit,
   onDeleteRake: (RakeFormation) -> Unit,
   onSaveRakeSchedule: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit = { _, _, _ -> },
+  onReassignRakeScheduleRoads: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String?) -> Unit = { _, _, _ -> },
   onNotifyMessage: (String) -> Unit
 ) {
   val canEdit = roleAccess.canEditRakes
   val canDelete = roleAccess.canDeleteRakes
+  val canChangeScheduleRoads = RakeScheduleEngine.canChangeScheduleRoads(userRole)
   val clipboardManager = LocalClipboardManager.current
 
   var activeSubTabName by rememberSaveable { mutableStateOf(RakeManagerSubTab.FORMATIONS.name) }
@@ -152,6 +157,12 @@ fun RakeManagerScreen(
     rakes.filter { rake ->
       (selectedCategory == null || rake.categoryEnum == selectedCategory) &&
         RakeFormationEngine.matchesQuery(rake, searchQuery)
+    }
+  }
+  val maintenanceDatesByRakeKey = remember(rakes, rakeSchedules) {
+    rakes.associate { rake ->
+      val key = rake.id.ifBlank { rake.rakeName }
+      key to RakeScheduleEngine.computeLastMaintenanceDates(rake, rakeSchedules)
     }
   }
 
@@ -255,8 +266,10 @@ fun RakeManagerScreen(
         rakes = rakes,
         rakeSchedules = rakeSchedules,
         canEdit = canEdit,
+        canChangeRoadNumbers = canChangeScheduleRoads,
         isBusy = isBusy,
         onSaveSchedule = onSaveRakeSchedule,
+        onReassignScheduleRoads = onReassignRakeScheduleRoads,
         onNotifyMessage = onNotifyMessage,
         modifier = Modifier.weight(1f)
       )
@@ -502,17 +515,21 @@ fun RakeManagerScreen(
         }
       } else {
         items(filteredRakes, key = { it.id.ifBlank { it.rakeName } }) { rake ->
+          val rakeKey = rake.id.ifBlank { rake.rakeName }
           val matchedPositions = remember(rake, searchQuery) {
             RakeFormationEngine.matchingCoachPositions(rake, searchQuery)
           }
+          val lastMaintenanceDates = maintenanceDatesByRakeKey[rakeKey]
+            ?: RakeLastMaintenanceDates()
           RakeFormationCard(
             rake = rake,
+            lastMaintenanceDates = lastMaintenanceDates,
             matchedCoachPositions = matchedPositions,
             canEdit = canEdit,
             canDelete = canDelete,
             isBusy = isBusy,
             onCopy = {
-              val summary = RakeFormationEngine.formatRakeShareText(rake)
+              val summary = RakeFormationEngine.formatRakeShareText(rake, lastMaintenanceDates)
               clipboardManager.setText(AnnotatedString(summary))
               onNotifyMessage("Copied ${rake.rakeName} formation to clipboard.")
             },
@@ -534,6 +551,7 @@ fun RakeManagerScreen(
   if (showCreateDialog && canEdit) {
     RakeEditorDialog(
       initialRake = null,
+      initialMaintenanceDates = null,
       isBusy = isBusy,
       onSave = { created, isEdit ->
         onSaveRake(created, isEdit)
@@ -544,8 +562,10 @@ fun RakeManagerScreen(
   }
 
   editingRake?.takeIf { canEdit }?.let { target ->
+    val targetKey = target.id.ifBlank { target.rakeName }
     RakeEditorDialog(
       initialRake = target,
+      initialMaintenanceDates = maintenanceDatesByRakeKey[targetKey],
       isBusy = isBusy,
       onSave = { updated, isEdit ->
         onSaveRake(updated, isEdit)
@@ -605,6 +625,7 @@ fun RakeManagerScreen(
 @Composable
 private fun RakeFormationCard(
   rake: RakeFormation,
+  lastMaintenanceDates: RakeLastMaintenanceDates,
   matchedCoachPositions: Set<Long>,
   canEdit: Boolean,
   canDelete: Boolean,
@@ -686,6 +707,12 @@ private fun RakeFormationCard(
           }
         }
       }
+
+      // Last IA, IC, and POH Maintenance Done Dates Strip
+      RakeLastMaintenanceDatesStrip(
+        rakeId = rake.id.ifBlank { rake.rakeName },
+        dates = lastMaintenanceDates
+      )
 
       // Visual Coach Composition Grid (FlowRow guarantees zero portrait truncation)
       FlowRow(
@@ -809,6 +836,125 @@ private fun RakeFormationCard(
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun RakeLastMaintenanceDatesStrip(
+  rakeId: String,
+  dates: RakeLastMaintenanceDates
+) {
+  val iaText = remember(dates.lastIaDate) {
+    RakeScheduleEngine.formatMaintenanceDate(dates.lastIaDate)
+  }
+  val icText = remember(dates.lastIcDate) {
+    RakeScheduleEngine.formatMaintenanceDate(dates.lastIcDate)
+  }
+  val pohText = remember(dates.lastPohDate) {
+    RakeScheduleEngine.formatMaintenanceDate(dates.lastPohDate)
+  }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = GlassSurfaceSoft,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)),
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("rake_last_maintenance_strip_$rakeId")
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      Text(
+        text = stringResource(R.string.rake_last_maintenance_title),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        MaintenanceDateTile(
+          label = stringResource(R.string.rake_last_ia_label),
+          formattedDate = iaText,
+          bgColor = RailwayCobaltContainer.copy(alpha = 0.55f),
+          inkColor = RailwayCobaltOnContainer,
+          borderColor = RailwayCobalt.copy(alpha = 0.45f),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("rake_last_ia_$rakeId")
+        )
+        MaintenanceDateTile(
+          label = stringResource(R.string.rake_last_ic_label),
+          formattedDate = icText,
+          bgColor = SafetyAmberContainer.copy(alpha = 0.60f),
+          inkColor = SafetyAmberOnContainer,
+          borderColor = SafetyAmber.copy(alpha = 0.45f),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("rake_last_ic_$rakeId")
+        )
+        MaintenanceDateTile(
+          label = stringResource(R.string.rake_last_poh_label),
+          formattedDate = pohText,
+          bgColor = SignalCrimsonContainer.copy(alpha = 0.55f),
+          inkColor = SignalCrimsonOnContainer,
+          borderColor = SignalCrimson.copy(alpha = 0.45f),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("rake_last_poh_$rakeId")
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun MaintenanceDateTile(
+  label: String,
+  formattedDate: String,
+  bgColor: Color,
+  inkColor: Color,
+  borderColor: Color,
+  modifier: Modifier = Modifier
+) {
+  val hasDate = formattedDate.isNotBlank()
+  Surface(
+    shape = RoundedCornerShape(10.dp),
+    color = if (hasDate) bgColor else GlassSurfaceBright,
+    border = BorderStroke(
+      1.dp,
+      if (hasDate) borderColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    ),
+    modifier = modifier
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 7.dp, vertical = 6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+      Text(
+        text = label.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.ExtraBold,
+        color = if (hasDate) inkColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1
+      )
+      Text(
+        text = if (hasDate) formattedDate else stringResource(R.string.rake_maintenance_not_recorded),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = if (hasDate) FontWeight.Bold else FontWeight.Normal,
+        color = if (hasDate) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        maxLines = 1
+      )
     }
   }
 }

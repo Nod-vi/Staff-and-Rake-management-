@@ -251,4 +251,128 @@ class RakePositionEngineTest {
       assertTrue("$role should edit other date", RakePositionEngine.canEditRakePosition(otherDate, RakePositionSession.MORNING, access, "", emptyList()))
     }
   }
+
+  @Test
+  fun cancelledAndCustomTextSelections_workAcrossMultipleEmuAndMemuTagsWithoutDeduplicationConflicts() {
+    val emu1 = rakes.first { it.categoryEnum == RakeCategory.EMU_3PHASE_12CAR }
+    val memu1 = rakes.first { it.categoryEnum == RakeCategory.MEMU_3PHASE_12CAR }
+    val customEmu = RakePositionEngine.encodeCustomText("EMU-901 Spare at SC")
+    val customMemu = RakePositionEngine.encodeCustomText("67785 Diverted via KZJ")
+
+    val raw = mapOf(
+      RakePositionTag.R1.name to RakePositionEngine.CANCELLED_VALUE,
+      RakePositionTag.R2.name to RakePositionEngine.CANCELLED_VALUE,
+      RakePositionTag.R3.name to customEmu,
+      RakePositionTag.R4.name to emu1.id,
+      RakePositionTag.TRAIN_67785.name to RakePositionEngine.CANCELLED_VALUE,
+      RakePositionTag.TRAIN_17694.name to customMemu,
+      RakePositionTag.SC_MEMU.name to memu1.id,
+      RakePositionTag.DKJ_MEMU.name to customMemu
+    )
+
+    val (cleanPositions, cleanLabels) = RakePositionEngine.sanitizeAndDeduplicate(
+      rawSelections = raw,
+      allRakes = rakes,
+      session = RakePositionSession.MORNING
+    )
+
+    // Both EMU and MEMU cancelled tags and repeated custom texts are preserved
+    assertEquals(RakePositionEngine.CANCELLED_VALUE, cleanPositions[RakePositionTag.R1.name])
+    assertEquals(RakePositionEngine.CANCELLED_VALUE, cleanPositions[RakePositionTag.R2.name])
+    assertEquals(RakePositionEngine.CANCELLED_LABEL, cleanLabels[RakePositionTag.R1.name])
+    assertEquals(RakePositionEngine.CANCELLED_LABEL, cleanLabels[RakePositionTag.R2.name])
+    assertEquals(customEmu, cleanPositions[RakePositionTag.R3.name])
+    assertEquals("EMU-901 Spare at SC", cleanLabels[RakePositionTag.R3.name])
+    assertEquals(emu1.id, cleanPositions[RakePositionTag.R4.name])
+
+    assertEquals(RakePositionEngine.CANCELLED_VALUE, cleanPositions[RakePositionTag.TRAIN_67785.name])
+    assertEquals(RakePositionEngine.CANCELLED_LABEL, cleanLabels[RakePositionTag.TRAIN_67785.name])
+    assertEquals(customMemu, cleanPositions[RakePositionTag.TRAIN_17694.name])
+    assertEquals("67785 Diverted via KZJ", cleanLabels[RakePositionTag.TRAIN_17694.name])
+    assertEquals(memu1.id, cleanPositions[RakePositionTag.SC_MEMU.name])
+    assertEquals(customMemu, cleanPositions[RakePositionTag.DKJ_MEMU.name])
+
+    // Special selections never hide real eligible rakes from other tags
+    val availableForR5 = RakePositionEngine.availableRakesForTag(RakePositionTag.R5, rakes, cleanPositions)
+    assertFalse(availableForR5.any { it.id == emu1.id })
+    assertTrue(availableForR5.isNotEmpty())
+
+    val availableForBpq = RakePositionEngine.availableRakesForTag(RakePositionTag.BPQ_MEMU, rakes, cleanPositions)
+    assertFalse(availableForBpq.any { it.id == memu1.id })
+    assertTrue(availableForBpq.isNotEmpty())
+
+    // Display labels & Share text resolve cleanly
+    val rakesById = rakes.associateBy { it.id.trim() }
+    assertEquals(
+      "CANCELLED",
+      RakePositionEngine.resolveDisplayLabel(RakePositionTag.R1, cleanPositions, cleanLabels, rakesById)
+    )
+    assertEquals(
+      "67785 Diverted via KZJ",
+      RakePositionEngine.resolveDisplayLabel(RakePositionTag.TRAIN_17694, cleanPositions, cleanLabels, rakesById)
+    )
+
+    val shareText = RakePositionEngine.formatShareText(
+      date = LocalDate.of(2026, 11, 30),
+      session = RakePositionSession.MORNING,
+      positions = cleanPositions,
+      positionLabels = cleanLabels,
+      allRakes = rakes
+    )
+    assertTrue(shareText.contains("R1   : CANCELLED"))
+    assertTrue(shareText.contains("R3   : EMU-901 Spare at SC"))
+    assertTrue(shareText.contains("67785     : CANCELLED"))
+    assertTrue(shareText.contains("17694     : 67785 Diverted via KZJ"))
+  }
+
+  @Test
+  fun sheetFormattingHelpers_resolveDutyStaffTrainNumbersAndDoubleDashRakes() {
+    val date = LocalDate.of(2026, 11, 27)
+    assertEquals("06:14.HRS", RakePositionEngine.dutyHoursLabel(RakePositionSession.MORNING))
+    assertEquals("14:22.HRS", RakePositionEngine.dutyHoursLabel(RakePositionSession.EVENING))
+
+    assertEquals(
+      "47101",
+      RakePositionEngine.effectiveTrainNumber(RakePositionTag.R1, RakePositionSession.MORNING, emptyMap())
+    )
+    assertEquals(
+      "47999",
+      RakePositionEngine.effectiveTrainNumber(
+        RakePositionTag.R1,
+        RakePositionSession.EVENING,
+        mapOf(RakePositionTag.R1.name to "47999")
+      )
+    )
+    assertEquals("188456--188457", RakePositionEngine.formatSheetRakeNumber("188456-188457"))
+    assertEquals("048210--028181--038156", RakePositionEngine.formatSheetRakeNumber("048210-028181-038156"))
+    assertEquals("CANCELLED", RakePositionEngine.formatSheetRakeNumber(RakePositionEngine.CANCELLED_VALUE))
+
+    val assignments = listOf(
+      ShiftSlotAssignment(
+        date = date.toString(),
+        shiftType = ShiftType.SHIFT_06_14.name,
+        dutyArea = DutyArea.STATION_SC.name,
+        slotIndex = 1L,
+        staffName = "K Daniel Raj"
+      ),
+      ShiftSlotAssignment(
+        date = date.toString(),
+        shiftType = ShiftType.SHIFT_06_14.name,
+        dutyArea = DutyArea.STATION_SC.name,
+        slotIndex = 0L,
+        staffName = "P Ram Kumar"
+      ),
+      ShiftSlotAssignment(
+        date = date.toString(),
+        shiftType = ShiftType.SHIFT_06_14.name,
+        dutyArea = DutyArea.SHED.name,
+        slotIndex = 0L,
+        staffName = "Shed Staff"
+      )
+    )
+    assertEquals(
+      listOf("P RAM KUMAR--(SC)", "K DANIEL RAJ--(SC)"),
+      RakePositionEngine.resolveOnDutyStaffLines(date, RakePositionSession.MORNING, assignments)
+    )
+  }
 }

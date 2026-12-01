@@ -27,11 +27,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,6 +74,8 @@ import com.example.model.CoachRole
 import com.example.model.RakeCategory
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
+import com.example.model.RakeLastMaintenanceDates
+import com.example.model.RakeScheduleEngine
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.GlassPopupSurface
 import com.example.ui.theme.GlassSurfaceSoft
@@ -76,13 +83,23 @@ import com.example.ui.theme.RailwayCobalt
 import com.example.ui.theme.SafetyAmber
 import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SignalEmerald
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 private val DIRECTION_OPTIONS = listOf("KZJ", "SC")
+
+private enum class MaintenanceDateField(val label: String) {
+  IA("Last IA"),
+  IC("Last IC"),
+  POH("Last POH")
+}
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun RakeEditorDialog(
   initialRake: RakeFormation?,
+  initialMaintenanceDates: RakeLastMaintenanceDates? = null,
   isBusy: Boolean,
   onSave: (RakeFormation, Boolean) -> Unit,
   onDismiss: () -> Unit
@@ -121,6 +138,28 @@ fun RakeEditorDialog(
   var remarks by remember(initialRake) {
     mutableStateOf(initialRake?.remarks.orEmpty())
   }
+  var lastIaDate by remember(initialRake, initialMaintenanceDates) {
+    mutableStateOf(
+      RakeScheduleEngine.normalizeIsoDate(initialRake?.lastIaDate).ifBlank {
+        RakeScheduleEngine.normalizeIsoDate(initialMaintenanceDates?.lastIaDate)
+      }
+    )
+  }
+  var lastIcDate by remember(initialRake, initialMaintenanceDates) {
+    mutableStateOf(
+      RakeScheduleEngine.normalizeIsoDate(initialRake?.lastIcDate).ifBlank {
+        RakeScheduleEngine.normalizeIsoDate(initialMaintenanceDates?.lastIcDate)
+      }
+    )
+  }
+  var lastPohDate by remember(initialRake, initialMaintenanceDates) {
+    mutableStateOf(
+      RakeScheduleEngine.normalizeIsoDate(initialRake?.lastPohDate).ifBlank {
+        RakeScheduleEngine.normalizeIsoDate(initialMaintenanceDates?.lastPohDate)
+      }
+    )
+  }
+  var pickingDateField by remember { mutableStateOf<MaintenanceDateField?>(null) }
   var coaches by remember(initialRake) {
     mutableStateOf(
       if (initialRake != null && initialRake.sortedCoaches.isNotEmpty()) {
@@ -484,6 +523,56 @@ fun RakeEditorDialog(
               .testTag("rake_editor_remarks_input")
           )
 
+          // Last IA, IC, and POH Maintenance Done Dates (Optional)
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = GlassSurfaceSoft,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Text(
+                text = stringResource(R.string.rake_editor_maintenance_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+              )
+              Text(
+                text = stringResource(R.string.rake_editor_maintenance_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+              MaintenanceDatePickerField(
+                label = stringResource(R.string.rake_last_ia_label),
+                isoDate = lastIaDate,
+                accentColor = RailwayCobalt,
+                testTag = "rake_editor_last_ia_btn",
+                onPick = { pickingDateField = MaintenanceDateField.IA },
+                onClear = { lastIaDate = "" }
+              )
+              MaintenanceDatePickerField(
+                label = stringResource(R.string.rake_last_ic_label),
+                isoDate = lastIcDate,
+                accentColor = SafetyAmber,
+                testTag = "rake_editor_last_ic_btn",
+                onPick = { pickingDateField = MaintenanceDateField.IC },
+                onClear = { lastIcDate = "" }
+              )
+              MaintenanceDatePickerField(
+                label = stringResource(R.string.rake_last_poh_label),
+                isoDate = lastPohDate,
+                accentColor = SignalCrimson,
+                testTag = "rake_editor_last_poh_btn",
+                onPick = { pickingDateField = MaintenanceDateField.POH },
+                onClear = { lastPohDate = "" }
+              )
+            }
+          }
+
           HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
           // Coaches Section Header
@@ -647,7 +736,10 @@ fun RakeEditorDialog(
                 finishEnd = finishEnd.trim(),
                 remarks = remarks.trim(),
                 sortOrder = initialRake?.sortOrder ?: 0L,
-                coaches = RakeFormationEngine.reindexCoaches(coaches)
+                coaches = RakeFormationEngine.reindexCoaches(coaches),
+                lastIaDate = RakeScheduleEngine.normalizeIsoDate(lastIaDate),
+                lastIcDate = RakeScheduleEngine.normalizeIsoDate(lastIcDate),
+                lastPohDate = RakeScheduleEngine.normalizeIsoDate(lastPohDate)
               )
               onSave(saved, isEdit)
             },
@@ -660,6 +752,116 @@ fun RakeEditorDialog(
           }
         }
       }
+      }
+    }
+  }
+
+  pickingDateField?.let { field ->
+    val currentIso = when (field) {
+      MaintenanceDateField.IA -> lastIaDate
+      MaintenanceDateField.IC -> lastIcDate
+      MaintenanceDateField.POH -> lastPohDate
+    }
+    val initialDate = runCatching { LocalDate.parse(currentIso) }.getOrElse { LocalDate.now() }
+    val initialMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+    DatePickerDialog(
+      onDismissRequest = { pickingDateField = null },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            datePickerState.selectedDateMillis?.let { millis ->
+              val pickedIso = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
+              when (field) {
+                MaintenanceDateField.IA -> lastIaDate = pickedIso
+                MaintenanceDateField.IC -> lastIcDate = pickedIso
+                MaintenanceDateField.POH -> lastPohDate = pickedIso
+              }
+            }
+            pickingDateField = null
+          },
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("OK", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { pickingDateField = null },
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("Cancel")
+        }
+      }
+    ) {
+      DatePicker(state = datePickerState)
+    }
+  }
+}
+
+@Composable
+private fun MaintenanceDatePickerField(
+  label: String,
+  isoDate: String,
+  accentColor: androidx.compose.ui.graphics.Color,
+  testTag: String,
+  onPick: () -> Unit,
+  onClear: () -> Unit
+) {
+  val displayText = remember(isoDate) { RakeScheduleEngine.formatMaintenanceDate(isoDate) }
+  val hasDate = displayText.isNotBlank()
+  Surface(
+    shape = RoundedCornerShape(12.dp),
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(
+      1.dp,
+      if (hasDate) accentColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+    ),
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 48.dp)
+      .clickable(onClick = onPick)
+      .testTag(testTag)
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Icon(
+        imageVector = Icons.Default.CalendarMonth,
+        contentDescription = null,
+        tint = if (hasDate) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp)
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Bold,
+          color = if (hasDate) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+          text = if (hasDate) displayText else stringResource(R.string.rake_editor_select_date_placeholder),
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = if (hasDate) FontWeight.SemiBold else FontWeight.Normal,
+          color = if (hasDate) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+      if (hasDate) {
+        IconButton(
+          onClick = onClear,
+          modifier = Modifier.size(48.dp)
+        ) {
+          Icon(
+            imageVector = Icons.Default.Clear,
+            contentDescription = stringResource(R.string.rake_editor_clear_date_cd, label),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+          )
+        }
       }
     }
   }

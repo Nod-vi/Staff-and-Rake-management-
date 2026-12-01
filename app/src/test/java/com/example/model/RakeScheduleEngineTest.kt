@@ -21,23 +21,57 @@ class RakeScheduleEngineTest {
   }
 
   @Test
-  fun scheduleOptionsMatchCategory_emuMemuTripIaIc_vbWeeklyMonthlyQuarterly() {
-    val emuMemuExpected = listOf(RakeScheduleType.TRIP, RakeScheduleType.IA, RakeScheduleType.IC)
+  fun scheduleOptionsMatchCategory_includesApohAndSpecialAttention() {
+    val emuMemuExpected = listOf(
+      RakeScheduleType.TRIP,
+      RakeScheduleType.IA,
+      RakeScheduleType.IC,
+      RakeScheduleType.IC2,
+      RakeScheduleType.POH,
+      RakeScheduleType.APOH,
+      RakeScheduleType.SPECIAL_ATTENTION
+    )
     assertEquals(emuMemuExpected, RakeScheduleEngine.scheduleOptionsFor(RakeCategory.EMU_3PHASE_12CAR))
     assertEquals(emuMemuExpected, RakeScheduleEngine.scheduleOptionsFor(RakeCategory.EMU_CONV_9CAR))
     assertEquals(emuMemuExpected, RakeScheduleEngine.scheduleOptionsFor(RakeCategory.MEMU_3PHASE_12CAR))
     assertEquals(emuMemuExpected, RakeScheduleEngine.scheduleOptionsFor(RakeCategory.MEMU_BHEL))
     assertEquals(emuMemuExpected, RakeScheduleEngine.scheduleOptionsFor(RakeCategory.SPARE_UNIT))
 
+    val vbOptions = RakeScheduleEngine.scheduleOptionsFor(RakeCategory.VANDE_BHARAT)
     assertEquals(
       listOf(
-        RakeScheduleType.TRIP,
         RakeScheduleType.WEEKLY,
         RakeScheduleType.MONTHLY,
-        RakeScheduleType.QUARTERLY
+        RakeScheduleType.QUARTERLY,
+        RakeScheduleType.POH
       ),
-      RakeScheduleEngine.scheduleOptionsFor(RakeCategory.VANDE_BHARAT)
+      vbOptions
     )
+    assertFalse(RakeScheduleType.TRIP in vbOptions)
+    assertFalse(RakeScheduleType.APOH in vbOptions)
+    assertFalse(RakeScheduleType.SPECIAL_ATTENTION in vbOptions)
+
+    assertEquals("IA", RakeScheduleType.IA.boardLabel)
+    assertEquals("IA", RakeScheduleType.IA.code)
+    assertEquals("IC", RakeScheduleType.IC.boardLabel)
+    assertEquals("IC", RakeScheduleType.IC.code)
+    assertEquals("IC₂", RakeScheduleType.IC2.boardLabel)
+    assertEquals("IC₂", RakeScheduleType.IC2.code)
+    assertEquals("POH", RakeScheduleType.POH.boardLabel)
+    assertEquals("POH", RakeScheduleType.POH.code)
+    assertEquals("A/POH", RakeScheduleType.APOH.boardLabel)
+    assertEquals("A/POH", RakeScheduleType.APOH.code)
+    assertEquals("Special attention", RakeScheduleType.SPECIAL_ATTENTION.boardLabel)
+    assertEquals("Special attention", RakeScheduleType.SPECIAL_ATTENTION.code)
+    assertEquals(RakeScheduleType.IA, RakeScheduleType.fromRaw("Ia"))
+    assertEquals(RakeScheduleType.IC, RakeScheduleType.fromRaw("Ic"))
+    assertEquals(RakeScheduleType.IC2, RakeScheduleType.fromRaw("IC2"))
+    assertEquals(RakeScheduleType.IC2, RakeScheduleType.fromRaw("IC₂"))
+    assertEquals(RakeScheduleType.POH, RakeScheduleType.fromRaw("poh"))
+    assertEquals(RakeScheduleType.APOH, RakeScheduleType.fromRaw("A/POH"))
+    assertEquals(RakeScheduleType.APOH, RakeScheduleType.fromRaw("apoh"))
+    assertEquals(RakeScheduleType.SPECIAL_ATTENTION, RakeScheduleType.fromRaw("Special attention"))
+    assertEquals(RakeScheduleType.SPECIAL_ATTENTION, RakeScheduleType.fromRaw("SPECIAL_ATTENTION"))
   }
 
   @Test
@@ -153,7 +187,7 @@ class RakeScheduleEngineTest {
       MaintenanceRoad.ROAD_1 to RakeScheduleEngine.createEntryForRake(
         road = MaintenanceRoad.ROAD_1,
         rake = vb16,
-        existingSchedules = mapOf("U_1" to "QUARTERLY", "U_2" to "WEEKLY", "U_3" to "MONTHLY", "U_4" to "IA")
+        existingSchedules = mapOf("U_1" to "QUARTERLY", "U_2" to "WEEKLY", "U_3" to "MONTHLY", "U_4" to "TRIP")
       ),
       // Duplicate rake on Road 2 must be stripped
       MaintenanceRoad.ROAD_2 to RakeScheduleEngine.createEntryForRake(
@@ -163,18 +197,22 @@ class RakeScheduleEngineTest {
       MaintenanceRoad.ROAD_3 to RakeScheduleEngine.createEntryForRake(
         road = MaintenanceRoad.ROAD_3,
         rake = convEmu,
-        existingSchedules = mapOf("C_1" to "Ia", "C_2" to "Trip", "C_9" to "Ic", "C_3" to "WEEKLY")
+        existingSchedules = mapOf("C_1" to "Ia", "C_2" to "Trip", "C_8" to "IC2", "C_9" to "Ic", "C_3" to "WEEKLY")
       )
     )
 
     val cleaned = RakeScheduleEngine.sanitizeAndDeduplicate(rawRoads, listOf(emu3p, convEmu, vb16))
     assertEquals(setOf("ROAD_1", "ROAD_3"), cleaned.keys)
+    // U_4 TRIP on Vande Bharat must be stripped
     assertEquals(
       mapOf("U_1" to "QUARTERLY", "U_2" to "WEEKLY", "U_3" to "MONTHLY"),
       cleaned["ROAD_1"]?.itemSchedules
     )
     assertEquals(ScheduleGranularity.BASIC_UNIT_WISE.name, cleaned["ROAD_1"]?.granularity)
-    assertEquals(mapOf("C_1" to "IA", "C_2" to "TRIP", "C_9" to "IC"), cleaned["ROAD_3"]?.itemSchedules)
+    assertEquals(
+      mapOf("C_1" to "IA", "C_2" to "TRIP", "C_8" to "IC2", "C_9" to "IC"),
+      cleaned["ROAD_3"]?.itemSchedules
+    )
     assertEquals(ScheduleGranularity.COACH_WISE.name, cleaned["ROAD_3"]?.granularity)
 
     val shareText = RakeScheduleEngine.formatShareText(
@@ -194,7 +232,212 @@ class RakeScheduleEngineTest {
     assertTrue(shareText.contains("⇒  Weekly"))
     assertTrue(shareText.contains("⇒  Monthly"))
     assertTrue(shareText.contains("⇒  Trip"))
-    assertTrue(shareText.contains("⇒  Ia"))
-    assertTrue(shareText.contains("⇒  Ic"))
+    assertTrue(shareText.contains("⇒  IA"))
+    assertTrue(shareText.contains("⇒  IC"))
+    assertTrue(shareText.contains("⇒  IC₂"))
+  }
+
+  @Test
+  fun computeLastMaintenanceDates_mergesStoredRakeDatesWithDailyScheduleHistory() {
+    val baseRake = DefaultRakeFormations.all.first { it.categoryEnum == RakeCategory.EMU_3PHASE_12CAR }.copy(
+      lastIaDate = "2026-10-10",
+      lastIcDate = "2026-11-28",
+      lastPohDate = "2025-08-15"
+    )
+
+    val schedules = listOf(
+      DailyRakeScheduleRecord(
+        id = "2026-11-12",
+        date = "2026-11-12",
+        roads = mapOf(
+          "ROAD_1" to RoadScheduleEntry(
+            road = "ROAD_1",
+            rakeId = baseRake.id,
+            rakeName = baseRake.rakeName,
+            rakeCategory = baseRake.category,
+            coachCount = baseRake.carCount.toLong(),
+            granularity = ScheduleGranularity.BASIC_UNIT_WISE.name,
+            itemSchedules = mapOf("U_1" to "Ia", "U_2" to "TRIP")
+          )
+        )
+      ),
+      DailyRakeScheduleRecord(
+        id = "2026-11-20",
+        date = "2026-11-20",
+        roads = mapOf(
+          "ROAD_2" to RoadScheduleEntry(
+            road = "ROAD_2",
+            rakeId = "",
+            rakeName = baseRake.rakeName,
+            rakeCategory = baseRake.category,
+            coachCount = baseRake.carCount.toLong(),
+            granularity = ScheduleGranularity.BASIC_UNIT_WISE.name,
+            itemSchedules = mapOf("U_1" to "IC", "U_3" to "POH")
+          )
+        )
+      ),
+      DailyRakeScheduleRecord(
+        id = "2026-11-29",
+        date = "2026-11-29",
+        roads = mapOf(
+          "ROAD_1" to RoadScheduleEntry(
+            road = "ROAD_1",
+            rakeId = baseRake.id,
+            rakeName = baseRake.rakeName,
+            rakeCategory = baseRake.category,
+            coachCount = baseRake.carCount.toLong(),
+            granularity = ScheduleGranularity.BASIC_UNIT_WISE.name,
+            itemSchedules = mapOf("U_1" to "IA")
+          )
+        )
+      )
+    )
+
+    val merged = RakeScheduleEngine.computeLastMaintenanceDates(baseRake, schedules)
+    // Latest IA comes from 2026-11-29 schedule (newer than 2026-10-10 & 2026-11-12)
+    assertEquals("2026-11-29", merged.lastIaDate)
+    // Latest IC stays 2026-11-28 from stored rake field (newer than 2026-11-20 schedule)
+    assertEquals("2026-11-28", merged.lastIcDate)
+    // Latest POH comes from 2026-11-20 schedule (newer than 2025-08-15 stored field)
+    assertEquals("2026-11-20", merged.lastPohDate)
+
+    assertEquals("29 Nov 2026", RakeScheduleEngine.formatMaintenanceDate(merged.lastIaDate))
+    assertEquals("", RakeScheduleEngine.normalizeIsoDate("29-11-2026"))
+
+    val shareText = RakeFormationEngine.formatRakeShareText(baseRake, merged)
+    assertTrue(shareText.contains("Last Done — IA: 29 Nov 2026 | IC: 28 Nov 2026 | POH: 20 Nov 2026"))
+  }
+
+  @Test
+  fun computeLastMaintenanceDates_countsIc2ScheduleAsLastIcDate() {
+    val memu = DefaultRakeFormations.all.first { it.categoryEnum == RakeCategory.MEMU_3PHASE_12CAR }.copy(
+      lastIcDate = "2026-10-01"
+    )
+    val schedule = DailyRakeScheduleRecord(
+      id = "2026-11-30",
+      date = "2026-11-30",
+      roads = mapOf(
+        "ROAD_2" to RoadScheduleEntry(
+          road = "ROAD_2",
+          rakeId = memu.id,
+          rakeName = memu.rakeName,
+          rakeCategory = memu.category,
+          coachCount = memu.carCount.toLong(),
+          granularity = ScheduleGranularity.BASIC_UNIT_WISE.name,
+          itemSchedules = mapOf("U_1" to "IC2", "U_2" to "TRIP")
+        )
+      )
+    )
+    val merged = RakeScheduleEngine.computeLastMaintenanceDates(memu, listOf(schedule))
+    assertEquals("2026-11-30", merged.lastIcDate)
+  }
+
+  @Test
+  fun moveOrSwapRoad_preservesSchedulesAndUpdatesRoadKeys_andRoleAccessRestrictedToSiSseAdmin() {
+    assertTrue(RakeScheduleEngine.canChangeScheduleRoads(UserRole.SHIFT_INCHARGE))
+    assertTrue(RakeScheduleEngine.canChangeScheduleRoads(UserRole.SSE))
+    assertTrue(RakeScheduleEngine.canChangeScheduleRoads(UserRole.ADMIN))
+    assertFalse(RakeScheduleEngine.canChangeScheduleRoads(UserRole.SUPERVISOR))
+    assertFalse(RakeScheduleEngine.canChangeScheduleRoads(UserRole.JE))
+    assertFalse(RakeScheduleEngine.canChangeScheduleRoads(UserRole.STOREMATE))
+    assertFalse(RakeScheduleEngine.canChangeScheduleRoads(UserRole.TECHNICIAN))
+
+    val emu3p = DefaultRakeFormations.all.first { it.categoryEnum == RakeCategory.EMU_3PHASE_12CAR }
+    val convEmu = DefaultRakeFormations.all.first { it.categoryEnum == RakeCategory.EMU_CONV_9CAR }
+
+    val r1Entry = RakeScheduleEngine.createEntryForRake(
+      road = MaintenanceRoad.ROAD_1,
+      rake = emu3p,
+      existingSchedules = mapOf("U_1" to "IA", "U_2" to "IC2"),
+      remarks = "Pit 1 pantograph check"
+    )
+    val r2Entry = RakeScheduleEngine.createEntryForRake(
+      road = MaintenanceRoad.ROAD_2,
+      rake = convEmu,
+      existingSchedules = mapOf("C_1" to "IC", "C_2" to "TRIP"),
+      remarks = "Brake inspection"
+    )
+    val initial = mapOf(
+      MaintenanceRoad.ROAD_1 to r1Entry,
+      MaintenanceRoad.ROAD_2 to r2Entry
+    )
+
+    // Swap Road 1 <-> Road 2
+    val swapped = RakeScheduleEngine.moveOrSwapRoad(initial, MaintenanceRoad.ROAD_1, MaintenanceRoad.ROAD_2)
+    assertEquals(convEmu.id, swapped[MaintenanceRoad.ROAD_1]?.rakeId)
+    assertEquals("ROAD_1", swapped[MaintenanceRoad.ROAD_1]?.road)
+    assertEquals(mapOf("C_1" to "IC", "C_2" to "TRIP"), swapped[MaintenanceRoad.ROAD_1]?.itemSchedules)
+    assertEquals("Brake inspection", swapped[MaintenanceRoad.ROAD_1]?.remarks)
+
+    assertEquals(emu3p.id, swapped[MaintenanceRoad.ROAD_2]?.rakeId)
+    assertEquals("ROAD_2", swapped[MaintenanceRoad.ROAD_2]?.road)
+    assertEquals(mapOf("U_1" to "IA", "U_2" to "IC2"), swapped[MaintenanceRoad.ROAD_2]?.itemSchedules)
+    assertEquals("Pit 1 pantograph check", swapped[MaintenanceRoad.ROAD_2]?.remarks)
+
+    // Move Road 2 -> open Road 3
+    val movedToOpen = RakeScheduleEngine.moveOrSwapRoad(swapped, MaintenanceRoad.ROAD_2, MaintenanceRoad.ROAD_3)
+    assertEquals(null, movedToOpen[MaintenanceRoad.ROAD_2])
+    assertEquals(emu3p.id, movedToOpen[MaintenanceRoad.ROAD_3]?.rakeId)
+    assertEquals("ROAD_3", movedToOpen[MaintenanceRoad.ROAD_3]?.road)
+    assertEquals(mapOf("U_1" to "IA", "U_2" to "IC2"), movedToOpen[MaintenanceRoad.ROAD_3]?.itemSchedules)
+  }
+
+  @Test
+  fun tomorrowSchedulesSheet_omitsRoadLabels_preservesDirectionsPitNotesAndNewScheduleTypes() {
+    val memu = DefaultRakeFormations.all.first { it.categoryEnum == RakeCategory.MEMU_3PHASE_12CAR }
+    val convEmu = DefaultRakeFormations.all.first { it.categoryEnum == RakeCategory.EMU_CONV_9CAR }
+
+    val roads = mapOf(
+      MaintenanceRoad.ROAD_1 to RakeScheduleEngine.createEntryForRake(
+        road = MaintenanceRoad.ROAD_1,
+        rake = memu,
+        existingSchedules = mapOf("U_1" to "APOH", "U_2" to "SPECIAL_ATTENTION", "U_3" to "TRIP"),
+        startEnd = "KZJ",
+        finishEnd = "SC"
+      ),
+      MaintenanceRoad.ROAD_2 to RakeScheduleEngine.createEntryForRake(
+        road = MaintenanceRoad.ROAD_2,
+        rake = convEmu,
+        existingSchedules = mapOf("C_1" to "SPECIAL_ATTENTION"),
+        startEnd = "SC",
+        finishEnd = "KZJ"
+      )
+    )
+
+    val sanitized = RakeScheduleEngine.sanitizeAndDeduplicate(roads, listOf(memu, convEmu))
+    assertEquals("KZJ", sanitized["ROAD_1"]?.startEnd)
+    assertEquals("SC", sanitized["ROAD_1"]?.finishEnd)
+    assertEquals("APOH", sanitized["ROAD_1"]?.itemSchedules?.get("U_1"))
+    assertEquals("SPECIAL_ATTENTION", sanitized["ROAD_1"]?.itemSchedules?.get("U_2"))
+
+    val sheet = com.example.share.RakeScheduleExporter.buildSheetData(
+      date = LocalDate.of(2026, 12, 2),
+      roads = roads,
+      allRakes = listOf(memu, convEmu),
+      dayRemarks = "Check SC end coupler",
+      unitPitNotes = mapOf("ROAD_1:U_2" to "2nd Half in pit")
+    )
+    assertEquals("Tomorrow's Schedules", sheet.bannerTitle)
+    assertEquals("02/12/26", sheet.dateText)
+    assertTrue(sheet.headingText.startsWith("Tomorrow's Schedules"))
+    assertTrue(sheet.headingText.contains("02/12/26"))
+    assertEquals(2, sheet.sections.size)
+    assertEquals("3Ph MEMU 12 Car", sheet.sections[0].headerTitle)
+    assertEquals("KZJ ⇄ SC", sheet.sections[0].directionSummary)
+    assertTrue(sheet.sections[0].blocks[0].expression.contains("-"))
+    assertFalse(sheet.sections[0].blocks[0].expression.contains("+"))
+    assertEquals("2nd Half in pit", sheet.sections[0].blocks[1].pitNote)
+    assertEquals("SC ⇄ KZJ", sheet.sections[1].directionSummary)
+    assertEquals("(KZJ End)", com.example.share.RakeScheduleExporter.formatEndTagDisplay("KZJ"))
+    assertEquals("(SC End)", com.example.share.RakeScheduleExporter.formatEndTagDisplay("SC"))
+
+    val summary = com.example.share.RakeScheduleExporter.buildPlainTextSummary(sheet)
+    assertTrue(summary.contains("Tomorrow's Schedules"))
+    assertTrue(summary.contains("KZJ ⇄ SC"))
+    assertTrue(summary.contains("A/POH"))
+    assertTrue(summary.contains("Special attention"))
+    assertTrue(summary.contains("(2nd Half in pit)"))
+    assertFalse(summary.contains("Road 1"))
+    assertFalse(summary.contains("Road 2"))
   }
 }

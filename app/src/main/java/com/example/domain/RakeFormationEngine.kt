@@ -4,6 +4,8 @@ import com.example.model.CoachRole
 import com.example.model.RakeCategory
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
+import com.example.model.RakeLastMaintenanceDates
+import com.example.model.RakeScheduleEngine
 
 /**
  * Pure domain logic for Rake Manager: standard formation templates,
@@ -298,7 +300,10 @@ object RakeFormationEngine {
     )
   }
 
-  fun formatRakeShareText(rake: RakeFormation): String = buildString {
+  fun formatRakeShareText(
+    rake: RakeFormation,
+    lastMaintenanceDates: RakeLastMaintenanceDates? = null
+  ): String = buildString {
     append(rake.rakeName)
     append(" [").append(rake.categoryEnum.label)
     if (rake.make.isNotBlank()) append(" · ").append(rake.make)
@@ -308,6 +313,17 @@ object RakeFormationEngine {
     if (rake.directionLabel.isNotBlank()) {
       append("\nDirection: ").append(rake.directionLabel)
     }
+    val resolvedDates = lastMaintenanceDates ?: RakeLastMaintenanceDates(
+      lastIaDate = RakeScheduleEngine.normalizeIsoDate(rake.lastIaDate),
+      lastIcDate = RakeScheduleEngine.normalizeIsoDate(rake.lastIcDate),
+      lastPohDate = RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate)
+    )
+    val iaLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastIaDate).ifBlank { "Not recorded" }
+    val icLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastIcDate).ifBlank { "Not recorded" }
+    val pohLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastPohDate).ifBlank { "Not recorded" }
+    append("\nLast Done — IA: ").append(iaLabel)
+      .append(" | IC: ").append(icLabel)
+      .append(" | POH: ").append(pohLabel)
     append("\nFormation: ")
     append(
       rake.sortedCoaches.joinToString(" - ") { coach ->

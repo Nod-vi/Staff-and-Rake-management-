@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,6 +70,15 @@ import com.example.ui.theme.SignalCrimsonOnContainer
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
+import com.example.ui.theme.SignalIndigo
+import com.example.ui.theme.SignalIndigoContainer
+import com.example.ui.theme.SignalIndigoOnContainer
+import com.example.ui.theme.SignalOrange
+import com.example.ui.theme.SignalOrangeContainer
+import com.example.ui.theme.SignalOrangeOnContainer
+import com.example.ui.theme.SignalRose
+import com.example.ui.theme.SignalRoseContainer
+import com.example.ui.theme.SignalRoseOnContainer
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -91,6 +102,26 @@ internal fun rakeScheduleTypeColors(type: RakeScheduleType): Triple<Color, Color
     SafetyAmberContainer.copy(alpha = 0.90f),
     SafetyAmberOnContainer,
     SafetyAmber
+  )
+  RakeScheduleType.IC2 -> Triple(
+    SignalOrangeContainer.copy(alpha = 0.90f),
+    SignalOrangeOnContainer,
+    SignalOrange
+  )
+  RakeScheduleType.POH -> Triple(
+    SignalCrimsonContainer.copy(alpha = 0.88f),
+    SignalCrimsonOnContainer,
+    SignalCrimson
+  )
+  RakeScheduleType.APOH -> Triple(
+    SignalIndigoContainer.copy(alpha = 0.90f),
+    SignalIndigoOnContainer,
+    SignalIndigo
+  )
+  RakeScheduleType.SPECIAL_ATTENTION -> Triple(
+    SignalRoseContainer.copy(alpha = 0.90f),
+    SignalRoseOnContainer,
+    SignalRose
   )
   RakeScheduleType.WEEKLY -> Triple(
     RailwayCobaltContainer.copy(alpha = 0.88f),
@@ -126,9 +157,11 @@ fun DashboardTodayScheduleCard(
   onlineDefects: List<OnlineDefectRecord> = emptyList(),
   date: LocalDate = LocalDate.now(),
   canEditSchedule: Boolean = false,
+  canChangeRoadNumbers: Boolean = false,
   canArchiveDefectsToJobCard: Boolean = false,
   isBusy: Boolean = false,
   onArchiveDefectsToJobCard: (List<OnlineDefectRecord>, LocalDate) -> Unit = { _, _ -> },
+  onReassignScheduleRoads: ((LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>) -> Unit)? = null,
   onOpenScheduleTab: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
@@ -157,6 +190,7 @@ fun DashboardTodayScheduleCard(
   }
 
   var inspectingRakeTarget by remember { mutableStateOf<ScheduledRakeDialogTarget?>(null) }
+  var showChangeRoadsDialog by remember { mutableStateOf(false) }
 
   if (savedRoads.isNotEmpty()) {
     TodayScheduleWhiteboardCard(
@@ -167,6 +201,16 @@ fun DashboardTodayScheduleCard(
       onlineDefects = onlineDefects,
       onClickScheduledRake = { target -> inspectingRakeTarget = target },
       footerUpdatedText = updatedFooter,
+      secondaryActionLabel = if (canChangeRoadNumbers && onReassignScheduleRoads != null) {
+        "Change Roads"
+      } else {
+        null
+      },
+      onSecondaryActionClick = if (canChangeRoadNumbers && onReassignScheduleRoads != null) {
+        { showChangeRoadsDialog = true }
+      } else {
+        null
+      },
       actionLabel = when {
         onOpenScheduleTab == null -> null
         canEditSchedule -> "Edit Schedule"
@@ -231,6 +275,20 @@ fun DashboardTodayScheduleCard(
       isBusy = isBusy,
       onArchiveSelectedToJobCard = onArchiveDefectsToJobCard,
       onDismiss = { inspectingRakeTarget = null }
+    )
+  }
+
+  if (showChangeRoadsDialog && canChangeRoadNumbers && onReassignScheduleRoads != null && savedRoads.isNotEmpty()) {
+    ChangeScheduleRoadsDialog(
+      date = date,
+      initialRoads = savedRoads,
+      rakesById = rakesById,
+      isBusy = isBusy,
+      onSaveRoads = { updatedRoads ->
+        onReassignScheduleRoads(date, updatedRoads)
+        showChangeRoadsDialog = false
+      },
+      onDismiss = { showChangeRoadsDialog = false }
     )
   }
 }
@@ -321,6 +379,8 @@ internal fun TodayScheduleWhiteboardCard(
   onlineDefects: List<OnlineDefectRecord> = emptyList(),
   onClickScheduledRake: ((ScheduledRakeDialogTarget) -> Unit)? = null,
   footerUpdatedText: String? = null,
+  secondaryActionLabel: String? = null,
+  onSecondaryActionClick: (() -> Unit)? = null,
   actionLabel: String? = null,
   onActionClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier
@@ -523,7 +583,10 @@ internal fun TodayScheduleWhiteboardCard(
               }
             }
 
-            // Line 2: Complete Rake Name + Car Count + Granularity (never squeezed)
+            // Line 2: Complete Rake Name + Car Count + Granularity + Direction (never squeezed)
+            val resolvedDir = remember(entry.startEnd, entry.finishEnd, liveRake?.startEnd, liveRake?.finishEnd) {
+              entry.directionLabel.ifBlank { liveRake?.directionLabel.orEmpty() }
+            }
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
@@ -545,6 +608,14 @@ internal fun TodayScheduleWhiteboardCard(
                 maxLines = 1,
                 softWrap = false
               )
+              if (resolvedDir.isNotBlank()) {
+                GlassPillBadge(
+                  text = resolvedDir,
+                  tintColor = DepotTealContainer.copy(alpha = 0.72f),
+                  textColor = DepotTealOnContainer,
+                  borderColor = DepotTeal
+                )
+              }
             }
 
             // Line 3: Whiteboard Coach-Chain Units / Coaches with Underline + Centered Schedule Below
@@ -586,9 +657,12 @@ internal fun TodayScheduleWhiteboardCard(
         }
       }
 
-      if (openRoads.isNotEmpty() || dayRemarks.isNotBlank() || !footerUpdatedText.isNullOrBlank() || (actionLabel != null && onActionClick != null)) {
+      if (openRoads.isNotEmpty() || dayRemarks.isNotBlank() || !footerUpdatedText.isNullOrBlank() ||
+        (secondaryActionLabel != null && onSecondaryActionClick != null) ||
+        (actionLabel != null && onActionClick != null)
+      ) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           if (openRoads.isNotEmpty()) {
             Text(
               text = "Open Roads: ${openRoads.joinToString(", ") { "${it.shortLabel} (${it.label})" }}",
@@ -604,20 +678,45 @@ internal fun TodayScheduleWhiteboardCard(
               color = MaterialTheme.colorScheme.onSurface
             )
           }
-          if (!footerUpdatedText.isNullOrBlank() || (actionLabel != null && onActionClick != null)) {
-            Row(
+          if (!footerUpdatedText.isNullOrBlank()) {
+            Text(
+              text = footerUpdatedText,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+          if ((secondaryActionLabel != null && onSecondaryActionClick != null) ||
+            (actionLabel != null && onActionClick != null)
+          ) {
+            FlowRow(
               modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween
+              horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+              verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-              Text(
-                text = footerUpdatedText.orEmpty(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
+              if (secondaryActionLabel != null && onSecondaryActionClick != null) {
+                OutlinedButton(
+                  onClick = onSecondaryActionClick,
+                  shape = RoundedCornerShape(12.dp),
+                  border = BorderStroke(1.dp, DepotTeal.copy(alpha = 0.65f)),
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("dashboard_today_schedule_change_roads_btn")
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.SwapHoriz,
+                    contentDescription = null,
+                    tint = DepotTeal,
+                    modifier = Modifier.size(18.dp)
+                  )
+                  Text(
+                    text = " $secondaryActionLabel",
+                    fontWeight = FontWeight.Bold,
+                    color = DepotTeal
+                  )
+                }
+              }
               if (actionLabel != null && onActionClick != null) {
                 TextButton(
                   onClick = onActionClick,

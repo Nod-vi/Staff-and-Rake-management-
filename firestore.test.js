@@ -2976,14 +2976,21 @@ test("Daily rakeSchedules enforces 3 roads, 12-coach capacity, Basic-Unit vs Coa
   await assertSucceeds(techDepot.collection("rakeSchedules").get());
   await assertSucceeds(techDepot.collection("rakeSchedules").doc(scheduleDate).get());
 
-  // Supervisor CAN update schedule roads and remarks
+  // Supervisor CAN update schedule roads, directions (SC/KZJ), and A/POH + Special attention types
   await assertSucceeds(
     supDepot.collection("rakeSchedules").doc(scheduleDate).update({
       roads: {
         ...validPayload.roads,
+        ROAD_1: {
+          ...validPayload.roads.ROAD_1,
+          itemSchedules: { U_1: "APOH", U_2: "SPECIAL_ATTENTION", U_3: "IC", U_4: "TRIP" },
+          startEnd: "KZJ",
+          finishEnd: "SC",
+        },
         ROAD_2: {
           ...validPayload.roads.ROAD_2,
           itemSchedules: { C_1: "IC", C_2: "IA", C_9: "TRIP" },
+          startEnd: "SC",
         },
       },
       remarks: "Updated Road 2 Conv EMU schedule",
@@ -3448,6 +3455,196 @@ test("Admin Roles Manager toggle controls Shift Handover & SSE Shunting Instruct
   // Cleanup
   await assertSucceeds(adminDepot.collection("shiftHandovers").doc("ho_enabled").delete());
   await assertSucceeds(adminDepot.collection("shuntingInstructions").doc("shunt_enabled").delete());
+});
+
+test("RakeFormation validates optional lastIaDate, lastIcDate, and lastPohDate ISO dates on create and update", async () => {
+  await seedSharedDepotBase();
+  const siDepot = shiftInchargeContext().firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  const rakeDoc = siDepot.collection("rakes").doc("rake_maint_dates_1");
+  const validRake = {
+    userId: DEPOT_ID,
+    rakeName: "188401-188402",
+    category: "EMU_3PHASE_12CAR",
+    make: "MEDHA",
+    tcasFitted: true,
+    startEnd: "HYB",
+    finishEnd: "LPI",
+    remarks: "Maintenance history tracked",
+    sortOrder: 10,
+    coaches: [
+      { position: 1, coachNumber: "188401", coachType: "DTC", altNumber: "", endTag: "HYB" },
+      { position: 2, coachNumber: "188402", coachType: "MC", altNumber: "", endTag: "" },
+    ],
+    lastIaDate: "2026-11-29",
+    lastIcDate: "2026-10-15",
+    lastPohDate: "2025-07-20",
+    updatedByUid: SHIFT_INCHARGE_UID,
+    updatedByName: "Shift Incharge",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  };
+
+  // ShiftIncharge can create rake with valid ISO maintenance dates
+  await assertSucceeds(rakeDoc.set(validRake));
+
+  // Technician can read rake including maintenance dates
+  await assertSucceeds(techDepot.collection("rakes").doc("rake_maint_dates_1").get());
+
+  // ShiftIncharge can update lastIaDate/lastIcDate/lastPohDate with valid ISO dates or empty string
+  await assertSucceeds(
+    rakeDoc.update({
+      lastIaDate: "2026-11-30",
+      lastIcDate: "",
+      lastPohDate: "2025-07-20",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedByName: "Shift Incharge",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Reject malformed non-ISO date format on update
+  await assertFails(
+    rakeDoc.update({
+      lastIaDate: "30-11-2026",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedByName: "Shift Incharge",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Reject malformed POH date on create
+  await assertFails(
+    siDepot.collection("rakes").doc("rake_maint_dates_bad").set({
+      ...validRake,
+      lastPohDate: "20/07/2025",
+    })
+  );
+
+  // Cleanup
+  await assertSucceeds(adminDepot.collection("rakes").doc("rake_maint_dates_1").delete());
+});
+
+test("ShiftIncharge, SSE, and Admin can reassign daily rakeSchedule road numbers (including IC2) even when RAKES menu is READ_ONLY", async () => {
+  await seedSharedDepotBase();
+  const SSE_ROAD_UID = "sse-road-swap-uid";
+  const nowTs = new Date(Date.now() - 1000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("depots").doc(DEPOT_ID).collection("userRoles").doc(SSE_ROAD_UID).set({
+      uid: SSE_ROAD_UID,
+      email: "sse.road@example.com",
+      displayName: "SSE Officer",
+      role: "SSE",
+      staffId: "staff_sse_road",
+      updatedByUid: ADMIN_UID,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    });
+  });
+
+  const supDepot = supervisorContext().firestore().collection("depots").doc(DEPOT_ID);
+  const siDepot = shiftInchargeContext().firestore().collection("depots").doc(DEPOT_ID);
+  const sseDepot = testEnv.authenticatedContext(SSE_ROAD_UID, { email: "sse.road@example.com", email_verified: true }).firestore().collection("depots").doc(DEPOT_ID);
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  const scheduleDate = "2026-11-30";
+  const initialRoads = {
+    ROAD_1: {
+      road: "ROAD_1",
+      rakeId: "rake_emu3p_1",
+      rakeName: "188396-188397",
+      rakeCategory: "EMU_3PHASE_12CAR",
+      coachCount: 12,
+      granularity: "BASIC_UNIT_WISE",
+      itemSchedules: { U_1: "IA", U_2: "IC2", U_3: "IC", U_4: "TRIP" },
+      itemLabels: { U_1: "Unit 1", U_2: "Unit 2", U_3: "Unit 3", U_4: "Unit 4" },
+      remarks: "Planned on Road 1",
+    },
+    ROAD_2: {
+      road: "ROAD_2",
+      rakeId: "rake_vb_1",
+      rakeName: "KCG VB",
+      rakeCategory: "VANDE_BHARAT",
+      coachCount: 16,
+      granularity: "BASIC_UNIT_WISE",
+      itemSchedules: { U_1: "WEEKLY", U_2: "MONTHLY", U_3: "QUARTERLY", U_4: "POH" },
+      itemLabels: { U_1: "Unit 1", U_2: "Unit 2", U_3: "Unit 3", U_4: "Unit 4" },
+      remarks: "Planned on Road 2",
+    },
+  };
+
+  // Supervisor saves schedule a day before with IC2 on EMU and Weekly/Monthly/Quarterly/POH on Vande Bharat
+  await assertSucceeds(
+    supDepot.collection("rakeSchedules").doc(scheduleDate).set({
+      userId: DEPOT_ID,
+      date: scheduleDate,
+      roads: initialRoads,
+      remarks: "Night planning",
+      updatedByUid: SUP_UID,
+      updatedByName: "Supervisor",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Restrict ShiftIncharge RAKES menu override to READ_ONLY — ShiftIncharge must STILL be allowed to swap road numbers
+  await assertSucceeds(
+    adminDepot.collection("settings").doc("config").set({
+      allowTechnicianShare: true,
+      roleMenuAccess: { SHIFT_INCHARGE: { RAKES: "READ_ONLY" } },
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  const swappedRoads = {
+    ROAD_1: { ...initialRoads.ROAD_2, road: "ROAD_1" },
+    ROAD_2: { ...initialRoads.ROAD_1, road: "ROAD_2" },
+  };
+
+  // ShiftIncharge CAN swap Road 1 <-> Road 2
+  await assertSucceeds(
+    siDepot.collection("rakeSchedules").doc(scheduleDate).update({
+      roads: swappedRoads,
+      remarks: "Night planning",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedByName: "Shift Incharge",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // SSE CAN move Road 2 -> Road 3
+  const movedRoads = {
+    ROAD_1: swappedRoads.ROAD_1,
+    ROAD_3: { ...swappedRoads.ROAD_2, road: "ROAD_3" },
+  };
+  await assertSucceeds(
+    sseDepot.collection("rakeSchedules").doc(scheduleDate).update({
+      roads: movedRoads,
+      remarks: "Night planning",
+      updatedByUid: SSE_ROAD_UID,
+      updatedByName: "SSE Officer",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Technician STILL CANNOT modify road numbers
+  await assertFails(
+    techDepot.collection("rakeSchedules").doc(scheduleDate).update({
+      roads: initialRoads,
+      remarks: "Unauthorized swap",
+      updatedByUid: TECH_UID,
+      updatedByName: "Technician",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Cleanup
+  await assertSucceeds(adminDepot.collection("rakeSchedules").doc(scheduleDate).delete());
 });
 
 

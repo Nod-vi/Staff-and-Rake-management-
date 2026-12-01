@@ -26,26 +26,28 @@ enum class RakePositionGroup(val label: String, val subtitle: String) {
 
 enum class RakePositionTag(
   val label: String,
-  val group: RakePositionGroup
+  val group: RakePositionGroup,
+  val sheetLinkLabel: String = label,
+  val defaultMorningTrainNo: String = ""
 ) {
-  R1("R1", RakePositionGroup.EMU),
-  R2("R2", RakePositionGroup.EMU),
-  R3("R3", RakePositionGroup.EMU),
-  R4("R4", RakePositionGroup.EMU),
-  R5("R5", RakePositionGroup.EMU),
-  R6("R6", RakePositionGroup.EMU),
-  R7("R7", RakePositionGroup.EMU),
-  R8("R8", RakePositionGroup.EMU),
-  R9("R9", RakePositionGroup.EMU),
-  R10("R10", RakePositionGroup.EMU),
-  R11("R11", RakePositionGroup.EMU),
-  R12("R12", RakePositionGroup.EMU),
-  TRAIN_67785("67785", RakePositionGroup.MEMU),
-  TRAIN_17694("17694", RakePositionGroup.MEMU),
-  TRAIN_67776("67776", RakePositionGroup.MEMU),
-  SC_MEMU("SC MEMU", RakePositionGroup.MEMU),
-  DKJ_MEMU("DKJ MEMU", RakePositionGroup.MEMU),
-  BPQ_MEMU("BPQ MEMU", RakePositionGroup.MEMU);
+  R1("R1", RakePositionGroup.EMU, "R-1", "47101"),
+  R2("R2", RakePositionGroup.EMU, "R-2", "47213"),
+  R3("R3", RakePositionGroup.EMU, "R-3", "47153"),
+  R4("R4", RakePositionGroup.EMU, "R-4", "47173"),
+  R5("R5", RakePositionGroup.EMU, "R-5", "47150"),
+  R6("R6", RakePositionGroup.EMU, "R-6", "47151"),
+  R7("R7", RakePositionGroup.EMU, "R-7", "47206"),
+  R8("R8", RakePositionGroup.EMU, "R-8", "47177"),
+  R9("R9", RakePositionGroup.EMU, "R-9", "47154"),
+  R10("R10", RakePositionGroup.EMU, "R-10", "47222"),
+  R11("R11", RakePositionGroup.EMU, "R-11", "47231"),
+  R12("R12", RakePositionGroup.EMU, "R-12", "47253"),
+  TRAIN_67785("67785", RakePositionGroup.MEMU, "67785--FM-WADI", ""),
+  TRAIN_17694("17694", RakePositionGroup.MEMU, "17694--KCG--RC", ""),
+  TRAIN_67776("67776", RakePositionGroup.MEMU, "67776-MRGA-KCG", ""),
+  SC_MEMU("SC MEMU", RakePositionGroup.MEMU, "SC MEMU", ""),
+  DKJ_MEMU("DKJ MEMU", RakePositionGroup.MEMU, "DKJ MEMU", ""),
+  BPQ_MEMU("BPQ MEMU", RakePositionGroup.MEMU, "BPQ MEMU", "");
 
   companion object {
     val emuTags: List<RakePositionTag> = entries.filter { it.group == RakePositionGroup.EMU }
@@ -68,6 +70,8 @@ data class RakePositionRecord(
   val session: String = RakePositionSession.MORNING.name,
   val positions: Map<String, String> = emptyMap(),
   val positionLabels: Map<String, String> = emptyMap(),
+  val trainNumbers: Map<String, String> = emptyMap(),
+  val tmrNumbers: Map<String, String> = emptyMap(),
   val remarks: String = "",
   val updatedByUid: String = "",
   val updatedByName: String = "",
@@ -87,7 +91,104 @@ data class RakePositionRecord(
 
 object RakePositionEngine {
 
+  const val CANCELLED_VALUE = "__CANCELLED__"
+  const val CANCELLED_LABEL = "CANCELLED"
+  const val CUSTOM_TEXT_PREFIX = "__CUSTOM__:"
+  const val MAX_CUSTOM_TEXT_LENGTH = 80
+
   private val shareDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy (EEE)")
+  private val singleDashBetweenTokensRegex = Regex("(?<!-)-(?!-)")
+
+  fun isCancelledSelection(rawValue: String?): Boolean {
+    val clean = rawValue?.trim().orEmpty()
+    return clean == CANCELLED_VALUE || clean.equals(CANCELLED_LABEL, ignoreCase = true)
+  }
+
+  fun isCustomTextSelection(rawValue: String?): Boolean {
+    val clean = rawValue?.trim().orEmpty()
+    return clean.startsWith(CUSTOM_TEXT_PREFIX) && clean.removePrefix(CUSTOM_TEXT_PREFIX).isNotBlank()
+  }
+
+  fun isSpecialSelection(rawValue: String?): Boolean =
+    isCancelledSelection(rawValue) || isCustomTextSelection(rawValue)
+
+  fun encodeCustomText(text: String): String {
+    val clean = text.trim()
+      .replace('\n', ' ')
+      .replace('\r', ' ')
+      .trim()
+      .take(MAX_CUSTOM_TEXT_LENGTH)
+    return if (clean.isBlank()) "" else "$CUSTOM_TEXT_PREFIX$clean"
+  }
+
+  fun decodeCustomText(rawValue: String?): String {
+    val clean = rawValue?.trim().orEmpty()
+    if (!clean.startsWith(CUSTOM_TEXT_PREFIX)) return ""
+    return clean.removePrefix(CUSTOM_TEXT_PREFIX).trim().take(MAX_CUSTOM_TEXT_LENGTH)
+  }
+
+  fun dutyHoursLabel(session: RakePositionSession): String = when (session) {
+    RakePositionSession.MORNING -> "06:14.HRS"
+    RakePositionSession.EVENING -> "14:22.HRS"
+  }
+
+  fun defaultTrainNumber(tag: RakePositionTag, session: RakePositionSession): String =
+    if (session == RakePositionSession.MORNING) tag.defaultMorningTrainNo else ""
+
+  fun effectiveTrainNumber(
+    tag: RakePositionTag,
+    session: RakePositionSession,
+    savedTrainNumbers: Map<String, String>
+  ): String {
+    val saved = savedTrainNumbers[tag.name]?.trim().orEmpty()
+    return saved.ifBlank { defaultTrainNumber(tag, session) }
+  }
+
+  fun resolveOnDutyStaffLines(
+    date: LocalDate,
+    session: RakePositionSession,
+    assignments: List<ShiftSlotAssignment>
+  ): List<String> {
+    val dateStr = date.toString()
+    val requiredShift = requiredStationShiftForSession(session)
+    return assignments
+      .asSequence()
+      .filter { assignment ->
+        assignment.date == dateStr &&
+          assignment.shiftTypeEnum == requiredShift &&
+          assignment.dutyAreaEnum != DutyArea.SHED &&
+          assignment.staffName.isNotBlank()
+      }
+      .sortedBy { it.slotIndex }
+      .map { assignment ->
+        "${assignment.staffName.trim().uppercase()}--(${assignment.dutyAreaEnum.shortCode})"
+      }
+      .distinct()
+      .toList()
+  }
+
+  fun formatSheetRakeNumber(rawDisplay: String, isCustomText: Boolean = false): String {
+    val clean = rawDisplay.trim()
+    if (clean.isBlank()) return ""
+    if (isCancelledSelection(clean)) return CANCELLED_LABEL
+    if (isCustomText) return clean
+    return clean.replace(singleDashBetweenTokensRegex, "--")
+  }
+
+  fun sanitizeTagTextMap(
+    rawMap: Map<String, String>,
+    session: RakePositionSession,
+    maxLength: Int = 32
+  ): Map<String, String> {
+    val clean = LinkedHashMap<String, String>()
+    tagsForSession(session).forEach { tag ->
+      val value = rawMap[tag.name]?.trim().orEmpty().take(maxLength)
+      if (value.isNotBlank()) {
+        clean[tag.name] = value
+      }
+    }
+    return clean
+  }
 
   fun documentId(date: LocalDate, session: RakePositionSession): String =
     "${date}_${session.name}"
@@ -187,6 +288,7 @@ object RakePositionEngine {
 
   /**
    * Returns eligible rakes for [tag] excluding any rake already selected in another tag.
+   * Special selections ("CANCELLED" or custom text) never block real rakes.
    * The rake currently selected for [tag] itself remains included so the dropdown can highlight it.
    */
   fun availableRakesForTag(
@@ -196,7 +298,9 @@ object RakePositionEngine {
   ): List<RakeFormation> {
     val selectedElsewhere = currentSelections
       .asSequence()
-      .filter { (key, value) -> key != tag.name && value.isNotBlank() }
+      .filter { (key, value) ->
+        key != tag.name && value.isNotBlank() && !isSpecialSelection(value)
+      }
       .map { it.value.trim() }
       .toSet()
 
@@ -214,7 +318,8 @@ object RakePositionEngine {
   /**
    * Validates, filters by session eligibility (R1–R12 only in Evening; all 18 tags in Morning)
    * and EMU/MEMU category eligibility, and strictly deduplicates tag -> rakeId selections
-   * so no rake can ever be saved in two tags within the same session.
+   * so no real rake can ever be saved in two tags within the same session.
+   * Special selections ("CANCELLED" and custom text) may appear on multiple tags freely.
    */
   fun sanitizeAndDeduplicate(
     rawSelections: Map<String, String>,
@@ -230,6 +335,22 @@ object RakePositionEngine {
     tagsForSession(session).forEach { tag ->
       val rawId = rawSelections[tag.name]?.trim().orEmpty()
       if (rawId.isBlank()) return@forEach
+
+      if (isCancelledSelection(rawId)) {
+        cleanPositions[tag.name] = CANCELLED_VALUE
+        cleanLabels[tag.name] = CANCELLED_LABEL
+        return@forEach
+      }
+
+      if (isCustomTextSelection(rawId)) {
+        val customText = decodeCustomText(rawId)
+        if (customText.isNotBlank()) {
+          cleanPositions[tag.name] = "$CUSTOM_TEXT_PREFIX$customText".take(128)
+          cleanLabels[tag.name] = customText.take(MAX_CUSTOM_TEXT_LENGTH)
+        }
+        return@forEach
+      }
+
       val rake = rakesById[rawId]
       if (rake != null) {
         if (!isEligibleForGroup(rake, tag.group)) return@forEach
@@ -257,6 +378,8 @@ object RakePositionEngine {
   ): String {
     val rakeId = positions[tag.name]?.trim().orEmpty()
     if (rakeId.isBlank()) return ""
+    if (isCancelledSelection(rakeId)) return CANCELLED_LABEL
+    if (isCustomTextSelection(rakeId)) return decodeCustomText(rakeId)
     return rakesById[rakeId]?.rakeName?.trim().takeIf { !it.isNullOrBlank() }
       ?: positionLabels[tag.name]?.trim().orEmpty()
   }

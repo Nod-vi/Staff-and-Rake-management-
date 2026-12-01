@@ -584,6 +584,9 @@ service cloud.firestore {
              data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 999999 &&
              data.coaches is list && data.coaches.size() >= 1 && data.coaches.size() <= 24 &&
              data.coaches[0] is map &&
+             (!('lastIaDate' in data) || data.lastIaDate == '' || isValidDateString(data.lastIaDate)) &&
+             (!('lastIcDate' in data) || data.lastIcDate == '' || isValidDateString(data.lastIcDate)) &&
+             (!('lastPohDate' in data) || data.lastPohDate == '' || isValidDateString(data.lastPohDate)) &&
              data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
              data.updatedByName is string && data.updatedByName.size() <= 100;
     }
@@ -622,6 +625,16 @@ service cloud.firestore {
              data.positionLabels is map &&
              data.positionLabels.size() <= allowedKeys.size() &&
              data.positionLabels.keys().hasOnly(allowedKeys) &&
+             (!('trainNumbers' in data) || (
+               data.trainNumbers is map &&
+               data.trainNumbers.size() <= allowedKeys.size() &&
+               data.trainNumbers.keys().hasOnly(allowedKeys)
+             )) &&
+             (!('tmrNumbers' in data) || (
+               data.tmrNumbers is map &&
+               data.tmrNumbers.size() <= allowedKeys.size() &&
+               data.tmrNumbers.keys().hasOnly(allowedKeys)
+             )) &&
              data.remarks is string && data.remarks.size() <= 300 &&
              data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
              data.updatedByName is string && data.updatedByName.size() <= 100;
@@ -663,7 +676,7 @@ service cloud.firestore {
     function isValidRoadScheduleEntry(entry, roadKey) {
       return entry is map &&
              entry.keys().hasAll(['road', 'rakeId', 'rakeName', 'rakeCategory', 'coachCount', 'granularity', 'itemSchedules', 'itemLabels', 'remarks']) &&
-             entry.keys().hasOnly(['road', 'rakeId', 'rakeName', 'rakeCategory', 'coachCount', 'granularity', 'itemSchedules', 'itemLabels', 'remarks']) &&
+             entry.keys().hasOnly(['road', 'rakeId', 'rakeName', 'rakeCategory', 'coachCount', 'granularity', 'itemSchedules', 'itemLabels', 'remarks', 'startEnd', 'finishEnd']) &&
              entry.road == roadKey &&
              entry.rakeId is string && entry.rakeId.size() >= 1 && entry.rakeId.size() <= 128 &&
              entry.rakeName is string && entry.rakeName.size() >= 1 && entry.rakeName.size() <= 80 &&
@@ -674,7 +687,9 @@ service cloud.firestore {
               (entry.rakeCategory != 'EMU_CONV_9CAR' && entry.granularity == 'BASIC_UNIT_WISE')) &&
              entry.itemSchedules is map && entry.itemSchedules.size() <= 24 &&
              entry.itemLabels is map && entry.itemLabels.size() <= 24 &&
-             entry.remarks is string && entry.remarks.size() <= 200;
+             entry.remarks is string && entry.remarks.size() <= 200 &&
+             (!('startEnd' in entry) || (entry.startEnd is string && entry.startEnd.size() <= 20)) &&
+             (!('finishEnd' in entry) || (entry.finishEnd is string && entry.finishEnd.size() <= 20));
     }
 
     function isValidDailyRakeSchedule(data, depotId, scheduleDate) {
@@ -1095,7 +1110,7 @@ service cloud.firestore {
                          isSharedDepot(depotId) &&
                          isValidId(rakeId) &&
                          incoming().keys().hasAll(['userId', 'rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'lastIaDate', 'lastIcDate', 'lastPohDate', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidRakeFormation(incoming(), depotId);
@@ -1106,7 +1121,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'updatedByUid', 'updatedByName', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'lastIaDate', 'lastIcDate', 'lastPohDate', 'updatedByUid', 'updatedByName', 'updatedAt']);
       }
 
       match /appRelease/{releaseId} {
@@ -1201,7 +1216,7 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidDailyRakeSchedule(incoming(), depotId, scheduleDate);
-        allow update: if hasEditOrFullControl('RAKES') &&
+        allow update: if (hasEditOrFullControl('RAKES') || callerRole() in ['SHIFT_INCHARGE', 'SSE', 'ADMIN']) &&
                          isSharedDepot(depotId) &&
                          isValidDateString(scheduleDate) &&
                          isValidDailyRakeSchedule(incoming(), depotId, scheduleDate) &&

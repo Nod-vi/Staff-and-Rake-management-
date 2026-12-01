@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,26 +21,39 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,24 +64,31 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
@@ -82,6 +104,7 @@ import com.example.model.RakeScheduleType
 import com.example.model.RoadScheduleEntry
 import com.example.model.ScheduleGranularity
 import com.example.model.ScheduleTargetItem
+import com.example.share.RakeScheduleExporter
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
 import com.example.ui.theme.DepotTealOnContainer
@@ -104,22 +127,28 @@ import com.example.ui.theme.SignalCrimsonOnContainer
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val RakeSchedDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
+private val RakeSchedChipDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM")
 private val RakeSchedDayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE")
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun RakeScheduleTabContent(
   rakes: List<RakeFormation>,
   rakeSchedules: List<DailyRakeScheduleRecord>,
   canEdit: Boolean,
+  canChangeRoadNumbers: Boolean = false,
   isBusy: Boolean,
   onSaveSchedule: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit,
+  onReassignScheduleRoads: ((LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String?) -> Unit)? = null,
   onNotifyMessage: (String) -> Unit,
   modifier: Modifier = Modifier
 ) {
@@ -140,6 +169,20 @@ fun RakeScheduleTabContent(
   var draftRemarks by remember { mutableStateOf("") }
   var pickingRoad by remember { mutableStateOf<MaintenanceRoad?>(null) }
   var showClearConfirm by remember { mutableStateOf(false) }
+  var showDatePicker by remember { mutableStateOf(false) }
+  var showChangeRoadsDialog by remember { mutableStateOf(false) }
+  var showShareDialog by remember { mutableStateOf(false) }
+
+  val savedScheduleDates = remember(rakeSchedules) {
+    rakeSchedules
+      .filter { it.assignedRoadCount > 0 || it.remarks.isNotBlank() }
+      .mapNotNull { rec ->
+        val iso = RakeScheduleEngine.normalizeIsoDate(rec.date.ifBlank { rec.id })
+        if (iso.isBlank()) null else iso to rec.assignedRoadCount
+      }
+      .distinctBy { it.first }
+      .sortedByDescending { it.first }
+  }
 
   val savedRoadsMap = remember(savedRecord) {
     buildMap<MaintenanceRoad, RoadScheduleEntry> {
@@ -165,6 +208,8 @@ fun RakeScheduleTabContent(
       val s = savedRoadsMap[road]
       d?.rakeId != s?.rakeId ||
         d?.itemSchedules != s?.itemSchedules ||
+        d?.startEnd?.trim().orEmpty() != s?.startEnd?.trim().orEmpty() ||
+        d?.finishEnd?.trim().orEmpty() != s?.finishEnd?.trim().orEmpty() ||
         d?.remarks?.trim().orEmpty() != s?.remarks?.trim().orEmpty()
     }
   }
@@ -266,18 +311,34 @@ fun RakeScheduleTabContent(
 
               Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                  .weight(1f)
+                  .clip(RoundedCornerShape(10.dp))
+                  .clickable { showDatePicker = true }
+                  .padding(vertical = 4.dp)
+                  .testTag("rake_schedule_date_picker_btn")
               ) {
-                Text(
-                  text = buildString {
-                    if (activeDate == today) append("Today · ")
-                    append(activeDate.format(RakeSchedDateFormatter))
-                  },
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.CalendarMonth,
+                    contentDescription = stringResource(R.string.rake_schedule_pick_date_cd),
+                    tint = DepotTeal,
+                    modifier = Modifier.size(16.dp)
+                  )
+                  Text(
+                    text = buildString {
+                      if (activeDate == today) append("Today · ")
+                      append(activeDate.format(RakeSchedDateFormatter))
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
                 Text(
                   text = activeDate.format(RakeSchedDayFormatter),
                   style = MaterialTheme.typography.labelMedium,
@@ -308,6 +369,52 @@ fun RakeScheduleTabContent(
                 .testTag("rake_schedule_jump_today_btn")
             ) {
               Text("Jump to Today", fontWeight = FontWeight.SemiBold)
+            }
+          }
+
+          // Saved Daily Schedule Archive Strip (1-tap jump to any archived day)
+          if (savedScheduleDates.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.History,
+                  contentDescription = null,
+                  tint = DepotTeal,
+                  modifier = Modifier.size(15.dp)
+                )
+                Text(
+                  text = stringResource(R.string.rake_schedule_saved_history_title, savedScheduleDates.size),
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                savedScheduleDates.take(15).forEach { (iso, roadCount) ->
+                  val parsedDate = runCatching { LocalDate.parse(iso) }.getOrNull()
+                  val label = if (parsedDate != null) {
+                    "${parsedDate.format(RakeSchedChipDateFormatter)} ($roadCount/3)"
+                  } else {
+                    "$iso ($roadCount/3)"
+                  }
+                  FilterChip(
+                    selected = iso == activeDocId,
+                    onClick = { activeDateIso = iso },
+                    label = { Text(label, maxLines = 1) },
+                    modifier = Modifier
+                      .heightIn(min = 40.dp)
+                      .testTag("rake_schedule_history_chip_$iso")
+                  )
+                }
+              }
             }
           }
 
@@ -349,6 +456,13 @@ fun RakeScheduleTabContent(
                 textColor = SafetyAmberOnContainer,
                 borderColor = SafetyAmber
               )
+            } else if (savedRecord != null) {
+              GlassPillBadge(
+                text = stringResource(R.string.rake_schedule_saved_badge),
+                tintColor = SignalEmeraldContainer.copy(alpha = 0.90f),
+                textColor = SignalEmeraldOnContainer,
+                borderColor = SignalEmerald
+              )
             }
           }
 
@@ -378,27 +492,57 @@ fun RakeScheduleTabContent(
                   fontWeight = FontWeight.Bold
                 )
               }
+            } else if (canChangeRoadNumbers && hasUnsavedChanges) {
+              Button(
+                onClick = {
+                  onReassignScheduleRoads?.invoke(activeDate, draftRoads, draftRemarks)
+                    ?: onSaveSchedule(activeDate, draftRoads, draftRemarks)
+                },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("rake_schedule_save_roads_btn")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Save,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = stringResource(R.string.rake_schedule_save_roads_button),
+                  fontWeight = FontWeight.Bold
+                )
+              }
+            }
+
+            if (canChangeRoadNumbers && occupiedRoadsCount > 0) {
+              OutlinedButton(
+                onClick = { showChangeRoadsDialog = true },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DepotTeal.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = DepotTeal),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("rake_schedule_change_roads_btn")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.SwapHoriz,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = stringResource(R.string.rake_schedule_change_roads_button),
+                  fontWeight = FontWeight.Bold
+                )
+              }
             }
 
             OutlinedButton(
-              onClick = {
-                val shareText = RakeScheduleEngine.formatShareText(
-                  date = activeDate,
-                  roads = draftRoads,
-                  allRakes = rakes,
-                  dayRemarks = draftRemarks
-                )
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                  type = "text/plain"
-                  putExtra(Intent.EXTRA_SUBJECT, "Today's Rake Maintenance Schedule — ${activeDate.format(RakeSchedDateFormatter)}")
-                  putExtra(Intent.EXTRA_TEXT, shareText)
-                }
-                runCatching {
-                  context.startActivity(Intent.createChooser(sendIntent, "Share Today's Rake Schedule"))
-                }.onFailure {
-                  onNotifyMessage("Unable to open share sheet.")
-                }
-              },
+              onClick = { showShareDialog = true },
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier
                 .heightIn(min = 48.dp)
@@ -459,11 +603,28 @@ fun RakeScheduleTabContent(
           road = road,
           entry = entry,
           liveRake = liveRake,
+          allDraftRoads = draftRoads,
           canEdit = canEdit,
+          canChangeRoadNumbers = canChangeRoadNumbers,
           isBusy = isBusy,
           onOpenRakePicker = { pickingRoad = road },
           onClearRoad = {
             draftRoads = draftRoads - road
+          },
+          onMoveOrSwapRoad = { targetRoad ->
+            val updated = RakeScheduleEngine.moveOrSwapRoad(draftRoads, road, targetRoad)
+            draftRoads = updated
+            if (!canEdit) {
+              onReassignScheduleRoads?.invoke(activeDate, updated, draftRemarks)
+            } else {
+              val swapped = draftRoads[road]?.rakeId?.isNotBlank() == true
+              val msg = if (swapped) {
+                "Swapped ${road.label} ↔ ${targetRoad.label}. Tap Save Schedule to publish."
+              } else {
+                "Moved rake to ${targetRoad.label}. Tap Save Schedule to publish."
+              }
+              onNotifyMessage(msg)
+            }
           },
           onSetItemSchedule = { targetKey, selectedType ->
             val current = draftRoads[road] ?: return@MaintenanceRoadCard
@@ -483,6 +644,15 @@ fun RakeScheduleTabContent(
               targetKeys.associateWith { scheduleType.name }
             }
             draftRoads = draftRoads + (road to current.copy(itemSchedules = updatedSchedules))
+          },
+          onDirectionChange = { startEnd, finishEnd ->
+            val current = draftRoads[road] ?: return@MaintenanceRoadCard
+            draftRoads = draftRoads + (
+              road to current.copy(
+                startEnd = startEnd.trim().take(20),
+                finishEnd = finishEnd.trim().take(20)
+              )
+            )
           },
           onRoadRemarksChange = { newNote ->
             val current = draftRoads[road] ?: return@MaintenanceRoadCard
@@ -563,6 +733,7 @@ fun RakeScheduleTabContent(
     RoadRakePickerDialog(
       road = road,
       availableRakes = availableRakes,
+      rakeSchedules = rakeSchedules,
       selectedRakeId = currentlySelectedId,
       onSelectRake = { chosenRake ->
         val existingEntry = draftRoads[road]
@@ -576,11 +747,23 @@ fun RakeScheduleTabContent(
         } else {
           ""
         }
+        val preservedStartEnd = if (existingEntry?.rakeId?.trim() == chosenRake.id.trim()) {
+          existingEntry.startEnd
+        } else {
+          chosenRake.startEnd
+        }
+        val preservedFinishEnd = if (existingEntry?.rakeId?.trim() == chosenRake.id.trim()) {
+          existingEntry.finishEnd
+        } else {
+          chosenRake.finishEnd
+        }
         val newEntry = RakeScheduleEngine.createEntryForRake(
           road = road,
           rake = chosenRake,
           existingSchedules = preservedSchedules,
-          remarks = preservedRemarks
+          remarks = preservedRemarks,
+          startEnd = preservedStartEnd,
+          finishEnd = preservedFinishEnd
         )
         draftRoads = draftRoads + (road to newEntry)
         pickingRoad = null
@@ -634,6 +817,74 @@ fun RakeScheduleTabContent(
       }
     )
   }
+
+  if (showDatePicker) {
+    val initialMillis = activeDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+    DatePickerDialog(
+      onDismissRequest = { showDatePicker = false },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            pickerState.selectedDateMillis?.let { millis ->
+              activeDateIso = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
+            }
+            showDatePicker = false
+          },
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("OK", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showDatePicker = false },
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("Cancel")
+        }
+      }
+    ) {
+      DatePicker(state = pickerState)
+    }
+  }
+
+  if (showChangeRoadsDialog && canChangeRoadNumbers && occupiedRoadsCount > 0) {
+    ChangeScheduleRoadsDialog(
+      date = activeDate,
+      initialRoads = draftRoads,
+      rakesById = rakesById,
+      isBusy = isBusy,
+      onSaveRoads = { updatedRoads ->
+        draftRoads = updatedRoads
+        showChangeRoadsDialog = false
+        onReassignScheduleRoads?.invoke(activeDate, updatedRoads, draftRemarks)
+          ?: onSaveSchedule(activeDate, updatedRoads, draftRemarks)
+      },
+      onDismiss = { showChangeRoadsDialog = false }
+    )
+  }
+
+  if (showShareDialog) {
+    RakeScheduleShareDialog(
+      activeDate = activeDate,
+      draftRoads = draftRoads,
+      rakes = rakes,
+      draftRemarks = draftRemarks,
+      canEdit = canEdit,
+      onUpdateRoadDirection = { road, newStart, newFinish ->
+        val current = draftRoads[road] ?: return@RakeScheduleShareDialog
+        draftRoads = draftRoads + (
+          road to current.copy(
+            startEnd = newStart.trim().take(20),
+            finishEnd = newFinish.trim().take(20)
+          )
+        )
+      },
+      onNotifyError = onNotifyMessage,
+      onDismiss = { showShareDialog = false }
+    )
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -642,12 +893,16 @@ private fun MaintenanceRoadCard(
   road: MaintenanceRoad,
   entry: RoadScheduleEntry?,
   liveRake: RakeFormation?,
+  allDraftRoads: Map<MaintenanceRoad, RoadScheduleEntry>,
   canEdit: Boolean,
+  canChangeRoadNumbers: Boolean,
   isBusy: Boolean,
   onOpenRakePicker: () -> Unit,
   onClearRoad: () -> Unit,
+  onMoveOrSwapRoad: (MaintenanceRoad) -> Unit,
   onSetItemSchedule: (String, RakeScheduleType) -> Unit,
   onApplyAll: (List<String>, RakeScheduleType) -> Unit,
+  onDirectionChange: (String, String) -> Unit,
   onRoadRemarksChange: (String) -> Unit
 ) {
   val (roadAccent, roadTint, roadInk) = when (road) {
@@ -823,6 +1078,71 @@ private fun MaintenanceRoadCard(
             )
           }
         }
+      }
+
+      if (isAssigned && canChangeRoadNumbers) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          Icon(
+            imageVector = Icons.Default.SwapHoriz,
+            contentDescription = null,
+            tint = DepotTeal,
+            modifier = Modifier.size(16.dp)
+          )
+          Text(
+            text = stringResource(R.string.rake_schedule_move_road_label),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+          )
+          MaintenanceRoad.entries.forEach { targetRoad ->
+            val isCurrent = targetRoad == road
+            val isTargetOccupied = allDraftRoads[targetRoad]?.rakeId?.isNotBlank() == true
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = if (isCurrent) roadAccent else GlassSurfaceSoft,
+              border = BorderStroke(
+                width = if (isCurrent) 1.5.dp else 1.dp,
+                color = if (isCurrent) roadAccent else DepotTeal.copy(alpha = 0.50f)
+              ),
+              modifier = Modifier
+                .heightIn(min = 40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = !isCurrent && !isBusy) { onMoveOrSwapRoad(targetRoad) }
+                .testTag("rake_schedule_quick_move_${road.name.lowercase()}_to_${targetRoad.name.lowercase()}")
+            ) {
+              Box(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Text(
+                  text = when {
+                    isCurrent -> targetRoad.shortLabel
+                    isTargetOccupied -> "⇄ ${targetRoad.shortLabel}"
+                    else -> "→ ${targetRoad.shortLabel}"
+                  },
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = if (isCurrent) Color.White else DepotTealOnContainer
+                )
+              }
+            }
+          }
+        }
+      }
+
+      if (isAssigned) {
+        RoadDirectionSelectorSection(
+          road = road,
+          startEnd = entry?.startEnd.orEmpty(),
+          finishEnd = entry?.finishEnd.orEmpty(),
+          canEdit = canEdit && !isBusy,
+          onDirectionChange = onDirectionChange
+        )
       }
 
       if (isAssigned && targets.isNotEmpty()) {
@@ -1080,7 +1400,7 @@ private fun ScheduleTargetRow(
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
-                      .padding(horizontal = 8.dp, vertical = 10.dp),
+                      .padding(horizontal = 6.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                   ) {
@@ -1095,10 +1415,15 @@ private fun ScheduleTargetRow(
                     }
                     Text(
                       text = option.code,
-                      style = MaterialTheme.typography.labelLarge,
+                      style = if (option.code.length > 10) {
+                        MaterialTheme.typography.labelMedium.copy(lineHeight = 15.sp)
+                      } else {
+                        MaterialTheme.typography.labelLarge
+                      },
                       fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                       color = if (isSelected) ink else MaterialTheme.colorScheme.onSurfaceVariant,
-                      maxLines = 1,
+                      textAlign = TextAlign.Center,
+                      maxLines = 2,
                       overflow = TextOverflow.Ellipsis
                     )
                   }
@@ -1183,15 +1508,25 @@ private fun QuickApplyScheduleChip(
 private fun RoadRakePickerDialog(
   road: MaintenanceRoad,
   availableRakes: List<RakeFormation>,
+  rakeSchedules: List<DailyRakeScheduleRecord>,
   selectedRakeId: String,
   onSelectRake: (RakeFormation) -> Unit,
   onClearSelection: () -> Unit,
   onDismiss: () -> Unit
 ) {
   var query by remember { mutableStateOf("") }
-  val filtered = remember(availableRakes, query) {
-    if (query.isBlank()) availableRakes
-    else availableRakes.filter { RakeFormationEngine.matchesQuery(it, query) }
+  var selectedCategory by remember { mutableStateOf<RakeCategory?>(null) }
+  val filtered = remember(availableRakes, query, selectedCategory) {
+    availableRakes.filter { rake ->
+      val catMatch = selectedCategory == null || rake.categoryEnum == selectedCategory
+      val queryMatch = query.isBlank() || RakeFormationEngine.matchesQuery(rake, query)
+      catMatch && queryMatch
+    }
+  }
+  val maintenanceByRakeId = remember(availableRakes, rakeSchedules) {
+    availableRakes.associate { rake ->
+      rake.id to RakeScheduleEngine.computeLastMaintenanceDates(rake, rakeSchedules)
+    }
   }
 
   Dialog(
@@ -1262,6 +1597,32 @@ private fun RoadRakePickerDialog(
             .testTag("rake_schedule_picker_search")
         )
 
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          FilterChip(
+            selected = selectedCategory == null,
+            onClick = { selectedCategory = null },
+            label = { Text("All (${availableRakes.size})") },
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("rake_schedule_picker_filter_all")
+          )
+          RakeCategory.entries.forEach { cat ->
+            FilterChip(
+              selected = selectedCategory == cat,
+              onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+              label = { Text(cat.shortLabel) },
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("rake_schedule_picker_filter_${cat.name.lowercase()}")
+            )
+          }
+        }
+
         if (selectedRakeId.isNotBlank()) {
           OutlinedButton(
             onClick = onClearSelection,
@@ -1289,7 +1650,11 @@ private fun RoadRakePickerDialog(
             contentAlignment = Alignment.Center
           ) {
             Text(
-              text = "No eligible complete rakes available.",
+              text = if (availableRakes.isEmpty()) {
+                "No eligible complete rakes available."
+              } else {
+                "No matching complete rakes found."
+              },
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1374,9 +1739,675 @@ private fun RoadRakePickerDialog(
                       borderColor = if (granularity == ScheduleGranularity.COACH_WISE) SafetyAmber else SignalEmerald
                     )
                   }
+                  val maint = maintenanceByRakeId[rake.id]
+                  val iaText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastIaDate.orEmpty()).ifBlank { "—" }
+                  val icText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastIcDate.orEmpty()).ifBlank { "—" }
+                  val pohText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastPohDate.orEmpty()).ifBlank { "—" }
+                  Text(
+                    text = "IA: $iaText  ·  IC: $icText  ·  POH: $pohText",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
                 }
               }
             }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoadDirectionSelectorSection(
+  road: MaintenanceRoad,
+  startEnd: String,
+  finishEnd: String,
+  canEdit: Boolean,
+  onDirectionChange: (String, String) -> Unit
+) {
+  val cleanStart = startEnd.trim()
+  val cleanFinish = finishEnd.trim()
+  val isKzjSc = cleanStart.equals("KZJ", true) && cleanFinish.equals("SC", true)
+  val isScKzj = cleanStart.equals("SC", true) && cleanFinish.equals("KZJ", true)
+  val isTwoWayPreset = isKzjSc || isScKzj
+  val isEmptyDir = cleanStart.isBlank() && cleanFinish.isBlank()
+  var showMoreOptions by remember(road, cleanStart, cleanFinish) {
+    mutableStateOf(!isTwoWayPreset && !isEmptyDir)
+  }
+
+  if (!canEdit) {
+    if (cleanStart.isNotBlank() || cleanFinish.isNotBlank()) {
+      val dirDisplay = when {
+        cleanStart.isNotBlank() && cleanFinish.isNotBlank() -> "$cleanStart End ⇄ $cleanFinish End"
+        cleanStart.isNotBlank() -> "$cleanStart End"
+        else -> "$cleanFinish End"
+      }
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        Text(
+          text = "Direction:",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        GlassPillBadge(
+          text = dirDisplay,
+          tintColor = DepotTealContainer.copy(alpha = 0.72f),
+          textColor = DepotTealOnContainer,
+          borderColor = DepotTeal
+        )
+      }
+    }
+    return
+  }
+
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = GlassSurfaceSoft,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Text(
+          text = stringResource(R.string.rake_schedule_direction_label),
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          TextButton(
+            onClick = { showMoreOptions = !showMoreOptions },
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("rake_schedule_dir_custom_toggle_${road.name.lowercase()}")
+          ) {
+            Text(if (showMoreOptions) "Less" else "Custom", style = MaterialTheme.typography.labelMedium)
+          }
+          if (cleanStart.isNotBlank() || cleanFinish.isNotBlank()) {
+            TextButton(
+              onClick = {
+                showMoreOptions = false
+                onDirectionChange("", "")
+              },
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("rake_schedule_dir_clear_${road.name.lowercase()}")
+            ) {
+              Text("Clear", style = MaterialTheme.typography.labelMedium)
+            }
+          }
+        }
+      }
+
+      // Primary 2-way Per-Rake Toggle: KZJ-SC vs SC-KZJ
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = if (isKzjSc) DepotTealContainer else GlassSurfaceBright,
+          border = BorderStroke(
+            width = if (isKzjSc) 1.5.dp else 1.dp,
+            color = if (isKzjSc) DepotTeal else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+          ),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onDirectionChange("KZJ", "SC") }
+            .testTag("rake_schedule_dir_kzj_sc_${road.name.lowercase()}")
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+          ) {
+            if (isKzjSc) {
+              Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = null,
+                tint = DepotTealOnContainer,
+                modifier = Modifier.size(16.dp)
+              )
+              Spacer(modifier = Modifier.width(5.dp))
+            }
+            Text(
+              text = "KZJ ⇄ SC",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = if (isKzjSc) FontWeight.ExtraBold else FontWeight.SemiBold,
+              color = if (isKzjSc) DepotTealOnContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1
+            )
+          }
+        }
+
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = if (isScKzj) DepotTealContainer else GlassSurfaceBright,
+          border = BorderStroke(
+            width = if (isScKzj) 1.5.dp else 1.dp,
+            color = if (isScKzj) DepotTeal else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+          ),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onDirectionChange("SC", "KZJ") }
+            .testTag("rake_schedule_dir_sc_kzj_${road.name.lowercase()}")
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+          ) {
+            if (isScKzj) {
+              Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = null,
+                tint = DepotTealOnContainer,
+                modifier = Modifier.size(16.dp)
+              )
+              Spacer(modifier = Modifier.width(5.dp))
+            }
+            Text(
+              text = "SC ⇄ KZJ",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = if (isScKzj) FontWeight.ExtraBold else FontWeight.SemiBold,
+              color = if (isScKzj) DepotTealOnContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1
+            )
+          }
+        }
+      }
+
+      if (showMoreOptions) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          val isScOnly = cleanStart.equals("SC", true) && cleanFinish.isBlank()
+          val isKzjOnly = cleanStart.equals("KZJ", true) && cleanFinish.isBlank()
+
+          FilterChip(
+            selected = isScOnly,
+            onClick = { if (isScOnly) onDirectionChange("", "") else onDirectionChange("SC", "") },
+            label = { Text("SC End Only", fontWeight = FontWeight.SemiBold) },
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("rake_schedule_dir_sc_${road.name.lowercase()}")
+          )
+          FilterChip(
+            selected = isKzjOnly,
+            onClick = { if (isKzjOnly) onDirectionChange("", "") else onDirectionChange("KZJ", "") },
+            label = { Text("KZJ End Only", fontWeight = FontWeight.SemiBold) },
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("rake_schedule_dir_kzj_${road.name.lowercase()}")
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          OutlinedTextField(
+            value = startEnd,
+            onValueChange = { onDirectionChange(it.take(20), finishEnd) },
+            label = { Text("Left End") },
+            placeholder = { Text("e.g. KZJ") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("rake_schedule_dir_start_input_${road.name.lowercase()}")
+          )
+          OutlinedTextField(
+            value = finishEnd,
+            onValueChange = { onDirectionChange(startEnd, it.take(20)) },
+            label = { Text("Right End") },
+            placeholder = { Text("e.g. SC") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("rake_schedule_dir_finish_input_${road.name.lowercase()}")
+          )
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RakeScheduleShareDialog(
+  activeDate: LocalDate,
+  draftRoads: Map<MaintenanceRoad, RoadScheduleEntry>,
+  rakes: List<RakeFormation>,
+  draftRemarks: String,
+  canEdit: Boolean,
+  onUpdateRoadDirection: (MaintenanceRoad, String, String) -> Unit,
+  onNotifyError: (String) -> Unit,
+  onDismiss: () -> Unit
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var sheetDateIso by rememberSaveable(activeDate) { mutableStateOf(activeDate.toString()) }
+  val sheetDate = remember(sheetDateIso) {
+    runCatching { LocalDate.parse(sheetDateIso) }.getOrDefault(activeDate)
+  }
+  var showDetailsEditor by remember { mutableStateOf(false) }
+  var isExporting by remember { mutableStateOf(false) }
+  var exportError by remember { mutableStateOf<String?>(null) }
+
+  // Local preview directions initialized from saved/draft entries so any user can toggle KZJ-SC / SC-KZJ in Share Preview
+  var previewDirections by remember(draftRoads) {
+    mutableStateOf(
+      MaintenanceRoad.entries.mapNotNull { road ->
+        val entry = draftRoads[road] ?: return@mapNotNull null
+        if (entry.rakeId.isBlank()) null else road to (entry.startEnd to entry.finishEnd)
+      }.toMap()
+    )
+  }
+
+  // Per-unit / per-coach optional pit notes (e.g. "1st Half in pit", "2nd Half in pit") keyed by "ROAD_x:U_y"
+  var unitPitNotes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
+  val effectiveRoads = remember(draftRoads, previewDirections) {
+    draftRoads.mapValues { (road, entry) ->
+      val override = previewDirections[road]
+      if (override != null) {
+        entry.copy(startEnd = override.first, finishEnd = override.second)
+      } else {
+        entry
+      }
+    }
+  }
+
+  val sheetData = remember(sheetDate, effectiveRoads, rakes, draftRemarks, unitPitNotes) {
+    RakeScheduleExporter.buildSheetData(
+      date = sheetDate,
+      roads = effectiveRoads,
+      allRakes = rakes,
+      dayRemarks = draftRemarks,
+      unitPitNotes = unitPitNotes
+    )
+  }
+
+  val previewBitmap: Bitmap = remember(sheetData) {
+    RakeScheduleExporter.renderSheetBitmap(sheetData, context)
+  }
+  DisposableEffect(previewBitmap) {
+    onDispose {
+      if (!previewBitmap.isRecycled) {
+        previewBitmap.recycle()
+      }
+    }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(24.dp),
+      color = GlassPopupSurface,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+      modifier = Modifier
+        .fillMaxWidth(0.95f)
+        .widthIn(max = 580.dp)
+        .heightIn(max = 700.dp)
+        .testTag("rake_schedule_share_dialog")
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = stringResource(R.string.rake_schedule_share_preview_title),
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold
+            )
+            Text(
+              text = sheetData.headingText,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          IconButton(
+            onClick = onDismiss,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("rake_schedule_share_close")
+          ) {
+            Icon(
+              imageVector = Icons.Default.Close,
+              contentDescription = stringResource(R.string.rake_schedule_share_close_cd)
+            )
+          }
+        }
+
+        OutlinedButton(
+          onClick = { showDetailsEditor = !showDetailsEditor },
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("rake_schedule_share_toggle_edit")
+        ) {
+          Icon(
+            imageVector = Icons.Default.Edit,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp)
+          )
+          Spacer(Modifier.width(6.dp))
+          Text(
+            text = if (showDetailsEditor) {
+              stringResource(R.string.rake_schedule_share_hide_details)
+            } else {
+              stringResource(R.string.rake_schedule_share_edit_details)
+            },
+            fontWeight = FontWeight.SemiBold
+          )
+        }
+
+        if (showDetailsEditor) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .weight(1f, fill = false)
+              .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              FilterChip(
+                selected = sheetDate == activeDate,
+                onClick = { sheetDateIso = activeDate.toString() },
+                label = { Text("Selected (${activeDate.format(RakeSchedChipDateFormatter)})") },
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("rake_schedule_share_date_selected")
+              )
+              FilterChip(
+                selected = sheetDate == activeDate.plusDays(1),
+                onClick = { sheetDateIso = activeDate.plusDays(1).toString() },
+                label = { Text("Next Day (${activeDate.plusDays(1).format(RakeSchedChipDateFormatter)})") },
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("rake_schedule_share_date_next")
+              )
+            }
+
+            if (sheetData.sections.isEmpty()) {
+              Text(
+                text = "No rakes assigned on this schedule yet.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            } else {
+              sheetData.sections.forEach { section ->
+                val road = section.road
+                val dirPair = previewDirections[road] ?: (section.startEnd to section.finishEnd)
+                Surface(
+                  shape = RoundedCornerShape(16.dp),
+                  color = GlassSurfaceSoft,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  Column(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                  ) {
+                    Text(
+                      text = "${section.headerTitle} · ${section.rakeName}",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Bold
+                    )
+
+                    RoadDirectionSelectorSection(
+                      road = road,
+                      startEnd = dirPair.first,
+                      finishEnd = dirPair.second,
+                      canEdit = true,
+                      onDirectionChange = { s, f ->
+                        previewDirections = previewDirections + (road to (s.trim().take(20) to f.trim().take(20)))
+                        if (canEdit) {
+                          onUpdateRoadDirection(road, s, f)
+                        }
+                      }
+                    )
+
+                    if (section.blocks.isNotEmpty()) {
+                      Text(
+                        text = stringResource(R.string.rake_schedule_share_pit_notes_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                      )
+
+                      section.blocks.forEach { block ->
+                        val noteKey = "${road.name}:${block.key}"
+                        val currentNote = unitPitNotes[noteKey].orEmpty()
+                        Surface(
+                          shape = RoundedCornerShape(12.dp),
+                          color = GlassSurfaceBright,
+                          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                          modifier = Modifier.fillMaxWidth()
+                        ) {
+                          Column(
+                            modifier = Modifier
+                              .fillMaxWidth()
+                              .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                          ) {
+                            Text(
+                              text = "${block.expression}  ·  ${block.scheduleType.shareSheetLabel}",
+                              style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                              fontWeight = FontWeight.Bold,
+                              color = RailwayCobaltOnContainer
+                            )
+                            FlowRow(
+                              horizontalArrangement = Arrangement.spacedBy(6.dp),
+                              verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                              val presets = listOf("", "1st Half in pit", "2nd Half in pit")
+                              presets.forEach { preset ->
+                                val selected = currentNote.equals(preset, ignoreCase = true)
+                                val label = if (preset.isEmpty()) "None" else preset
+                                FilterChip(
+                                  selected = selected,
+                                  onClick = {
+                                    unitPitNotes = if (preset.isEmpty()) {
+                                      unitPitNotes - noteKey
+                                    } else {
+                                      unitPitNotes + (noteKey to preset)
+                                    }
+                                  },
+                                  label = { Text(label, maxLines = 1) },
+                                  modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag(
+                                      "rake_schedule_pit_${road.name.lowercase()}_${block.key.lowercase()}_${preset.ifEmpty { "none" }.replace(" ", "_").lowercase()}"
+                                    )
+                                )
+                              }
+                            }
+                            OutlinedTextField(
+                              value = currentNote,
+                              onValueChange = { updated ->
+                                val clean = updated.take(48)
+                                unitPitNotes = if (clean.isBlank()) {
+                                  unitPitNotes - noteKey
+                                } else {
+                                  unitPitNotes + (noteKey to clean)
+                                }
+                              },
+                              placeholder = {
+                                Text(stringResource(R.string.rake_schedule_share_pit_note_custom_hint))
+                              },
+                              singleLine = true,
+                              shape = RoundedCornerShape(10.dp),
+                              modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("rake_schedule_pit_input_${road.name.lowercase()}_${block.key.lowercase()}")
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .weight(1f, fill = false)
+              .clip(RoundedCornerShape(14.dp))
+              .verticalScroll(rememberScrollState())
+          ) {
+            Image(
+              bitmap = previewBitmap.asImageBitmap(),
+              contentDescription = "Formatted Tomorrow's Schedules Sheet Preview",
+              contentScale = ContentScale.FillWidth,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rake_schedule_share_preview_image")
+            )
+          }
+        }
+
+        if (!exportError.isNullOrBlank()) {
+          Text(
+            text = exportError.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = SignalCrimson
+          )
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          OutlinedButton(
+            onClick = {
+              val shareBody = RakeScheduleExporter.buildPlainTextSummary(sheetData)
+              val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(
+                  Intent.EXTRA_SUBJECT,
+                  "Tomorrow's Schedules — ${sheetDate.format(RakeSchedDateFormatter)}"
+                )
+                putExtra(Intent.EXTRA_TEXT, shareBody)
+              }
+              runCatching {
+                context.startActivity(Intent.createChooser(sendIntent, "Share Tomorrow's Schedules"))
+                onDismiss()
+              }.onFailure {
+                onNotifyError("Unable to open share sheet.")
+              }
+            },
+            enabled = !isExporting,
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("rake_schedule_share_text_button")
+          ) {
+            Icon(
+              imageVector = Icons.Default.Share,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(text = stringResource(R.string.rake_schedule_share_text_button))
+          }
+
+          Button(
+            onClick = {
+              exportError = null
+              isExporting = true
+              scope.launch {
+                try {
+                  val pngFile = RakeScheduleExporter.createPngFile(context, sheetData)
+                  val uri = RakeScheduleExporter.getShareUri(context, pngFile)
+                  RakeScheduleExporter.launchImageShare(
+                    context = context,
+                    imageUri = uri,
+                    captionText = sheetData.headingText,
+                    chooserTitle = "Share Tomorrow's Schedules"
+                  )
+                  onDismiss()
+                } catch (e: Exception) {
+                  exportError = e.localizedMessage ?: "Failed to export schedule image."
+                } finally {
+                  isExporting = false
+                }
+              }
+            },
+            enabled = !isExporting,
+            colors = ButtonDefaults.buttonColors(containerColor = RailwayCobalt),
+            modifier = Modifier
+              .weight(1.3f)
+              .heightIn(min = 48.dp)
+              .testTag("rake_schedule_share_image_button")
+          ) {
+            if (isExporting) {
+              CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(18.dp)
+              )
+            } else {
+              Icon(
+                imageVector = Icons.Default.Image,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+              )
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = stringResource(R.string.rake_schedule_share_image_button),
+              fontWeight = FontWeight.Bold
+            )
           }
         }
       }

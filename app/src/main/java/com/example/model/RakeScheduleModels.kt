@@ -48,27 +48,59 @@ enum class RakeScheduleType(
 ) {
   NONE("None", "—", "No Schedule"),
   TRIP("Trip", "Trip", "Trip Schedule"),
-  IA("Ia", "Ia", "IA Schedule"),
-  IC("Ic", "Ic", "IC Schedule"),
+  IA("IA", "IA", "IA Schedule"),
+  IC("IC", "IC", "IC Schedule"),
+  IC2("IC₂", "IC₂", "IC₂ Schedule"),
+  POH("POH", "POH", "POH Schedule"),
+  APOH("A/POH", "A/POH", "A/POH Schedule"),
+  SPECIAL_ATTENTION("Special attention", "Special attention", "Special Attention"),
   WEEKLY("Weekly", "Weekly", "Weekly Schedule"),
   MONTHLY("Monthly", "Monthly", "Monthly Schedule"),
   QUARTERLY("Quarterly", "Quarterly", "Quarterly Schedule");
 
+  val shareSheetLabel: String
+    get() = when (this) {
+      WEEKLY -> "Weekly Sch"
+      MONTHLY -> "Monthly Sch"
+      QUARTERLY -> "Quarterly Sch"
+      else -> boardLabel
+    }
+
   companion object {
-    val emuMemuOptions: List<RakeScheduleType> = listOf(TRIP, IA, IC)
-    val vandeBharatOptions: List<RakeScheduleType> = listOf(TRIP, WEEKLY, MONTHLY, QUARTERLY)
-    val activeOptions: List<RakeScheduleType> = listOf(TRIP, IA, IC, WEEKLY, MONTHLY, QUARTERLY)
+    val emuMemuOptions: List<RakeScheduleType> = listOf(
+      TRIP, IA, IC, IC2, POH, APOH, SPECIAL_ATTENTION
+    )
+    val vandeBharatOptions: List<RakeScheduleType> = listOf(
+      WEEKLY, MONTHLY, QUARTERLY, POH
+    )
+    val activeOptions: List<RakeScheduleType> = listOf(
+      TRIP, IA, IC, IC2, POH, APOH, SPECIAL_ATTENTION, WEEKLY, MONTHLY, QUARTERLY
+    )
 
     fun fromRaw(raw: String?): RakeScheduleType = when (raw?.trim()?.uppercase()) {
       "TRIP", "TI" -> TRIP
       "IA" -> IA
       "IC" -> IC
+      "IC2", "IC₂", "IC-2", "IC 2" -> IC2
+      "POH", "POH SCH" -> POH
+      "APOH", "A/POH", "A-POH", "A POH", "A/POH SCH" -> APOH
+      "SPECIAL_ATTENTION", "SPECIAL ATTENTION", "SPECIALATTENTION",
+      "SPL ATTENTION", "SPL_ATTENTION", "SPL ATTN" -> SPECIAL_ATTENTION
       "WEEKLY", "WEEKLY SCH" -> WEEKLY
       "MONTHLY", "MONTHLY SCH" -> MONTHLY
       "QUARTERLY", "QUARTERLY SCH" -> QUARTERLY
       else -> NONE
     }
   }
+}
+
+data class RakeLastMaintenanceDates(
+  val lastIaDate: String = "",
+  val lastIcDate: String = "",
+  val lastPohDate: String = ""
+) {
+  val hasAnyDate: Boolean
+    get() = lastIaDate.isNotBlank() || lastIcDate.isNotBlank() || lastPohDate.isNotBlank()
 }
 
 data class ScheduleTargetItem(
@@ -90,7 +122,9 @@ data class RoadScheduleEntry(
   val granularity: String = ScheduleGranularity.BASIC_UNIT_WISE.name,
   val itemSchedules: Map<String, String> = emptyMap(),
   val itemLabels: Map<String, String> = emptyMap(),
-  val remarks: String = ""
+  val remarks: String = "",
+  val startEnd: String = "",
+  val finishEnd: String = ""
 ) {
   @get:Exclude
   val roadEnum: MaintenanceRoad get() = MaintenanceRoad.fromKey(road) ?: MaintenanceRoad.ROAD_1
@@ -105,6 +139,19 @@ data class RoadScheduleEntry(
   val scheduledItemCount: Int
     get() = itemSchedules.values.count { RakeScheduleType.fromRaw(it) != RakeScheduleType.NONE }
 
+  @get:Exclude
+  val directionLabel: String
+    get() {
+      val s = startEnd.trim()
+      val f = finishEnd.trim()
+      return when {
+        s.isNotBlank() && f.isNotBlank() -> "$s ⇄ $f"
+        s.isNotBlank() -> s
+        f.isNotBlank() -> f
+        else -> ""
+      }
+    }
+
   fun toFirestoreMap(roadKey: MaintenanceRoad): Map<String, Any> {
     val cleanSchedules = itemSchedules.entries
       .asSequence()
@@ -118,17 +165,21 @@ data class RoadScheduleEntry(
       .associate { (k, v) -> k.trim().take(24) to v.trim().take(80) }
     val resolvedCategory = categoryEnum
     val resolvedGranularity = RakeScheduleEngine.granularityFor(resolvedCategory)
-    return mapOf(
-      "road" to roadKey.name,
-      "rakeId" to rakeId.trim().take(128),
-      "rakeName" to rakeName.trim().take(80),
-      "rakeCategory" to resolvedCategory.name,
-      "coachCount" to coachCount.coerceIn(1L, RakeScheduleEngine.MAX_COACHES_PER_RAKE.toLong()),
-      "granularity" to resolvedGranularity.name,
-      "itemSchedules" to cleanSchedules,
-      "itemLabels" to cleanLabels,
-      "remarks" to remarks.trim().take(200)
-    )
+    return buildMap {
+      put("road", roadKey.name)
+      put("rakeId", rakeId.trim().take(128))
+      put("rakeName", rakeName.trim().take(80))
+      put("rakeCategory", resolvedCategory.name)
+      put("coachCount", coachCount.coerceIn(1L, RakeScheduleEngine.MAX_COACHES_PER_RAKE.toLong()))
+      put("granularity", resolvedGranularity.name)
+      put("itemSchedules", cleanSchedules)
+      put("itemLabels", cleanLabels)
+      put("remarks", remarks.trim().take(200))
+      val cleanStart = startEnd.trim().take(20)
+      val cleanFinish = finishEnd.trim().take(20)
+      if (cleanStart.isNotEmpty()) put("startEnd", cleanStart)
+      if (cleanFinish.isNotEmpty()) put("finishEnd", cleanFinish)
+    }
   }
 }
 
@@ -171,8 +222,74 @@ object RakeScheduleEngine {
   const val TOTAL_STANDARD_PIT_CAPACITY = STANDARD_PIT_COACHES_PER_ROAD * 3
 
   private val shareDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy (EEEE)")
+  private val maintenanceDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
   fun documentId(date: LocalDate): String = date.toString()
+
+  fun normalizeIsoDate(raw: String?): String {
+    val clean = raw?.trim()?.take(10).orEmpty()
+    if (clean.length != 10) return ""
+    return runCatching { LocalDate.parse(clean).toString() }.getOrDefault("")
+  }
+
+  fun maxIsoDate(first: String, second: String): String {
+    val a = normalizeIsoDate(first)
+    val b = normalizeIsoDate(second)
+    return when {
+      a.isBlank() -> b
+      b.isBlank() -> a
+      b > a -> b
+      else -> a
+    }
+  }
+
+  fun formatMaintenanceDate(isoDate: String): String {
+    val clean = normalizeIsoDate(isoDate)
+    if (clean.isBlank()) return ""
+    return runCatching { LocalDate.parse(clean).format(maintenanceDateFormatter) }.getOrDefault(clean)
+  }
+
+  /**
+   * Computes the latest IA, IC, and POH done dates for [rake] by combining all saved
+   * daily rake maintenance schedule records with any baseline/manual dates saved on [rake].
+   */
+  fun computeLastMaintenanceDates(
+    rake: RakeFormation,
+    schedules: List<DailyRakeScheduleRecord>
+  ): RakeLastMaintenanceDates {
+    var bestIa = normalizeIsoDate(rake.lastIaDate)
+    var bestIc = normalizeIsoDate(rake.lastIcDate)
+    var bestPoh = normalizeIsoDate(rake.lastPohDate)
+
+    val targetId = rake.id.trim()
+    val targetName = rake.rakeName.trim()
+
+    schedules.forEach { record ->
+      val schedDate = normalizeIsoDate(record.date.ifBlank { record.id })
+      if (schedDate.isBlank()) return@forEach
+      record.roads.values.forEach { entry ->
+        val matchesById = targetId.isNotBlank() && entry.rakeId.trim() == targetId
+        val matchesByName = targetName.isNotBlank() &&
+          entry.rakeName.trim().equals(targetName, ignoreCase = true)
+        if (!matchesById && !matchesByName) return@forEach
+
+        entry.itemSchedules.values.forEach { rawType ->
+          when (RakeScheduleType.fromRaw(rawType)) {
+            RakeScheduleType.IA -> bestIa = maxIsoDate(bestIa, schedDate)
+            RakeScheduleType.IC, RakeScheduleType.IC2 -> bestIc = maxIsoDate(bestIc, schedDate)
+            RakeScheduleType.POH -> bestPoh = maxIsoDate(bestPoh, schedDate)
+            else -> Unit
+          }
+        }
+      }
+    }
+
+    return RakeLastMaintenanceDates(
+      lastIaDate = bestIa,
+      lastIcDate = bestIc,
+      lastPohDate = bestPoh
+    )
+  }
 
   /**
    * Conventional EMU rakes are scheduled coach-wise.
@@ -190,8 +307,8 @@ object RakeScheduleEngine {
 
   /**
    * Schedule types applicable to each rake category:
-   * - EMU, MEMU, BHEL, Spare Unit: Trip, Ia, Ic
-   * - Vande Bharat: Trip, Weekly, Monthly, Quarterly (as written on depot whiteboard)
+   * - EMU, MEMU, BHEL, Spare Unit: Trip, IA, IC, IC₂, POH, A/POH, Special attention
+   * - Vande Bharat: Weekly, Monthly, Quarterly, POH
    */
   fun scheduleOptionsFor(category: RakeCategory): List<RakeScheduleType> = when (category) {
     RakeCategory.VANDE_BHARAT -> RakeScheduleType.vandeBharatOptions
@@ -200,6 +317,36 @@ object RakeScheduleEngine {
     RakeCategory.MEMU_3PHASE_12CAR,
     RakeCategory.MEMU_BHEL,
     RakeCategory.SPARE_UNIT -> RakeScheduleType.emuMemuOptions
+  }
+
+  /**
+   * ShiftIncharge, SSE, and Admin can reassign or swap road numbers of already-scheduled rakes
+   * when morning pit placement changes from the previous day's plan.
+   */
+  fun canChangeScheduleRoads(role: UserRole): Boolean =
+    role == UserRole.SHIFT_INCHARGE || role == UserRole.SSE || role == UserRole.ADMIN
+
+  /**
+   * Moves the scheduled rake from [fromRoad] to [toRoad].
+   * If [toRoad] already has a scheduled rake, the two rakes swap road numbers while preserving
+   * all unit/coach schedules, labels, and road remarks intact.
+   */
+  fun moveOrSwapRoad(
+    roads: Map<MaintenanceRoad, RoadScheduleEntry>,
+    fromRoad: MaintenanceRoad,
+    toRoad: MaintenanceRoad
+  ): Map<MaintenanceRoad, RoadScheduleEntry> {
+    if (fromRoad == toRoad) return roads
+    val source = roads[fromRoad]?.takeIf { it.rakeId.isNotBlank() } ?: return roads
+    val target = roads[toRoad]?.takeIf { it.rakeId.isNotBlank() }
+    val updated = LinkedHashMap<MaintenanceRoad, RoadScheduleEntry>(roads)
+    updated[toRoad] = source.copy(road = toRoad.name)
+    if (target != null) {
+      updated[fromRoad] = target.copy(road = fromRoad.name)
+    } else {
+      updated.remove(fromRoad)
+    }
+    return updated
   }
 
   /**
@@ -310,7 +457,9 @@ object RakeScheduleEngine {
     road: MaintenanceRoad,
     rake: RakeFormation,
     existingSchedules: Map<String, String> = emptyMap(),
-    remarks: String = ""
+    remarks: String = "",
+    startEnd: String = rake.startEnd,
+    finishEnd: String = rake.finishEnd
   ): RoadScheduleEntry {
     val targets = buildTargets(rake)
     val allowedKeys = targets.map { it.key }.toSet()
@@ -332,7 +481,9 @@ object RakeScheduleEngine {
       granularity = granularityFor(category).name,
       itemSchedules = cleanSchedules,
       itemLabels = labels,
-      remarks = remarks.trim().take(200)
+      remarks = remarks.trim().take(200),
+      startEnd = startEnd.trim().take(20),
+      finishEnd = finishEnd.trim().take(20)
     )
   }
 
@@ -361,7 +512,9 @@ object RakeScheduleEngine {
           road = road,
           rake = liveRake,
           existingSchedules = raw.itemSchedules,
-          remarks = raw.remarks
+          remarks = raw.remarks,
+          startEnd = raw.startEnd,
+          finishEnd = raw.finishEnd
         )
       } else {
         val coachCount = raw.coachCount.toInt()
@@ -391,7 +544,9 @@ object RakeScheduleEngine {
           granularity = granularity.name,
           itemSchedules = cleanSchedules,
           itemLabels = cleanLabels,
-          remarks = raw.remarks.trim().take(200)
+          remarks = raw.remarks.trim().take(200),
+          startEnd = raw.startEnd.trim().take(20),
+          finishEnd = raw.finishEnd.trim().take(20)
         )
       }
     }
@@ -420,7 +575,9 @@ object RakeScheduleEngine {
           val category = liveRake?.categoryEnum ?: entry.categoryEnum
           val granularity = granularityFor(category)
           val coachCount = liveRake?.carCount ?: entry.coachCount.toInt()
-          appendLine("${road.shortLabel} / ${category.shortLabel} → $rakeName ($coachCount-Car · ${granularity.label})")
+          val dir = entry.directionLabel.ifBlank { liveRake?.directionLabel.orEmpty() }
+          val dirSuffix = if (dir.isNotBlank()) " · Dir: $dir" else ""
+          appendLine("${road.shortLabel} / ${category.shortLabel} → $rakeName ($coachCount-Car · ${granularity.label}$dirSuffix)")
           if (liveRake != null) {
             val targets = buildTargets(liveRake)
             targets.forEach { target ->

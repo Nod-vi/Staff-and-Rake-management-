@@ -58,6 +58,14 @@ val SignalCrimson = Color(0xFFFF3B30)
 val SignalCrimsonContainer = Color(0xCCFEE2E2)
 val SignalCrimsonOnContainer = Color(0xFF991B1B)
 
+val SignalIndigo = Color(0xFF6366F1)
+val SignalIndigoContainer = Color(0xCCE0E7FF)
+val SignalIndigoOnContainer = Color(0xFF312E81)
+
+val SignalRose = Color(0xFFDB2777)
+val SignalRoseContainer = Color(0xCCFCE7F3)
+val SignalRoseOnContainer = Color(0xFF831843)
+
 // Daily Duties Sheet Palette (crisp WhatsApp export sheet)
 val DutySheetNavy = Color(0xFF1F3B63)
 val DutySheetNavyBright = Color(0xFF2B4F82)

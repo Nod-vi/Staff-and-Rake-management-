@@ -2732,7 +2732,10 @@ class RosterViewModel(
       finishEnd = rake.finishEnd.trim().take(20),
       remarks = rake.remarks.trim().take(300),
       sortOrder = nextSortOrder,
-      coaches = cleanedCoaches
+      coaches = cleanedCoaches,
+      lastIaDate = RakeScheduleEngine.normalizeIsoDate(rake.lastIaDate),
+      lastIcDate = RakeScheduleEngine.normalizeIsoDate(rake.lastIcDate),
+      lastPohDate = RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate)
     )
 
     viewModelScope.launch {
@@ -2801,7 +2804,9 @@ class RosterViewModel(
     date: LocalDate,
     session: RakePositionSession,
     selections: Map<String, String>,
-    remarks: String
+    remarks: String,
+    trainNumbers: Map<String, String> = emptyMap(),
+    tmrNumbers: Map<String, String> = emptyMap()
   ) {
     val linkedStaffId = currentUserProfile.value?.staffId?.trim().orEmpty()
     val currentAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
@@ -2829,6 +2834,8 @@ class RosterViewModel(
       existingLabels = existingRecord?.positionLabels ?: emptyMap(),
       session = session
     )
+    val cleanTrainNumbers = RakePositionEngine.sanitizeTagTextMap(trainNumbers, session, maxLength = 32)
+    val cleanTmrNumbers = RakePositionEngine.sanitizeTagTextMap(tmrNumbers, session, maxLength = 32)
     val cleanRemarks = remarks.trim().take(300)
     val record = RakePositionRecord(
       id = docId,
@@ -2837,6 +2844,8 @@ class RosterViewModel(
       session = session.name,
       positions = cleanPositions,
       positionLabels = cleanLabels,
+      trainNumbers = cleanTrainNumbers,
+      tmrNumbers = cleanTmrNumbers,
       remarks = cleanRemarks
     )
     viewModelScope.launch {
@@ -2896,6 +2905,73 @@ class RosterViewModel(
             updatedByUid = _actorUid.value,
             updatedByName = _actorName.value
           )
+          // Keep affected RakeFormation records' last IA / IC / POH dates synced durably
+          val allSchedulesAfterSave = rakeSchedulesState.value
+            .filterNot { it.id == dateStr || it.date == dateStr } + record
+          val affectedRakeIds = buildSet {
+            cleanRoads.values.forEach { if (it.rakeId.isNotBlank()) add(it.rakeId.trim()) }
+            existingRecord?.roads?.values?.forEach { if (it.rakeId.isNotBlank()) add(it.rakeId.trim()) }
+          }
+          val rakesById = rakesState.value.associateBy { it.id.trim() }
+          affectedRakeIds.forEach { rakeId ->
+            val liveRake = rakesById[rakeId] ?: return@forEach
+            val newEntry = cleanRoads.values.firstOrNull { it.rakeId.trim() == rakeId }
+            val newTypes = newEntry?.itemSchedules?.values
+              ?.map { com.example.model.RakeScheduleType.fromRaw(it) }
+              ?.toSet()
+              ?: emptySet()
+            val otherSchedules = allSchedulesAfterSave.filterNot { it.id == dateStr || it.date == dateStr }
+            val recomputedWithoutDate = RakeScheduleEngine.computeLastMaintenanceDates(
+              rake = liveRake.copy(
+                lastIaDate = if (liveRake.lastIaDate == dateStr) "" else liveRake.lastIaDate,
+                lastIcDate = if (liveRake.lastIcDate == dateStr) "" else liveRake.lastIcDate,
+                lastPohDate = if (liveRake.lastPohDate == dateStr) "" else liveRake.lastPohDate
+              ),
+              schedules = otherSchedules
+            )
+            val nextIa = if (com.example.model.RakeScheduleType.IA in newTypes) {
+              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastIaDate, dateStr)
+            } else if (liveRake.lastIaDate == dateStr) {
+              recomputedWithoutDate.lastIaDate
+            } else {
+              RakeScheduleEngine.normalizeIsoDate(liveRake.lastIaDate)
+            }
+            val hasIcSchedule = com.example.model.RakeScheduleType.IC in newTypes ||
+              com.example.model.RakeScheduleType.IC2 in newTypes
+            val nextIc = if (hasIcSchedule) {
+              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastIcDate, dateStr)
+            } else if (liveRake.lastIcDate == dateStr) {
+              recomputedWithoutDate.lastIcDate
+            } else {
+              RakeScheduleEngine.normalizeIsoDate(liveRake.lastIcDate)
+            }
+            val nextPoh = if (com.example.model.RakeScheduleType.POH in newTypes) {
+              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastPohDate, dateStr)
+            } else if (liveRake.lastPohDate == dateStr) {
+              recomputedWithoutDate.lastPohDate
+            } else {
+              RakeScheduleEngine.normalizeIsoDate(liveRake.lastPohDate)
+            }
+            if (nextIa != liveRake.lastIaDate ||
+              nextIc != liveRake.lastIcDate ||
+              nextPoh != liveRake.lastPohDate
+            ) {
+              runCatching {
+                repository.saveRakeFormation(
+                  rake = liveRake.copy(
+                    lastIaDate = nextIa,
+                    lastIcDate = nextIc,
+                    lastPohDate = nextPoh
+                  ),
+                  existingDocPresent = true,
+                  updatedByUid = _actorUid.value,
+                  updatedByName = _actorName.value
+                )
+              }.onFailure { err ->
+                Log.w(TAG, "Non-fatal sync of last IA/IC/POH dates on rake $rakeId", err)
+              }
+            }
+          }
         }
         val assignedCount = cleanRoads.size
         val scheduledItems = cleanRoads.values.sumOf { it.scheduledItemCount }
@@ -2904,6 +2980,64 @@ class RosterViewModel(
         throw e
       } catch (e: Exception) {
         _actionStatus.value = "Failed to save rake schedule: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  /**
+   * Reassigns road numbers (Road 1 / Road 2 / Road 3) of scheduled rakes for [date] when
+   * morning shed placement differs from the prior day's plan. Strictly allowed for
+   * ShiftIncharge, SSE, and Admin roles.
+   */
+  fun reassignDailyRakeScheduleRoads(
+    date: LocalDate,
+    updatedRoads: Map<MaintenanceRoad, RoadScheduleEntry>,
+    remarksOverride: String? = null
+  ) {
+    val activeRole = currentAccess().role
+    if (!RakeScheduleEngine.canChangeScheduleRoads(activeRole)) {
+      _actionStatus.value = "Only ShiftIncharge, SSE, or Admin can change road numbers of scheduled rakes."
+      return
+    }
+    val dateStr = RakeScheduleEngine.documentId(date)
+    val existingRecord = rakeSchedulesState.value.firstOrNull {
+      it.id == dateStr || it.date == dateStr
+    }
+    val cleanRoads = RakeScheduleEngine.sanitizeAndDeduplicate(
+      rawRoads = updatedRoads,
+      allRakes = rakesState.value
+    )
+    val finalRemarks = (remarksOverride ?: existingRecord?.remarks.orEmpty()).trim().take(300)
+    val record = DailyRakeScheduleRecord(
+      id = dateStr,
+      userId = depotId,
+      date = dateStr,
+      roads = cleanRoads,
+      remarks = finalRemarks
+    )
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.saveDailyRakeSchedule(
+            record = record,
+            existingDocPresent = existingRecord != null,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        val summary = MaintenanceRoad.entries.mapNotNull { road ->
+          cleanRoads[road.name]?.takeIf { it.rakeName.isNotBlank() }?.let { entry ->
+            "${road.shortLabel}: ${entry.rakeName}"
+          }
+        }.joinToString(" · ").ifBlank { "No roads assigned" }
+        _actionStatus.value = "Updated road numbers for $dateStr ($summary)."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to update road numbers: ${e.localizedMessage ?: "Error"}"
       } finally {
         _isBusy.value = false
       }

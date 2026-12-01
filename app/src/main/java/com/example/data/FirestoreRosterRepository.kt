@@ -1173,6 +1173,9 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     val cleanFinish = rake.finishEnd.trim().take(20)
     val cleanRemarks = rake.remarks.trim().take(300)
     val cleanSortOrder = rake.sortOrder.coerceIn(0L, 999999L)
+    val cleanLastIaDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastIaDate)
+    val cleanLastIcDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastIcDate)
+    val cleanLastPohDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate)
     val coaches = RakeFormationEngine.reindexCoaches(rake.sortedCoaches).map { it.toFirestoreMap() }
     try {
       val exists = existingDocPresent || docRef.existsOfflineAware()
@@ -1188,6 +1191,9 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             "remarks" to cleanRemarks,
             "sortOrder" to cleanSortOrder,
             "coaches" to coaches,
+            "lastIaDate" to cleanLastIaDate,
+            "lastIcDate" to cleanLastIcDate,
+            "lastPohDate" to cleanLastPohDate,
             "updatedByUid" to actorUid,
             "updatedByName" to actorName,
             "updatedAt" to FieldValue.serverTimestamp()
@@ -1206,6 +1212,9 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             "remarks" to cleanRemarks,
             "sortOrder" to cleanSortOrder,
             "coaches" to coaches,
+            "lastIaDate" to cleanLastIaDate,
+            "lastIcDate" to cleanLastIcDate,
+            "lastPohDate" to cleanLastPohDate,
             "updatedByUid" to actorUid,
             "updatedByName" to actorName,
             "createdAt" to FieldValue.serverTimestamp(),
@@ -1284,6 +1293,12 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     val cleanLabels = record.positionLabels.entries
       .filter { it.key.isNotBlank() && it.value.isNotBlank() }
       .associate { it.key.trim() to it.value.trim().take(80) }
+    val cleanTrainNumbers = record.trainNumbers.entries
+      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+      .associate { it.key.trim() to it.value.trim().take(32) }
+    val cleanTmrNumbers = record.tmrNumbers.entries
+      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+      .associate { it.key.trim() to it.value.trim().take(32) }
     val cleanRemarks = record.remarks.trim().take(300)
     try {
       val exists = existingDocPresent || docRef.existsOfflineAware()
@@ -1292,6 +1307,8 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
           mapOf(
             "positions" to cleanPositions,
             "positionLabels" to cleanLabels,
+            "trainNumbers" to cleanTrainNumbers,
+            "tmrNumbers" to cleanTmrNumbers,
             "remarks" to cleanRemarks,
             "updatedByUid" to actorUid,
             "updatedByName" to actorName,
@@ -1306,6 +1323,8 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             "session" to session.name,
             "positions" to cleanPositions,
             "positionLabels" to cleanLabels,
+            "trainNumbers" to cleanTrainNumbers,
+            "tmrNumbers" to cleanTmrNumbers,
             "remarks" to cleanRemarks,
             "updatedByUid" to actorUid,
             "updatedByName" to actorName,

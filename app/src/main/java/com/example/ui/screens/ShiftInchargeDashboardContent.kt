@@ -122,6 +122,7 @@ fun ShiftInchargeDashboardContent(
   isBusy: Boolean = false,
   onSelectShiftIncharge: (String, StaffMember?) -> Unit = { _, _ -> },
   onArchiveDefectsToJobCard: (List<com.example.model.OnlineDefectRecord>, java.time.LocalDate) -> Unit = { _, _ -> },
+  onReassignRakeScheduleRoads: (java.time.LocalDate, Map<com.example.model.MaintenanceRoad, com.example.model.RoadScheduleEntry>) -> Unit = { _, _ -> },
   onOpenRakeSchedule: (() -> Unit)? = null,
   onOpenPermissionsTab: () -> Unit,
   shiftHandovers: List<ShiftHandoverRecord> = emptyList(),
@@ -565,9 +566,11 @@ fun ShiftInchargeDashboardContent(
           onlineDefects = onlineDefects,
           date = nowDateTime.toLocalDate(),
           canEditSchedule = canEditRakeSchedule,
+          canChangeRoadNumbers = true,
           canArchiveDefectsToJobCard = canArchiveDefectsToJobCard,
           isBusy = isBusy,
           onArchiveDefectsToJobCard = onArchiveDefectsToJobCard,
+          onReassignScheduleRoads = onReassignRakeScheduleRoads,
           onOpenScheduleTab = onOpenRakeSchedule
         )
       }

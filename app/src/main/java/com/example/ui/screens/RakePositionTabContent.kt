@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,17 +23,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsSubway
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
@@ -41,6 +52,7 @@ import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,19 +64,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -81,6 +99,7 @@ import com.example.model.RakePositionSession
 import com.example.model.RakePositionTag
 import com.example.model.ResolvedRoleAccess
 import com.example.model.ShiftSlotAssignment
+import com.example.share.RakePositionExporter
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
 import com.example.ui.theme.DepotTealOnContainer
@@ -98,11 +117,14 @@ import com.example.ui.theme.SafetyAmber
 import com.example.ui.theme.SafetyAmberContainer
 import com.example.ui.theme.SafetyAmberOnContainer
 import com.example.ui.theme.SignalCrimson
+import com.example.ui.theme.SignalCrimsonContainer
+import com.example.ui.theme.SignalCrimsonOnContainer
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
 import com.example.ui.theme.liquidGlassAccent
 import com.example.ui.theme.liquidGlassSurface
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.LocalTime
@@ -121,7 +143,7 @@ fun RakePositionTabContent(
   linkedStaffId: String,
   assignments: List<ShiftSlotAssignment>,
   isBusy: Boolean,
-  onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String) -> Unit,
+  onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String, Map<String, String>, Map<String, String>) -> Unit,
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -197,12 +219,24 @@ fun RakePositionTabContent(
   }
 
   var draftSelections by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var draftTrainNumbers by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+  var draftTmrNumbers by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var draftRemarks by remember { mutableStateOf("") }
   var activePickerTag by remember { mutableStateOf<RakePositionTag?>(null) }
   var showClearConfirm by remember { mutableStateOf(false) }
+  var showShareDialog by remember { mutableStateOf(false) }
 
-  LaunchedEffect(activeDocId, savedRecord?.positions, savedRecord?.remarks, allowedSessionKeys) {
+  LaunchedEffect(
+    activeDocId,
+    savedRecord?.positions,
+    savedRecord?.trainNumbers,
+    savedRecord?.tmrNumbers,
+    savedRecord?.remarks,
+    allowedSessionKeys
+  ) {
     draftSelections = (savedRecord?.positions ?: emptyMap()).filterKeys { it in allowedSessionKeys }
+    draftTrainNumbers = (savedRecord?.trainNumbers ?: emptyMap()).filterKeys { it in allowedSessionKeys }
+    draftTmrNumbers = (savedRecord?.tmrNumbers ?: emptyMap()).filterKeys { it in allowedSessionKeys }
     draftRemarks = savedRecord?.remarks.orEmpty()
   }
 
@@ -213,10 +247,22 @@ fun RakePositionTabContent(
   val memuAssignedCount = remember(draftSelections, isMorningSession) {
     if (!isMorningSession) 0 else RakePositionTag.memuTags.count { !draftSelections[it.name].isNullOrBlank() }
   }
-  val hasUnsavedChanges = remember(draftSelections, draftRemarks, savedRecord, allowedSessionKeys) {
+  val hasUnsavedChanges = remember(
+    draftSelections,
+    draftTrainNumbers,
+    draftTmrNumbers,
+    draftRemarks,
+    savedRecord,
+    allowedSessionKeys
+  ) {
     val savedPositions = (savedRecord?.positions ?: emptyMap()).filterKeys { it in allowedSessionKeys }
+    val savedTrains = (savedRecord?.trainNumbers ?: emptyMap()).filterKeys { it in allowedSessionKeys }
+    val savedTmrs = (savedRecord?.tmrNumbers ?: emptyMap()).filterKeys { it in allowedSessionKeys }
     val savedRemarks = savedRecord?.remarks.orEmpty()
-    draftSelections != savedPositions || draftRemarks.trim() != savedRemarks.trim()
+    draftSelections != savedPositions ||
+      draftTrainNumbers != savedTrains ||
+      draftTmrNumbers != savedTmrs ||
+      draftRemarks.trim() != savedRemarks.trim()
   }
 
   val savedTimestampLabel = remember(savedRecord?.updatedAt) {
@@ -481,7 +527,14 @@ fun RakePositionTabContent(
             if (canEdit) {
               Button(
                 onClick = {
-                  onSaveRakePosition(activeDate, activeSession, draftSelections, draftRemarks)
+                  onSaveRakePosition(
+                    activeDate,
+                    activeSession,
+                    draftSelections,
+                    draftRemarks,
+                    draftTrainNumbers,
+                    draftTmrNumbers
+                  )
                 },
                 enabled = !isBusy,
                 modifier = Modifier
@@ -516,11 +569,15 @@ fun RakePositionTabContent(
                 onClick = {
                   val mergedRaw = LinkedHashMap<String, String>()
                   val mergedLabels = LinkedHashMap<String, String>()
+                  val mergedTrains = LinkedHashMap<String, String>()
+                  val mergedTmrs = LinkedHashMap<String, String>()
                   if (isMorningSession) {
                     // Carry over yesterday's Morning MEMU links first, then overlay yesterday's Evening R1–R12
                     prevMorningRecord?.let { pm ->
                       pm.positions.forEach { (k, v) -> mergedRaw[k] = v }
                       pm.positionLabels.forEach { (k, v) -> mergedLabels[k] = v }
+                      pm.trainNumbers.forEach { (k, v) -> mergedTrains[k] = v }
+                      pm.tmrNumbers.forEach { (k, v) -> mergedTmrs[k] = v }
                     }
                     previousRecord?.let { pe ->
                       pe.positions.forEach { (k, v) -> mergedRaw[k] = v }
@@ -539,6 +596,10 @@ fun RakePositionTabContent(
                     session = activeSession
                   )
                   draftSelections = sanitized
+                  if (isMorningSession) {
+                    draftTrainNumbers = mergedTrains.filterKeys { it in allowedSessionKeys }
+                    draftTmrNumbers = mergedTmrs.filterKeys { it in allowedSessionKeys }
+                  }
                 },
                 enabled = !isBusy && canCopyPrev,
                 modifier = Modifier
@@ -556,7 +617,12 @@ fun RakePositionTabContent(
 
               OutlinedButton(
                 onClick = { showClearConfirm = true },
-                enabled = !isBusy && (draftSelections.isNotEmpty() || draftRemarks.isNotBlank()),
+                enabled = !isBusy && (
+                  draftSelections.isNotEmpty() ||
+                    draftTrainNumbers.isNotEmpty() ||
+                    draftTmrNumbers.isNotEmpty() ||
+                    draftRemarks.isNotBlank()
+                  ),
                 modifier = Modifier
                   .heightIn(min = 48.dp)
                   .testTag("rake_pos_clear_button")
@@ -576,27 +642,7 @@ fun RakePositionTabContent(
             }
 
             FilledTonalButton(
-              onClick = {
-                val shareBody = RakePositionEngine.formatShareText(
-                  date = activeDate,
-                  session = activeSession,
-                  positions = draftSelections,
-                  positionLabels = savedRecord?.positionLabels ?: emptyMap(),
-                  allRakes = rakes,
-                  remarks = draftRemarks
-                )
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                  type = "text/plain"
-                  putExtra(
-                    Intent.EXTRA_SUBJECT,
-                    "Rake Position — $activeDate (${activeSession.label})"
-                  )
-                  putExtra(Intent.EXTRA_TEXT, shareBody)
-                }
-                context.startActivity(
-                  Intent.createChooser(sendIntent, "Share Rake Position")
-                )
-              },
+              onClick = { showShareDialog = true },
               modifier = Modifier
                 .heightIn(min = 48.dp)
                 .testTag("rake_pos_share_button")
@@ -618,15 +664,18 @@ fun RakePositionTabContent(
     item(key = "emu_section") {
       RakePositionGroupCard(
         group = RakePositionGroup.EMU,
+        session = activeSession,
         tags = RakePositionTag.emuTags,
         assignedCount = emuAssignedCount,
-        tagBadgeWidth = 64.dp,
+        tagBadgeWidth = 68.dp,
         accentColor = RailwayCobalt,
         accentContainer = RailwayCobaltContainer,
         accentOnContainer = RailwayCobaltOnContainer,
         placeholderText = stringResource(R.string.rake_position_select_emu),
         unassignedText = stringResource(R.string.rake_position_unassigned),
         draftSelections = draftSelections,
+        draftTrainNumbers = draftTrainNumbers,
+        draftTmrNumbers = draftTmrNumbers,
         savedLabels = savedRecord?.positionLabels ?: emptyMap(),
         rakesById = rakesById,
         canEdit = canEdit,
@@ -641,6 +690,7 @@ fun RakePositionTabContent(
       item(key = "memu_section") {
         RakePositionGroupCard(
           group = RakePositionGroup.MEMU,
+          session = activeSession,
           tags = RakePositionTag.memuTags,
           assignedCount = memuAssignedCount,
           tagBadgeWidth = 96.dp,
@@ -650,6 +700,8 @@ fun RakePositionTabContent(
           placeholderText = stringResource(R.string.rake_position_select_memu),
           unassignedText = stringResource(R.string.rake_position_unassigned),
           draftSelections = draftSelections,
+          draftTrainNumbers = draftTrainNumbers,
+          draftTmrNumbers = draftTmrNumbers,
           savedLabels = savedRecord?.positionLabels ?: emptyMap(),
           rakesById = rakesById,
           canEdit = canEdit,
@@ -733,7 +785,14 @@ fun RakePositionTabContent(
             if (hasUnsavedChanges) {
               Button(
                 onClick = {
-                  onSaveRakePosition(activeDate, activeSession, draftSelections, draftRemarks)
+                  onSaveRakePosition(
+                    activeDate,
+                    activeSession,
+                    draftSelections,
+                    draftRemarks,
+                    draftTrainNumbers,
+                    draftTmrNumbers
+                  )
                 },
                 enabled = !isBusy,
                 modifier = Modifier
@@ -841,6 +900,8 @@ fun RakePositionTabContent(
         Button(
           onClick = {
             draftSelections = emptyMap()
+            draftTrainNumbers = emptyMap()
+            draftTmrNumbers = emptyMap()
             draftRemarks = ""
             showClearConfirm = false
           },
@@ -857,11 +918,51 @@ fun RakePositionTabContent(
       }
     )
   }
+
+  if (showShareDialog) {
+    RakePositionShareDialog(
+      date = activeDate,
+      session = activeSession,
+      allRakes = rakes,
+      assignments = assignments,
+      draftSelections = draftSelections,
+      savedLabels = savedRecord?.positionLabels ?: emptyMap(),
+      draftTrainNumbers = draftTrainNumbers,
+      draftTmrNumbers = draftTmrNumbers,
+      remarks = draftRemarks,
+      canEdit = canEdit,
+      onUpdateSheetMetadata = { updatedTrains, updatedTmrs ->
+        draftTrainNumbers = updatedTrains
+        draftTmrNumbers = updatedTmrs
+      },
+      onShareText = {
+        val shareBody = RakePositionEngine.formatShareText(
+          date = activeDate,
+          session = activeSession,
+          positions = draftSelections,
+          positionLabels = savedRecord?.positionLabels ?: emptyMap(),
+          allRakes = rakes,
+          remarks = draftRemarks
+        )
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+          type = "text/plain"
+          putExtra(
+            Intent.EXTRA_SUBJECT,
+            "Rake Position — $activeDate (${activeSession.label})"
+          )
+          putExtra(Intent.EXTRA_TEXT, shareBody)
+        }
+        context.startActivity(Intent.createChooser(sendIntent, "Share Rake Position"))
+      },
+      onDismiss = { showShareDialog = false }
+    )
+  }
 }
 
 @Composable
 private fun RakePositionGroupCard(
   group: RakePositionGroup,
+  session: RakePositionSession,
   tags: List<RakePositionTag>,
   assignedCount: Int,
   tagBadgeWidth: Dp,
@@ -871,6 +972,8 @@ private fun RakePositionGroupCard(
   placeholderText: String,
   unassignedText: String,
   draftSelections: Map<String, String>,
+  draftTrainNumbers: Map<String, String>,
+  draftTmrNumbers: Map<String, String>,
   savedLabels: Map<String, String>,
   rakesById: Map<String, RakeFormation>,
   canEdit: Boolean,
@@ -935,6 +1038,8 @@ private fun RakePositionGroupCard(
       tags.forEach { tag ->
         val selectedId = draftSelections[tag.name]?.trim().orEmpty()
         val selectedRake = rakesById[selectedId]
+        val isCancelled = RakePositionEngine.isCancelledSelection(selectedId)
+        val isCustomText = RakePositionEngine.isCustomTextSelection(selectedId)
         val displayLabel = RakePositionEngine.resolveDisplayLabel(
           tag = tag,
           positions = draftSelections,
@@ -942,14 +1047,20 @@ private fun RakePositionGroupCard(
           rakesById = rakesById
         )
         val isFilled = displayLabel.isNotBlank()
+        val effectiveTrainNo = RakePositionEngine.effectiveTrainNumber(
+          tag = tag,
+          session = session,
+          savedTrainNumbers = draftTrainNumbers
+        )
+        val tmrNo = draftTmrNumbers[tag.name]?.trim().orEmpty()
 
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-          // Tag Label Badge (R1..R12 or 67785, 17694, 67776, SC MEMU, DKJ MEMU, BPQ MEMU)
-          Box(
+          // Tag Label Badge (R1..R12 with Train No. or 67785, 17694, 67776, SC MEMU, DKJ MEMU, BPQ MEMU)
+          Column(
             modifier = Modifier
               .width(tagBadgeWidth)
               .heightIn(min = 48.dp)
@@ -957,21 +1068,44 @@ private fun RakePositionGroupCard(
                 shape = RoundedCornerShape(14.dp),
                 topColor = GlassSurfaceBright,
                 bottomColor = GlassSurfaceSoft,
-                tintColor = if (isFilled) accentContainer else Color.Transparent,
+                tintColor = when {
+                  isCancelled -> SignalCrimsonContainer
+                  isFilled -> accentContainer
+                  else -> Color.Transparent
+                },
                 borderWidth = 1.dp
               )
-              .padding(horizontal = 6.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center
+              .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
           ) {
             Text(
               text = tag.label,
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.ExtraBold,
-              color = if (isFilled) accentOnContainer else MaterialTheme.colorScheme.onSurface,
+              color = when {
+                isCancelled -> SignalCrimsonOnContainer
+                isFilled -> accentOnContainer
+                else -> MaterialTheme.colorScheme.onSurface
+              },
               textAlign = TextAlign.Center,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
+            if (effectiveTrainNo.isNotBlank()) {
+              Text(
+                text = effectiveTrainNo,
+                style = MaterialTheme.typography.labelSmall,
+                color = when {
+                  isCancelled -> SignalCrimsonOnContainer.copy(alpha = 0.85f)
+                  isFilled -> accentOnContainer.copy(alpha = 0.82f)
+                  else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
           }
 
           // Dropdown Selector Field
@@ -982,6 +1116,7 @@ private fun RakePositionGroupCard(
               shape = RoundedCornerShape(14.dp),
               topColor = if (isFilled) GlassSurfaceBright else GlassSurfaceMid,
               bottomColor = GlassSurfaceSoft,
+              tintColor = if (isCancelled) SignalCrimsonContainer.copy(alpha = 0.35f) else Color.Transparent,
               borderWidth = 1.dp
             )
             .let { base ->
@@ -1013,27 +1148,67 @@ private fun RakePositionGroupCard(
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (isFilled) FontWeight.Bold else FontWeight.Normal,
-                color = if (isFilled) {
-                  MaterialTheme.colorScheme.onSurface
-                } else {
-                  MaterialTheme.colorScheme.onSurfaceVariant
+                color = when {
+                  isCancelled -> SignalCrimson
+                  isFilled -> MaterialTheme.colorScheme.onSurface
+                  else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
               )
-              if (selectedRake != null) {
-                val metaParts = buildList {
-                  add(shortRakeCategoryLabel(selectedRake.categoryEnum))
-                  if (selectedRake.coaches.isNotEmpty()) add("${selectedRake.coaches.size}-Car")
-                  if (selectedRake.tcasFitted) add("TCAS")
+              when {
+                isCancelled -> {
+                  val cancelMeta = if (tmrNo.isNotBlank()) {
+                    "${stringResource(R.string.rake_position_cancelled_subtitle)} · TMR: $tmrNo"
+                  } else {
+                    stringResource(R.string.rake_position_cancelled_subtitle)
+                  }
+                  Text(
+                    text = cancelMeta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SignalCrimson.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
                 }
-                Text(
-                  text = metaParts.joinToString(" · "),
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
+                isCustomText -> {
+                  val customMeta = if (tmrNo.isNotBlank()) {
+                    "${stringResource(R.string.rake_position_custom_subtitle)} · TMR: $tmrNo"
+                  } else {
+                    stringResource(R.string.rake_position_custom_subtitle)
+                  }
+                  Text(
+                    text = customMeta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
+                selectedRake != null -> {
+                  val metaParts = buildList {
+                    add(shortRakeCategoryLabel(selectedRake.categoryEnum))
+                    if (selectedRake.coaches.isNotEmpty()) add("${selectedRake.coaches.size}-Car")
+                    if (selectedRake.tcasFitted) add("TCAS")
+                    if (tmrNo.isNotBlank()) add("TMR: $tmrNo")
+                  }
+                  Text(
+                    text = metaParts.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
+                tmrNo.isNotBlank() -> {
+                  Text(
+                    text = "TMR: $tmrNo",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
               }
             }
 
@@ -1041,7 +1216,11 @@ private fun RakePositionGroupCard(
               Icon(
                 imageVector = Icons.Filled.ArrowDropDown,
                 contentDescription = "Choose rake for ${tag.label}",
-                tint = if (isFilled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = when {
+                  isCancelled -> SignalCrimson
+                  isFilled -> accentColor
+                  else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 modifier = Modifier.size(24.dp)
               )
             }
@@ -1062,6 +1241,11 @@ private fun RakeTagPickerDialog(
 ) {
   var searchQuery by remember { mutableStateOf("") }
   val currentSelectedId = currentSelections[tag.name]?.trim().orEmpty()
+  var customTextInput by remember(tag.name, currentSelectedId) {
+    mutableStateOf(RakePositionEngine.decodeCustomText(currentSelectedId))
+  }
+  val isCancelledSelected = RakePositionEngine.isCancelledSelection(currentSelectedId)
+  val isCustomSelected = RakePositionEngine.isCustomTextSelection(currentSelectedId)
 
   val totalEligibleCount = remember(allRakes, tag.group) {
     allRakes.count { RakePositionEngine.isEligibleForGroup(it, tag.group) }
@@ -1088,6 +1272,16 @@ private fun RakeTagPickerDialog(
     }
   }
 
+  val submitCustomText = {
+    val encoded = RakePositionEngine.encodeCustomText(customTextInput)
+    if (encoded.isNotBlank()) {
+      onSelectRake(encoded)
+    }
+  }
+
+  val accent = if (tag.group == RakePositionGroup.EMU) RailwayCobalt else DepotTeal
+  val selectedTint = if (tag.group == RakePositionGroup.EMU) RailwayCobaltContainer else DepotTealContainer
+
   Dialog(
     onDismissRequest = onDismiss,
     properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1096,7 +1290,7 @@ private fun RakeTagPickerDialog(
       modifier = Modifier
         .fillMaxWidth(0.92f)
         .widthIn(max = 520.dp)
-        .heightIn(max = 620.dp),
+        .heightIn(max = 640.dp),
       shape = RoundedCornerShape(24.dp),
       color = GlassPopupSurface,
       tonalElevation = 6.dp
@@ -1203,41 +1397,208 @@ private fun RakeTagPickerDialog(
           }
         }
 
-        // Available Rakes List
-        if (filteredRakes.isEmpty()) {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(vertical = 24.dp),
-            contentAlignment = Alignment.Center
-          ) {
-            Text(
-              text = if (availableRakes.isEmpty()) {
-                val groupName = if (tag.group == RakePositionGroup.EMU) "EMU" else "MEMU"
-                "All eligible $groupName rakes are already assigned to other tags."
-              } else {
-                "No available rakes match \"$searchQuery\"."
-              },
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              textAlign = TextAlign.Center
-            )
+        // Top Options (CANCELLED + Custom Text) & Available Rakes List
+        LazyColumn(
+          modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f, fill = false),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          // 1. CANCELLED option pinned at top for both EMU and MEMU
+          item(key = "option_cancelled") {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .liquidGlassSurface(
+                  shape = RoundedCornerShape(14.dp),
+                  topColor = GlassSurfaceBright,
+                  bottomColor = GlassSurfaceSoft,
+                  tintColor = if (isCancelledSelected) {
+                    SignalCrimsonContainer
+                  } else {
+                    SignalCrimsonContainer.copy(alpha = 0.45f)
+                  },
+                  borderWidth = 1.dp
+                )
+                .clickable { onSelectRake(RakePositionEngine.CANCELLED_VALUE) }
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("rake_pos_option_cancelled"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Cancel,
+                contentDescription = null,
+                tint = SignalCrimson,
+                modifier = Modifier.size(20.dp)
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = stringResource(R.string.rake_position_cancelled_label),
+                  style = MaterialTheme.typography.bodyLarge,
+                  fontWeight = FontWeight.ExtraBold,
+                  color = SignalCrimsonOnContainer
+                )
+                Text(
+                  text = stringResource(R.string.rake_position_cancelled_picker_subtitle),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = SignalCrimsonOnContainer.copy(alpha = 0.85f)
+                )
+              }
+              if (isCancelledSelected) {
+                Icon(
+                  imageVector = Icons.Filled.CheckCircle,
+                  contentDescription = "Selected",
+                  tint = SignalCrimson,
+                  modifier = Modifier.size(22.dp)
+                )
+              }
+            }
           }
-        } else {
-          LazyColumn(
-            modifier = Modifier
-              .fillMaxWidth()
-              .weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-          ) {
+
+          // 2. Custom Text input box alongside rake names for both EMU and MEMU
+          item(key = "option_custom_text") {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlassSurface(
+                  shape = RoundedCornerShape(14.dp),
+                  topColor = GlassSurfaceBright,
+                  bottomColor = GlassSurfaceSoft,
+                  tintColor = if (isCustomSelected) selectedTint.copy(alpha = 0.55f) else Color.Transparent,
+                  borderWidth = 1.dp
+                )
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.EditNote,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                  )
+                  Text(
+                    text = stringResource(R.string.rake_position_custom_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                  )
+                }
+                if (isCustomSelected) {
+                  Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                  )
+                }
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                OutlinedTextField(
+                  value = customTextInput,
+                  onValueChange = { updated ->
+                    if (updated.length <= RakePositionEngine.MAX_CUSTOM_TEXT_LENGTH) {
+                      customTextInput = updated
+                    }
+                  },
+                  singleLine = true,
+                  placeholder = {
+                    Text(
+                      text = stringResource(R.string.rake_position_custom_placeholder),
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  },
+                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                  keyboardActions = KeyboardActions(onDone = { submitCustomText() }),
+                  trailingIcon = if (customTextInput.isNotBlank()) {
+                    {
+                      IconButton(onClick = { customTextInput = "" }) {
+                        Icon(
+                          imageVector = Icons.Filled.Clear,
+                          contentDescription = "Clear custom text"
+                        )
+                      }
+                    }
+                  } else {
+                    null
+                  },
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("rake_pos_picker_custom_input")
+                )
+
+                Button(
+                  onClick = submitCustomText,
+                  enabled = customTextInput.isNotBlank(),
+                  colors = ButtonDefaults.buttonColors(containerColor = accent),
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("rake_pos_picker_custom_apply")
+                ) {
+                  Text(
+                    text = stringResource(R.string.rake_position_custom_apply),
+                    fontWeight = FontWeight.Bold
+                  )
+                }
+              }
+            }
+          }
+
+          if (filteredRakes.isEmpty()) {
+            item(key = "rakes_empty") {
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(vertical = 18.dp),
+                contentAlignment = Alignment.Center
+              ) {
+                Text(
+                  text = if (availableRakes.isEmpty()) {
+                    val groupName = if (tag.group == RakePositionGroup.EMU) "EMU" else "MEMU"
+                    "All eligible $groupName rakes are already assigned to other tags."
+                  } else {
+                    "No available rakes match \"$searchQuery\"."
+                  },
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  textAlign = TextAlign.Center
+                )
+              }
+            }
+          } else {
+            item(key = "rakes_section_header") {
+              Text(
+                text = if (tag.group == RakePositionGroup.EMU) {
+                  stringResource(R.string.rake_position_available_emu_header)
+                } else {
+                  stringResource(R.string.rake_position_available_memu_header)
+                },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+              )
+            }
+
             items(filteredRakes, key = { it.id }) { rake ->
               val isSelected = rake.id.trim() == currentSelectedId
-              val accent = if (tag.group == RakePositionGroup.EMU) RailwayCobalt else DepotTeal
-              val tint = if (isSelected) {
-                if (tag.group == RakePositionGroup.EMU) RailwayCobaltContainer else DepotTealContainer
-              } else {
-                Color.Transparent
-              }
+              val tint = if (isSelected) selectedTint else Color.Transparent
 
               Row(
                 modifier = Modifier
@@ -1286,6 +1647,341 @@ private fun RakeTagPickerDialog(
                 }
               }
             }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RakePositionShareDialog(
+  date: LocalDate,
+  session: RakePositionSession,
+  allRakes: List<RakeFormation>,
+  assignments: List<ShiftSlotAssignment>,
+  draftSelections: Map<String, String>,
+  savedLabels: Map<String, String>,
+  draftTrainNumbers: Map<String, String>,
+  draftTmrNumbers: Map<String, String>,
+  remarks: String,
+  canEdit: Boolean,
+  onUpdateSheetMetadata: (Map<String, String>, Map<String, String>) -> Unit,
+  onShareText: () -> Unit,
+  onDismiss: () -> Unit
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val sessionTags = remember(session) { RakePositionEngine.tagsForSession(session) }
+  val defaultStaffText = remember(date, session, assignments) {
+    RakePositionEngine.resolveOnDutyStaffLines(date, session, assignments).joinToString("\n")
+  }
+  var staffText by remember(date, session, defaultStaffText) { mutableStateOf(defaultStaffText) }
+  var trainMap by remember(date, session, draftTrainNumbers) {
+    mutableStateOf(
+      sessionTags.associate { tag ->
+        tag.name to RakePositionEngine.effectiveTrainNumber(tag, session, draftTrainNumbers)
+      }
+    )
+  }
+  var tmrMap by remember(date, session, draftTmrNumbers) {
+    mutableStateOf(
+      sessionTags.associate { tag ->
+        tag.name to draftTmrNumbers[tag.name].orEmpty()
+      }
+    )
+  }
+  var showDetailsEditor by remember { mutableStateOf(false) }
+  var isExporting by remember { mutableStateOf(false) }
+  var exportError by remember { mutableStateOf<String?>(null) }
+
+  val sheetData = remember(
+    date,
+    session,
+    draftSelections,
+    savedLabels,
+    trainMap,
+    tmrMap,
+    allRakes,
+    assignments,
+    staffText,
+    remarks
+  ) {
+    val customStaff = staffText
+      .lines()
+      .map { it.trim() }
+      .filter { it.isNotBlank() }
+    RakePositionExporter.buildSheetData(
+      date = date,
+      session = session,
+      positions = draftSelections,
+      positionLabels = savedLabels,
+      trainNumbers = trainMap,
+      tmrNumbers = tmrMap,
+      allRakes = allRakes,
+      assignments = assignments,
+      customStaffLines = customStaff,
+      remarks = remarks
+    )
+  }
+
+  val previewBitmap: Bitmap = remember(sheetData) {
+    RakePositionExporter.renderSheetBitmap(sheetData)
+  }
+  DisposableEffect(previewBitmap) {
+    onDispose {
+      if (!previewBitmap.isRecycled) {
+        previewBitmap.recycle()
+      }
+    }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false)
+  ) {
+    Surface(
+      shape = RoundedCornerShape(24.dp),
+      color = GlassPopupSurface,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+      modifier = Modifier
+        .fillMaxWidth(0.95f)
+        .widthIn(max = 580.dp)
+        .heightIn(max = 680.dp)
+        .testTag("rake_pos_share_dialog")
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        // Header
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = stringResource(R.string.rake_position_share_preview_title),
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold
+            )
+            Text(
+              text = "${sheetData.dateText} · ${sheetData.dutyText}",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          IconButton(
+            onClick = onDismiss,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("rake_pos_share_close")
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Close,
+              contentDescription = stringResource(R.string.rake_position_close_picker_cd)
+            )
+          }
+        }
+
+        // Toggle Edit Staff / Train No. / TMR
+        OutlinedButton(
+          onClick = { showDetailsEditor = !showDetailsEditor },
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("rake_pos_share_toggle_edit")
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Edit,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp)
+          )
+          Spacer(Modifier.width(6.dp))
+          Text(
+            text = if (showDetailsEditor) {
+              stringResource(R.string.rake_position_hide_sheet_details)
+            } else {
+              stringResource(R.string.rake_position_edit_sheet_details)
+            },
+            fontWeight = FontWeight.SemiBold
+          )
+        }
+
+        if (showDetailsEditor) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .weight(1f, fill = false)
+              .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            OutlinedTextField(
+              value = staffText,
+              onValueChange = { staffText = it.take(300) },
+              label = { Text(stringResource(R.string.rake_position_on_duty_staff_label)) },
+              placeholder = { Text("P RAM KUMAR--(SC)\nK DANIEL RAJ--(SC)") },
+              minLines = 2,
+              maxLines = 4,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rake_pos_share_staff_input")
+            )
+
+            sessionTags.forEach { tag ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Text(
+                  text = tag.sheetLinkLabel,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.width(86.dp),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+                OutlinedTextField(
+                  value = trainMap[tag.name].orEmpty(),
+                  onValueChange = { value ->
+                    val updated = trainMap.toMutableMap().apply {
+                      put(tag.name, value.take(24))
+                    }
+                    trainMap = updated
+                    if (canEdit) {
+                      onUpdateSheetMetadata(updated, tmrMap)
+                    }
+                  },
+                  singleLine = true,
+                  label = { Text("Train No.") },
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("rake_pos_share_train_${tag.name}")
+                )
+                OutlinedTextField(
+                  value = tmrMap[tag.name].orEmpty(),
+                  onValueChange = { value ->
+                    val updated = tmrMap.toMutableMap().apply {
+                      put(tag.name, value.take(20))
+                    }
+                    tmrMap = updated
+                    if (canEdit) {
+                      onUpdateSheetMetadata(trainMap, updated)
+                    }
+                  },
+                  singleLine = true,
+                  label = { Text("TMR No.") },
+                  modifier = Modifier
+                    .weight(1.2f)
+                    .testTag("rake_pos_share_tmr_${tag.name}")
+                )
+              }
+            }
+          }
+        } else {
+          // Scrollable live preview of the formatted Rake Position Sheet image
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .weight(1f, fill = false)
+              .clip(RoundedCornerShape(14.dp))
+              .verticalScroll(rememberScrollState())
+          ) {
+            Image(
+              bitmap = previewBitmap.asImageBitmap(),
+              contentDescription = "Formatted ${session.label} Rake Position Sheet Preview",
+              contentScale = ContentScale.FillWidth,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rake_pos_share_preview_image")
+            )
+          }
+        }
+
+        if (!exportError.isNullOrBlank()) {
+          Text(
+            text = exportError.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = SignalCrimson
+          )
+        }
+
+        // Action Buttons
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          OutlinedButton(
+            onClick = {
+              onShareText()
+              onDismiss()
+            },
+            enabled = !isExporting,
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("rake_pos_share_text_button")
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Share,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(text = stringResource(R.string.rake_position_share_text_button))
+          }
+
+          Button(
+            onClick = {
+              exportError = null
+              isExporting = true
+              scope.launch {
+                try {
+                  val pngFile = RakePositionExporter.createPngFile(context, sheetData)
+                  val uri = RakePositionExporter.getShareUri(context, pngFile)
+                  RakePositionExporter.launchImageShare(
+                    context = context,
+                    imageUri = uri,
+                    captionText = "${sheetData.bannerTitle} · ${sheetData.dateText}",
+                    chooserTitle = "Share ${session.label} Rake Position"
+                  )
+                  onDismiss()
+                } catch (e: Exception) {
+                  exportError = e.localizedMessage ?: "Failed to export rake position image."
+                } finally {
+                  isExporting = false
+                }
+              }
+            },
+            enabled = !isExporting,
+            colors = ButtonDefaults.buttonColors(containerColor = RailwayCobalt),
+            modifier = Modifier
+              .weight(1.3f)
+              .heightIn(min = 48.dp)
+              .testTag("rake_pos_share_image_button")
+          ) {
+            if (isExporting) {
+              CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(18.dp)
+              )
+            } else {
+              Icon(
+                imageVector = Icons.Filled.Image,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+              )
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = stringResource(R.string.rake_position_share_image_button),
+              fontWeight = FontWeight.Bold
+            )
           }
         }
       }

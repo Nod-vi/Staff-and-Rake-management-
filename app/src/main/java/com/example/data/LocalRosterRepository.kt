@@ -432,6 +432,12 @@ class LocalRosterRepository(
     val cleanLabels = record.positionLabels.entries
       .filter { it.key.isNotBlank() && it.value.isNotBlank() }
       .associate { it.key.trim() to it.value.trim().take(80) }
+    val cleanTrainNumbers = record.trainNumbers.entries
+      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+      .associate { it.key.trim() to it.value.trim().take(32) }
+    val cleanTmrNumbers = record.tmrNumbers.entries
+      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+      .associate { it.key.trim() to it.value.trim().take(32) }
     val saved = RakePositionRecord(
       id = docId,
       userId = LOCAL_USER_ID,
@@ -439,6 +445,8 @@ class LocalRosterRepository(
       session = session.name,
       positions = cleanPositions,
       positionLabels = cleanLabels,
+      trainNumbers = cleanTrainNumbers,
+      tmrNumbers = cleanTmrNumbers,
       remarks = record.remarks.trim().take(300),
       updatedByUid = updatedByUid.trim().take(128).ifBlank { DepotRoleManager.ADMIN_ACCOUNT_ID },
       updatedByName = updatedByName.trim().take(100).ifBlank { "Depot Control" },
@@ -474,7 +482,9 @@ class LocalRosterRepository(
           road = road.name,
           rakeId = entry.rakeId.trim().take(128),
           rakeName = entry.rakeName.trim().take(80),
-          remarks = entry.remarks.trim().take(200)
+          remarks = entry.remarks.trim().take(200),
+          startEnd = entry.startEnd.trim().take(20),
+          finishEnd = entry.finishEnd.trim().take(20)
         )
       }
     }
@@ -833,6 +843,9 @@ class LocalRosterRepository(
       remarks = rake.remarks.trim().take(300),
       sortOrder = rake.sortOrder.coerceIn(0L, 999999L),
       coaches = RakeFormationEngine.reindexCoaches(rake.sortedCoaches),
+      lastIaDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastIaDate),
+      lastIcDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastIcDate),
+      lastPohDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate),
       updatedByUid = updatedByUid.trim().take(128).ifBlank { DepotRoleManager.ADMIN_ACCOUNT_ID },
       updatedByName = updatedByName.trim().take(100).ifBlank { "Depot Control" },
       createdAt = existing?.createdAt ?: now,
@@ -1910,6 +1923,9 @@ class LocalRosterRepository(
               remarks = o.optString("remarks", ""),
               sortOrder = o.optLong("sortOrder", idx.toLong()),
               coaches = coaches,
+              lastIaDate = o.optString("lastIaDate", ""),
+              lastIcDate = o.optString("lastIcDate", ""),
+              lastPohDate = o.optString("lastPohDate", ""),
               updatedByUid = o.optString("updatedByUid", ""),
               updatedByName = o.optString("updatedByName", "")
             )
@@ -1949,6 +1965,26 @@ class LocalRosterRepository(
               if (k.isNotBlank() && v.isNotBlank()) labelsMap[k] = v
             }
           }
+          val trainMap = linkedMapOf<String, String>()
+          val trainObj = o.optJSONObject("trainNumbers")
+          if (trainObj != null) {
+            val keys = trainObj.keys()
+            while (keys.hasNext()) {
+              val k = keys.next()
+              val v = trainObj.optString(k, "")
+              if (k.isNotBlank() && v.isNotBlank()) trainMap[k] = v
+            }
+          }
+          val tmrMap = linkedMapOf<String, String>()
+          val tmrObj = o.optJSONObject("tmrNumbers")
+          if (tmrObj != null) {
+            val keys = tmrObj.keys()
+            while (keys.hasNext()) {
+              val k = keys.next()
+              val v = tmrObj.optString(k, "")
+              if (k.isNotBlank() && v.isNotBlank()) tmrMap[k] = v
+            }
+          }
           val updatedSec = o.optLong("updatedSec", 0L)
           RakePositionRecord(
             id = id,
@@ -1957,6 +1993,8 @@ class LocalRosterRepository(
             session = session,
             positions = positionsMap,
             positionLabels = labelsMap,
+            trainNumbers = trainMap,
+            tmrNumbers = tmrMap,
             remarks = o.optString("remarks", ""),
             updatedByUid = o.optString("updatedByUid", ""),
             updatedByName = o.optString("updatedByName", ""),
@@ -2013,7 +2051,9 @@ class LocalRosterRepository(
                 granularity = rObj.optString("granularity", ""),
                 itemSchedules = itemSchedules,
                 itemLabels = itemLabels,
-                remarks = rObj.optString("remarks", "")
+                remarks = rObj.optString("remarks", ""),
+                startEnd = rObj.optString("startEnd", ""),
+                finishEnd = rObj.optString("finishEnd", "")
               )
             }
           }
@@ -2501,6 +2541,9 @@ class LocalRosterRepository(
             put("remarks", rake.remarks)
             put("sortOrder", rake.sortOrder)
             put("coaches", coachesArr)
+            put("lastIaDate", rake.lastIaDate)
+            put("lastIcDate", rake.lastIcDate)
+            put("lastPohDate", rake.lastPohDate)
             put("updatedByUid", rake.updatedByUid)
             put("updatedByName", rake.updatedByName)
           }
@@ -2514,6 +2557,10 @@ class LocalRosterRepository(
         rec.positions.forEach { (k, v) -> posObj.put(k, v) }
         val lblObj = JSONObject()
         rec.positionLabels.forEach { (k, v) -> lblObj.put(k, v) }
+        val trainObj = JSONObject()
+        rec.trainNumbers.forEach { (k, v) -> trainObj.put(k, v) }
+        val tmrObj = JSONObject()
+        rec.tmrNumbers.forEach { (k, v) -> tmrObj.put(k, v) }
         rakePosArr.put(
           JSONObject().apply {
             put("id", rec.id)
@@ -2521,6 +2568,8 @@ class LocalRosterRepository(
             put("session", rec.sessionEnum.name)
             put("positions", posObj)
             put("positionLabels", lblObj)
+            put("trainNumbers", trainObj)
+            put("tmrNumbers", tmrObj)
             put("remarks", rec.remarks)
             put("updatedByUid", rec.updatedByUid)
             put("updatedByName", rec.updatedByName)
@@ -2550,6 +2599,8 @@ class LocalRosterRepository(
               put("itemSchedules", schedObj)
               put("itemLabels", lblObj)
               put("remarks", entry.remarks)
+              put("startEnd", entry.startEnd)
+              put("finishEnd", entry.finishEnd)
             }
           )
         }
