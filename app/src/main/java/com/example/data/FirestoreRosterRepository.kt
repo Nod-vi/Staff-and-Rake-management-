@@ -314,6 +314,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
               rakesSchemaVersion = snapshot.getLong("rakesSchemaVersion") ?: 0L,
               shiftInchargeSelectorEnabled = snapshot.getBoolean("shiftInchargeSelectorEnabled") ?: true,
               shiftHandoverAndShuntingEnabled = snapshot.getBoolean("shiftHandoverAndShuntingEnabled") ?: true,
+              showKzjRakesInPositionShare = snapshot.getBoolean("showKzjRakesInPositionShare") ?: false,
               activeShiftInchargeShiftKey = snapshot.getString("activeShiftInchargeShiftKey").orEmpty(),
               activeShiftInchargeStaffId = snapshot.getString("activeShiftInchargeStaffId").orEmpty(),
               activeShiftInchargeName = snapshot.getString("activeShiftInchargeName").orEmpty(),
@@ -324,11 +325,13 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             val parsedJobCard = parseRoleJobCardAccessFromSnapshot(snapshot.get("roleJobCardAccess"))
             val selectorEnabled = snapshot.getBoolean("shiftInchargeSelectorEnabled") ?: true
             val handoverEnabled = snapshot.getBoolean("shiftHandoverAndShuntingEnabled") ?: true
+            val showKzjInShare = snapshot.getBoolean("showKzjRakesInPositionShare") ?: false
             base.copy(
               roleMenuAccess = parsedAccess,
               roleJobCardAccess = parsedJobCard,
               shiftInchargeSelectorEnabled = selectorEnabled,
-              shiftHandoverAndShuntingEnabled = handoverEnabled
+              shiftHandoverAndShuntingEnabled = handoverEnabled,
+              showKzjRakesInPositionShare = showKzjInShare
             )
           } else {
             DepotSettings()
@@ -543,6 +546,41 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             "showShunterForTechnicians" to false,
             "includeShunterInExport" to false,
             "shiftHandoverAndShuntingEnabled" to enabled,
+            "updatedByUid" to actorUid,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun updateShowKzjRakesInPositionShare(enabled: Boolean, updatedByUid: String) {
+    requireAuthUid()
+    val docRef = depotDoc().collection("settings").document("config")
+    val actorUid = updatedByUid.trim().take(128).ifBlank { requireAuthUid() }
+    try {
+      val exists = docRef.existsOfflineAware()
+      if (exists) {
+        docRef.update(
+          mapOf(
+            "showKzjRakesInPositionShare" to enabled,
+            "updatedByUid" to actorUid,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+      } else {
+        docRef.set(
+          mapOf(
+            "allowTechnicianShare" to true,
+            "showShunterForTechnicians" to false,
+            "includeShunterInExport" to false,
+            "showKzjRakesInPositionShare" to enabled,
             "updatedByUid" to actorUid,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -1176,6 +1214,10 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     val cleanLastIaDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastIaDate)
     val cleanLastIcDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastIcDate)
     val cleanLastPohDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate)
+    val cleanLastMonthlyDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastMonthlyDate)
+    val cleanLastQuarterlyDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastQuarterlyDate)
+    val cleanLastNinthMonthlyDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastNinthMonthlyDate)
+    val cleanLastSs1Date = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastSs1Date)
     val coaches = RakeFormationEngine.reindexCoaches(rake.sortedCoaches).map { it.toFirestoreMap() }
     try {
       val exists = existingDocPresent || docRef.existsOfflineAware()
@@ -1194,6 +1236,10 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             "lastIaDate" to cleanLastIaDate,
             "lastIcDate" to cleanLastIcDate,
             "lastPohDate" to cleanLastPohDate,
+            "lastMonthlyDate" to cleanLastMonthlyDate,
+            "lastQuarterlyDate" to cleanLastQuarterlyDate,
+            "lastNinthMonthlyDate" to cleanLastNinthMonthlyDate,
+            "lastSs1Date" to cleanLastSs1Date,
             "updatedByUid" to actorUid,
             "updatedByName" to actorName,
             "updatedAt" to FieldValue.serverTimestamp()
@@ -1215,6 +1261,10 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             "lastIaDate" to cleanLastIaDate,
             "lastIcDate" to cleanLastIcDate,
             "lastPohDate" to cleanLastPohDate,
+            "lastMonthlyDate" to cleanLastMonthlyDate,
+            "lastQuarterlyDate" to cleanLastQuarterlyDate,
+            "lastNinthMonthlyDate" to cleanLastNinthMonthlyDate,
+            "lastSs1Date" to cleanLastSs1Date,
             "updatedByUid" to actorUid,
             "updatedByName" to actorName,
             "createdAt" to FieldValue.serverTimestamp(),

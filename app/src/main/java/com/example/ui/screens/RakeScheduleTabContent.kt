@@ -1740,16 +1740,30 @@ private fun RoadRakePickerDialog(
                     )
                   }
                   val maint = maintenanceByRakeId[rake.id]
-                  val iaText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastIaDate.orEmpty()).ifBlank { "—" }
-                  val icText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastIcDate.orEmpty()).ifBlank { "—" }
-                  val pohText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastPohDate.orEmpty()).ifBlank { "—" }
-                  Text(
-                    text = "IA: $iaText  ·  IC: $icText  ·  POH: $pohText",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
+                  if (rake.categoryEnum == RakeCategory.VANDE_BHARAT) {
+                    val monthlyText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastMonthlyDate.orEmpty()).ifBlank { "—" }
+                    val quarterlyText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastQuarterlyDate.orEmpty()).ifBlank { "—" }
+                    val ninthMonthlyText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastNinthMonthlyDate.orEmpty()).ifBlank { "—" }
+                    val ss1Text = RakeScheduleEngine.formatMaintenanceDate(maint?.lastSs1Date.orEmpty()).ifBlank { "—" }
+                    Text(
+                      text = "Monthly: $monthlyText  ·  Quarterly: $quarterlyText\nNine-Monthly: $ninthMonthlyText  ·  SS1: $ss1Text",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  } else {
+                    val iaText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastIaDate.orEmpty()).ifBlank { "—" }
+                    val icText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastIcDate.orEmpty()).ifBlank { "—" }
+                    val pohText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastPohDate.orEmpty()).ifBlank { "—" }
+                    Text(
+                      text = "IA: $iaText  ·  IC: $icText  ·  POH: $pohText",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  }
                 }
               }
             }

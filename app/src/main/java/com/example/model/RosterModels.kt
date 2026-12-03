@@ -420,6 +420,7 @@ data class DepotSettings(
   val roleJobCardAccess: Map<String, Boolean> = emptyMap(),
   val shiftInchargeSelectorEnabled: Boolean = true,
   val shiftHandoverAndShuntingEnabled: Boolean = true,
+  val showKzjRakesInPositionShare: Boolean = false,
   val activeShiftInchargeShiftKey: String = "",
   val activeShiftInchargeStaffId: String = "",
   val activeShiftInchargeName: String = "",

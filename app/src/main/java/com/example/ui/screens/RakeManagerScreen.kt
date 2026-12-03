@@ -708,9 +708,10 @@ private fun RakeFormationCard(
         }
       }
 
-      // Last IA, IC, and POH Maintenance Done Dates Strip
+      // Last Maintenance Done Dates Strip (VB: Monthly/Quarterly/9th Monthly/SS1; EMU/MEMU: IA/IC/POH)
       RakeLastMaintenanceDatesStrip(
         rakeId = rake.id.ifBlank { rake.rakeName },
+        category = rake.categoryEnum,
         dates = lastMaintenanceDates
       )
 
@@ -843,17 +844,10 @@ private fun RakeFormationCard(
 @Composable
 private fun RakeLastMaintenanceDatesStrip(
   rakeId: String,
+  category: RakeCategory,
   dates: RakeLastMaintenanceDates
 ) {
-  val iaText = remember(dates.lastIaDate) {
-    RakeScheduleEngine.formatMaintenanceDate(dates.lastIaDate)
-  }
-  val icText = remember(dates.lastIcDate) {
-    RakeScheduleEngine.formatMaintenanceDate(dates.lastIcDate)
-  }
-  val pohText = remember(dates.lastPohDate) {
-    RakeScheduleEngine.formatMaintenanceDate(dates.lastPohDate)
-  }
+  val isVandeBharat = category == RakeCategory.VANDE_BHARAT
 
   Surface(
     shape = RoundedCornerShape(14.dp),
@@ -875,40 +869,114 @@ private fun RakeLastMaintenanceDatesStrip(
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurfaceVariant
       )
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-      ) {
-        MaintenanceDateTile(
-          label = stringResource(R.string.rake_last_ia_label),
-          formattedDate = iaText,
-          bgColor = RailwayCobaltContainer.copy(alpha = 0.55f),
-          inkColor = RailwayCobaltOnContainer,
-          borderColor = RailwayCobalt.copy(alpha = 0.45f),
-          modifier = Modifier
-            .weight(1f)
-            .testTag("rake_last_ia_$rakeId")
-        )
-        MaintenanceDateTile(
-          label = stringResource(R.string.rake_last_ic_label),
-          formattedDate = icText,
-          bgColor = SafetyAmberContainer.copy(alpha = 0.60f),
-          inkColor = SafetyAmberOnContainer,
-          borderColor = SafetyAmber.copy(alpha = 0.45f),
-          modifier = Modifier
-            .weight(1f)
-            .testTag("rake_last_ic_$rakeId")
-        )
-        MaintenanceDateTile(
-          label = stringResource(R.string.rake_last_poh_label),
-          formattedDate = pohText,
-          bgColor = SignalCrimsonContainer.copy(alpha = 0.55f),
-          inkColor = SignalCrimsonOnContainer,
-          borderColor = SignalCrimson.copy(alpha = 0.45f),
-          modifier = Modifier
-            .weight(1f)
-            .testTag("rake_last_poh_$rakeId")
-        )
+      if (isVandeBharat) {
+        val monthlyText = remember(dates.lastMonthlyDate) {
+          RakeScheduleEngine.formatMaintenanceDate(dates.lastMonthlyDate)
+        }
+        val quarterlyText = remember(dates.lastQuarterlyDate) {
+          RakeScheduleEngine.formatMaintenanceDate(dates.lastQuarterlyDate)
+        }
+        val ninthMonthlyText = remember(dates.lastNinthMonthlyDate) {
+          RakeScheduleEngine.formatMaintenanceDate(dates.lastNinthMonthlyDate)
+        }
+        val ss1Text = remember(dates.lastSs1Date) {
+          RakeScheduleEngine.formatMaintenanceDate(dates.lastSs1Date)
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          MaintenanceDateTile(
+            label = stringResource(R.string.rake_last_monthly_label),
+            formattedDate = monthlyText,
+            bgColor = SignalEmeraldContainer.copy(alpha = 0.60f),
+            inkColor = SignalEmeraldOnContainer,
+            borderColor = SignalEmerald.copy(alpha = 0.45f),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("rake_last_monthly_$rakeId")
+          )
+          MaintenanceDateTile(
+            label = stringResource(R.string.rake_last_quarterly_label),
+            formattedDate = quarterlyText,
+            bgColor = SafetyAmberContainer.copy(alpha = 0.60f),
+            inkColor = SafetyAmberOnContainer,
+            borderColor = SafetyAmber.copy(alpha = 0.45f),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("rake_last_quarterly_$rakeId")
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          MaintenanceDateTile(
+            label = stringResource(R.string.rake_last_ninth_monthly_label),
+            formattedDate = ninthMonthlyText,
+            bgColor = SignalCrimsonContainer.copy(alpha = 0.55f),
+            inkColor = SignalCrimsonOnContainer,
+            borderColor = SignalCrimson.copy(alpha = 0.45f),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("rake_last_ninth_monthly_$rakeId")
+          )
+          MaintenanceDateTile(
+            label = stringResource(R.string.rake_last_ss1_label),
+            formattedDate = ss1Text,
+            bgColor = RailwayCobaltContainer.copy(alpha = 0.55f),
+            inkColor = RailwayCobaltOnContainer,
+            borderColor = RailwayCobalt.copy(alpha = 0.45f),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("rake_last_ss1_$rakeId")
+          )
+        }
+      } else {
+        val iaText = remember(dates.lastIaDate) {
+          RakeScheduleEngine.formatMaintenanceDate(dates.lastIaDate)
+        }
+        val icText = remember(dates.lastIcDate) {
+          RakeScheduleEngine.formatMaintenanceDate(dates.lastIcDate)
+        }
+        val pohText = remember(dates.lastPohDate) {
+          RakeScheduleEngine.formatMaintenanceDate(dates.lastPohDate)
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          MaintenanceDateTile(
+            label = stringResource(R.string.rake_last_ia_label),
+            formattedDate = iaText,
+            bgColor = RailwayCobaltContainer.copy(alpha = 0.55f),
+            inkColor = RailwayCobaltOnContainer,
+            borderColor = RailwayCobalt.copy(alpha = 0.45f),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("rake_last_ia_$rakeId")
+          )
+          MaintenanceDateTile(
+            label = stringResource(R.string.rake_last_ic_label),
+            formattedDate = icText,
+            bgColor = SafetyAmberContainer.copy(alpha = 0.60f),
+            inkColor = SafetyAmberOnContainer,
+            borderColor = SafetyAmber.copy(alpha = 0.45f),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("rake_last_ic_$rakeId")
+          )
+          MaintenanceDateTile(
+            label = stringResource(R.string.rake_last_poh_label),
+            formattedDate = pohText,
+            bgColor = SignalCrimsonContainer.copy(alpha = 0.55f),
+            inkColor = SignalCrimsonOnContainer,
+            borderColor = SignalCrimson.copy(alpha = 0.45f),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("rake_last_poh_$rakeId")
+          )
+        }
       }
     }
   }

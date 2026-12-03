@@ -246,6 +246,11 @@ object RakeFormationEngine {
     if (rake.remarks.contains(q, ignoreCase = true)) return true
     if (rake.startEnd.contains(q, ignoreCase = true) || rake.finishEnd.contains(q, ignoreCase = true)) return true
     if (q.equals("TCAS", ignoreCase = true) && rake.tcasFitted) return true
+    if (rake.categoryEnum == RakeCategory.VANDE_BHARAT &&
+      (q.equals("VB", ignoreCase = true) || q.equals("SS1", ignoreCase = true))
+    ) {
+      return true
+    }
     return rake.coaches.any { coach ->
       coach.coachNumber.contains(q, ignoreCase = true) ||
         coach.altNumber.contains(q, ignoreCase = true) ||
@@ -316,14 +321,29 @@ object RakeFormationEngine {
     val resolvedDates = lastMaintenanceDates ?: RakeLastMaintenanceDates(
       lastIaDate = RakeScheduleEngine.normalizeIsoDate(rake.lastIaDate),
       lastIcDate = RakeScheduleEngine.normalizeIsoDate(rake.lastIcDate),
-      lastPohDate = RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate)
+      lastPohDate = RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate),
+      lastMonthlyDate = RakeScheduleEngine.normalizeIsoDate(rake.lastMonthlyDate),
+      lastQuarterlyDate = RakeScheduleEngine.normalizeIsoDate(rake.lastQuarterlyDate),
+      lastNinthMonthlyDate = RakeScheduleEngine.normalizeIsoDate(rake.lastNinthMonthlyDate),
+      lastSs1Date = RakeScheduleEngine.normalizeIsoDate(rake.lastSs1Date)
     )
-    val iaLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastIaDate).ifBlank { "Not recorded" }
-    val icLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastIcDate).ifBlank { "Not recorded" }
-    val pohLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastPohDate).ifBlank { "Not recorded" }
-    append("\nLast Done — IA: ").append(iaLabel)
-      .append(" | IC: ").append(icLabel)
-      .append(" | POH: ").append(pohLabel)
+    if (rake.categoryEnum == RakeCategory.VANDE_BHARAT) {
+      val monthlyLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastMonthlyDate).ifBlank { "Not recorded" }
+      val quarterlyLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastQuarterlyDate).ifBlank { "Not recorded" }
+      val ninthMonthlyLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastNinthMonthlyDate).ifBlank { "Not recorded" }
+      val ss1Label = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastSs1Date).ifBlank { "Not recorded" }
+      append("\nLast Done — Monthly: ").append(monthlyLabel)
+        .append(" | Quarterly: ").append(quarterlyLabel)
+        .append(" | Nine-Monthly: ").append(ninthMonthlyLabel)
+        .append(" | SS1: ").append(ss1Label)
+    } else {
+      val iaLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastIaDate).ifBlank { "Not recorded" }
+      val icLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastIcDate).ifBlank { "Not recorded" }
+      val pohLabel = RakeScheduleEngine.formatMaintenanceDate(resolvedDates.lastPohDate).ifBlank { "Not recorded" }
+      append("\nLast Done — IA: ").append(iaLabel)
+        .append(" | IC: ").append(icLabel)
+        .append(" | POH: ").append(pohLabel)
+    }
     append("\nFormation: ")
     append(
       rake.sortedCoaches.joinToString(" - ") { coach ->

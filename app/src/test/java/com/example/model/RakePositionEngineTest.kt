@@ -130,7 +130,8 @@ class RakePositionEngineTest {
       positions = mapOf(RakePositionTag.R1.name to emu1.id, RakePositionTag.SC_MEMU.name to memu1.id),
       positionLabels = mapOf(RakePositionTag.R1.name to emu1.rakeName, RakePositionTag.SC_MEMU.name to memu1.rakeName),
       allRakes = rakes,
-      remarks = "All links checked at 07:30"
+      remarks = "All links checked at 07:30",
+      includeKzjRakes = true
     )
 
     assertTrue(text.contains("PPIO RAKE POSITION — MORNING"))
@@ -374,5 +375,82 @@ class RakePositionEngineTest {
       listOf("P RAM KUMAR--(SC)", "K DANIEL RAJ--(SC)"),
       RakePositionEngine.resolveOnDutyStaffLines(date, RakePositionSession.MORNING, assignments)
     )
+  }
+
+  @Test
+  fun shareKzjRakesToggle_hidesBelow67776ByDefaultAndIncludesWhenEnabled() {
+    val date = LocalDate.of(2026, 12, 3)
+    val rakes = DefaultRakeFormations.all
+    val memuRakes = rakes.filter { RakePositionEngine.isEligibleForGroup(it, RakePositionGroup.MEMU) }
+    assertTrue(memuRakes.size >= 6)
+
+    val positions = mapOf(
+      RakePositionTag.TRAIN_67785.name to memuRakes[0].id,
+      RakePositionTag.TRAIN_17694.name to memuRakes[1].id,
+      RakePositionTag.TRAIN_67776.name to memuRakes[2].id,
+      RakePositionTag.SC_MEMU.name to memuRakes[3].id,
+      RakePositionTag.DKJ_MEMU.name to memuRakes[4].id,
+      RakePositionTag.BPQ_MEMU.name to memuRakes[5].id
+    )
+
+    // Default (hidden): only up to 67776
+    assertEquals(
+      listOf(RakePositionTag.TRAIN_67785, RakePositionTag.TRAIN_17694, RakePositionTag.TRAIN_67776),
+      RakePositionTag.memuTagsForShare(includeKzjRakes = false)
+    )
+    val hiddenSheet = com.example.share.RakePositionExporter.buildSheetData(
+      date = date,
+      session = RakePositionSession.MORNING,
+      positions = positions,
+      positionLabels = emptyMap(),
+      trainNumbers = emptyMap(),
+      tmrNumbers = emptyMap(),
+      allRakes = rakes,
+      assignments = emptyList(),
+      includeKzjRakes = false
+    )
+    assertEquals(
+      listOf(RakePositionTag.TRAIN_67785, RakePositionTag.TRAIN_17694, RakePositionTag.TRAIN_67776),
+      hiddenSheet.memuRows.map { it.tag }
+    )
+    val hiddenText = RakePositionEngine.formatShareText(
+      date = date,
+      session = RakePositionSession.MORNING,
+      positions = positions,
+      positionLabels = emptyMap(),
+      allRakes = rakes,
+      includeKzjRakes = false
+    )
+    assertTrue(hiddenText.contains("67776"))
+    assertFalse(hiddenText.contains("SC MEMU"))
+    assertFalse(hiddenText.contains("DKJ MEMU"))
+    assertFalse(hiddenText.contains("BPQ MEMU"))
+
+    // Enabled by Admin: all 6 MEMU rakes included
+    assertEquals(RakePositionTag.memuTags, RakePositionTag.memuTagsForShare(includeKzjRakes = true))
+    val shownSheet = com.example.share.RakePositionExporter.buildSheetData(
+      date = date,
+      session = RakePositionSession.MORNING,
+      positions = positions,
+      positionLabels = emptyMap(),
+      trainNumbers = emptyMap(),
+      tmrNumbers = emptyMap(),
+      allRakes = rakes,
+      assignments = emptyList(),
+      includeKzjRakes = true
+    )
+    assertEquals(RakePositionTag.memuTags, shownSheet.memuRows.map { it.tag })
+    val shownText = RakePositionEngine.formatShareText(
+      date = date,
+      session = RakePositionSession.MORNING,
+      positions = positions,
+      positionLabels = emptyMap(),
+      allRakes = rakes,
+      includeKzjRakes = true
+    )
+    assertTrue(shownText.contains("67776"))
+    assertTrue(shownText.contains("SC MEMU"))
+    assertTrue(shownText.contains("DKJ MEMU"))
+    assertTrue(shownText.contains("BPQ MEMU"))
   }
 }

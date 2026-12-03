@@ -217,9 +217,14 @@
     <string name="rake_last_ia_label">Last IA</string>
     <string name="rake_last_ic_label">Last IC</string>
     <string name="rake_last_poh_label">Last POH</string>
+    <string name="rake_last_monthly_label">Last Monthly</string>
+    <string name="rake_last_quarterly_label">Last Quarterly</string>
+    <string name="rake_last_ninth_monthly_label">Last Nine-Monthly</string>
+    <string name="rake_last_ss1_label">Last SS1</string>
     <string name="rake_maintenance_not_recorded">Not recorded</string>
     <string name="rake_editor_maintenance_title">Last Maintenance Done Dates (Optional)</string>
     <string name="rake_editor_maintenance_hint">Auto-updated whenever IA, IC, IC₂, or POH is saved in Daily Schedule. You can also record historical or workshop dates here.</string>
+    <string name="rake_editor_maintenance_hint_vb">Auto-updated whenever Monthly, Quarterly, or NINE-MONTHLY is saved in Daily Schedule. You can also record SS1 or workshop dates here.</string>
     <string name="rake_editor_select_date_placeholder">Tap to select date</string>
     <string name="rake_editor_clear_date_cd">Clear %1$s date</string>
     <string name="rake_schedule_saved_history_title">Saved Daily Schedules (%1$d)</string>
@@ -242,4 +247,20 @@
     <string name="rake_schedule_share_image_button">Share Image</string>
     <string name="rake_schedule_share_text_button">Share Text</string>
     <string name="rake_schedule_share_close_cd">Close schedule share preview</string>
+    <string name="leave_applied_title_approved">Leave Applied &amp; Approved</string>
+    <string name="leave_applied_title_forwarded">Leave Applied &amp; Forwarded</string>
+    <string name="leave_applied_title_recorded">Leave Applied (%1$s)</string>
+    <string name="leave_applied_message_approved">%1$s leave for %2$s (%3$s to %4$s) has been recorded.</string>
+    <string name="leave_applied_message_forwarded">%1$s leave (%2$s to %3$s) has been forwarded to SSE %4$s for approval.</string>
+    <string name="leave_applied_saving_message">Recording %1$s leave (%2$s to %3$s)…</string>
+    <string name="leave_applied_button_done">Leave Applied</string>
+    <string name="leave_applied_button_forwarded">Leave Forwarded to SSE</string>
+    <string name="leave_applied_another_action">Apply Another</string>
+    <string name="leave_applied_dismiss_cd">Dismiss leave confirmation</string>
+    <string name="rake_position_kzj_share_toggle_title">Show KZJ Rakes in Share</string>
+    <string name="rake_position_admin_only_badge">ADMIN</string>
+    <string name="rake_position_kzj_share_shown_subtitle">Showing SC, DKJ &amp; BPQ MEMU below 67776 when sharing</string>
+    <string name="rake_position_kzj_share_hidden_subtitle">Hidden when sharing (only up to 67776 included in image)</string>
+    <string name="rake_position_share_kzj_included_note">Including KZJ rakes (SC, DKJ &amp; BPQ MEMU)</string>
+    <string name="rake_position_share_kzj_hidden_note">Sharing up to 67776 only · KZJ rakes hidden</string>
 </resources>

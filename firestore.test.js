@@ -1016,8 +1016,8 @@ test("TRAINING leave type and staff trainingDueDate updates enforce role and sch
       staffId: "staff_7",
       staffName: "P. RAM KUMAR",
       leaveType: "TRAINING",
-      startDate: "2026-12-01",
-      endDate: "2026-12-05",
+      startDate: "2026-12-20",
+      endDate: "2026-12-24",
       status: "PENDING",
       appliedByUid: TECH_UID,
       appliedByName: "P. RAM KUMAR",
@@ -3134,6 +3134,43 @@ test("On-Duty ShiftIncharge selector toggle (Admin-only) and per-shift officer s
       updatedAt: serverTs(),
     })
   );
+
+  // Only Admin can toggle showKzjRakesInPositionShare (Supervisor, ShiftIncharge, Technician denied)
+  await assertFails(
+    supDepot.collection("settings").doc("config").update({
+      showKzjRakesInPositionShare: true,
+      updatedByUid: SUP_UID,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    siDepot.collection("settings").doc("config").update({
+      showKzjRakesInPositionShare: true,
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    techDepot.collection("settings").doc("config").update({
+      showKzjRakesInPositionShare: true,
+      updatedByUid: TECH_UID,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    adminDepot.collection("settings").doc("config").update({
+      showKzjRakesInPositionShare: true,
+      updatedByUid: ADMIN_UID,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    adminDepot.collection("settings").doc("config").update({
+      showKzjRakesInPositionShare: false,
+      updatedByUid: ADMIN_UID,
+      updatedAt: serverTs(),
+    })
+  );
 });
 
 test("Shift Handover logs and SSE Shunting Instructions enforce strict ShiftIncharge / SSE / Admin access", async () => {
@@ -3523,8 +3560,43 @@ test("RakeFormation validates optional lastIaDate, lastIcDate, and lastPohDate I
     })
   );
 
+  // Vande Bharat rake validates optional lastMonthlyDate, lastQuarterlyDate, lastNinthMonthlyDate, and lastSs1Date
+  const vbRakeDoc = siDepot.collection("rakes").doc("rake_vb_maint_dates_1");
+  const validVbRake = {
+    ...validRake,
+    rakeName: "20833-20834 VB",
+    category: "VANDE_BHARAT",
+    lastIaDate: "",
+    lastIcDate: "",
+    lastPohDate: "",
+    lastMonthlyDate: "2026-11-10",
+    lastQuarterlyDate: "2026-10-05",
+    lastNinthMonthlyDate: "2026-08-20",
+    lastSs1Date: "2025-12-15",
+  };
+  await assertSucceeds(vbRakeDoc.set(validVbRake));
+  await assertSucceeds(
+    vbRakeDoc.update({
+      lastMonthlyDate: "2026-12-01",
+      lastNinthMonthlyDate: "",
+      lastSs1Date: "2026-01-10",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedByName: "Shift Incharge",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    vbRakeDoc.update({
+      lastSs1Date: "10-01-2026",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedByName: "Shift Incharge",
+      updatedAt: serverTs(),
+    })
+  );
+
   // Cleanup
   await assertSucceeds(adminDepot.collection("rakes").doc("rake_maint_dates_1").delete());
+  await assertSucceeds(adminDepot.collection("rakes").doc("rake_vb_maint_dates_1").delete());
 });
 
 test("ShiftIncharge, SSE, and Admin can reassign daily rakeSchedule road numbers (including IC2) even when RAKES menu is READ_ONLY", async () => {
@@ -3570,13 +3642,13 @@ test("ShiftIncharge, SSE, and Admin can reassign daily rakeSchedule road numbers
       rakeCategory: "VANDE_BHARAT",
       coachCount: 16,
       granularity: "BASIC_UNIT_WISE",
-      itemSchedules: { U_1: "WEEKLY", U_2: "MONTHLY", U_3: "QUARTERLY", U_4: "POH" },
+      itemSchedules: { U_1: "WEEKLY", U_2: "MONTHLY", U_3: "QUARTERLY", U_4: "NINTH_MONTHLY" },
       itemLabels: { U_1: "Unit 1", U_2: "Unit 2", U_3: "Unit 3", U_4: "Unit 4" },
       remarks: "Planned on Road 2",
     },
   };
 
-  // Supervisor saves schedule a day before with IC2 on EMU and Weekly/Monthly/Quarterly/POH on Vande Bharat
+  // Supervisor saves schedule a day before with IC2 on EMU and Weekly/Monthly/Quarterly/9th MONTHLY on Vande Bharat
   await assertSucceeds(
     supDepot.collection("rakeSchedules").doc(scheduleDate).set({
       userId: DEPOT_ID,

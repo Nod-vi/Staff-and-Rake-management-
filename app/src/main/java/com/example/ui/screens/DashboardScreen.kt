@@ -153,6 +153,7 @@ fun DashboardScreen(
   rakeSchedules: List<DailyRakeScheduleRecord> = emptyList(),
   onlineDefects: List<OnlineDefectRecord> = emptyList(),
   onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String, Map<String, String>, Map<String, String>) -> Unit = { _, _, _, _, _, _ -> },
+  onToggleShowKzjRakesInShare: (Boolean) -> Unit = {},
   onArchiveDefectsToJobCard: (List<OnlineDefectRecord>, LocalDate) -> Unit = { _, _ -> },
   onReassignRakeScheduleRoads: (LocalDate, Map<com.example.model.MaintenanceRoad, com.example.model.RoadScheduleEntry>) -> Unit = { _, _ -> },
   onOpenRakesTab: () -> Unit = {},
@@ -191,7 +192,9 @@ fun DashboardScreen(
       linkedStaffId = linkedStaffId,
       assignments = assignments,
       isBusy = isBusy,
-      onSaveRakePosition = onSaveRakePosition
+      onSaveRakePosition = onSaveRakePosition,
+      showKzjRakesInShare = depotSettings.showKzjRakesInPositionShare,
+      onToggleShowKzjRakesInShare = onToggleShowKzjRakesInShare
     ) {
       ShiftInchargeDashboardContent(
         staffList = staffList,
@@ -238,7 +241,9 @@ fun DashboardScreen(
       linkedStaffId = linkedStaffId,
       assignments = assignments,
       isBusy = isBusy,
-      onSaveRakePosition = onSaveRakePosition
+      onSaveRakePosition = onSaveRakePosition,
+      showKzjRakesInShare = depotSettings.showKzjRakesInPositionShare,
+      onToggleShowKzjRakesInShare = onToggleShowKzjRakesInShare
     ) {
       TechnicianDashboardContent(
         staffList = staffList,
@@ -454,6 +459,8 @@ fun DashboardScreen(
           assignments = assignments,
           isBusy = isBusy,
           onSaveRakePosition = onSaveRakePosition,
+          showKzjRakesInShare = depotSettings.showKzjRakesInPositionShare,
+          onToggleShowKzjRakesInShare = onToggleShowKzjRakesInShare,
           modifier = Modifier.weight(1f)
         )
       }
@@ -1067,6 +1074,8 @@ private fun RoleDashboardRakePositionShell(
   assignments: List<ShiftSlotAssignment>,
   isBusy: Boolean,
   onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String, Map<String, String>, Map<String, String>) -> Unit,
+  showKzjRakesInShare: Boolean = false,
+  onToggleShowKzjRakesInShare: (Boolean) -> Unit = {},
   primaryContent: @Composable () -> Unit
 ) {
   Column(
@@ -1136,6 +1145,8 @@ private fun RoleDashboardRakePositionShell(
         assignments = assignments,
         isBusy = isBusy,
         onSaveRakePosition = onSaveRakePosition,
+        showKzjRakesInShare = showKzjRakesInShare,
+        onToggleShowKzjRakesInShare = onToggleShowKzjRakesInShare,
         modifier = Modifier.weight(1f)
       )
     } else {

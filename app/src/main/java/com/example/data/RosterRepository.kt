@@ -55,6 +55,7 @@ interface RosterRepository {
   )
   suspend fun updateShiftInchargeSelectorEnabled(enabled: Boolean, updatedByUid: String)
   suspend fun updateShiftHandoverAndShuntingEnabled(enabled: Boolean, updatedByUid: String)
+  suspend fun updateShowKzjRakesInPositionShare(enabled: Boolean, updatedByUid: String)
   suspend fun updateActiveShiftIncharge(
     shiftKey: String,
     staffId: String,

@@ -43,11 +43,12 @@ class RakeScheduleEngineTest {
         RakeScheduleType.WEEKLY,
         RakeScheduleType.MONTHLY,
         RakeScheduleType.QUARTERLY,
-        RakeScheduleType.POH
+        RakeScheduleType.NINTH_MONTHLY
       ),
       vbOptions
     )
     assertFalse(RakeScheduleType.TRIP in vbOptions)
+    assertFalse(RakeScheduleType.POH in vbOptions)
     assertFalse(RakeScheduleType.APOH in vbOptions)
     assertFalse(RakeScheduleType.SPECIAL_ATTENTION in vbOptions)
 
@@ -63,6 +64,9 @@ class RakeScheduleEngineTest {
     assertEquals("A/POH", RakeScheduleType.APOH.code)
     assertEquals("Special attention", RakeScheduleType.SPECIAL_ATTENTION.boardLabel)
     assertEquals("Special attention", RakeScheduleType.SPECIAL_ATTENTION.code)
+    assertEquals("NINE-MONTHLY", RakeScheduleType.NINTH_MONTHLY.boardLabel)
+    assertEquals("NINE-MONTHLY", RakeScheduleType.NINTH_MONTHLY.code)
+    assertEquals("NINE-MONTHLY", RakeScheduleType.NINTH_MONTHLY.shareSheetLabel)
     assertEquals(RakeScheduleType.IA, RakeScheduleType.fromRaw("Ia"))
     assertEquals(RakeScheduleType.IC, RakeScheduleType.fromRaw("Ic"))
     assertEquals(RakeScheduleType.IC2, RakeScheduleType.fromRaw("IC2"))
@@ -72,6 +76,9 @@ class RakeScheduleEngineTest {
     assertEquals(RakeScheduleType.APOH, RakeScheduleType.fromRaw("apoh"))
     assertEquals(RakeScheduleType.SPECIAL_ATTENTION, RakeScheduleType.fromRaw("Special attention"))
     assertEquals(RakeScheduleType.SPECIAL_ATTENTION, RakeScheduleType.fromRaw("SPECIAL_ATTENTION"))
+    assertEquals(RakeScheduleType.NINTH_MONTHLY, RakeScheduleType.fromRaw("NINE-MONTHLY"))
+    assertEquals(RakeScheduleType.NINTH_MONTHLY, RakeScheduleType.fromRaw("9th MONTHLY"))
+    assertEquals(RakeScheduleType.NINTH_MONTHLY, RakeScheduleType.fromRaw("NINTH_MONTHLY"))
   }
 
   @Test
@@ -439,5 +446,69 @@ class RakeScheduleEngineTest {
     assertTrue(summary.contains("(2nd Half in pit)"))
     assertFalse(summary.contains("Road 1"))
     assertFalse(summary.contains("Road 2"))
+  }
+
+  @Test
+  fun vandeBharatMaintenanceDates_tracksMonthlyQuarterlyNinthMonthlyAndSs1_andMatchesVbSearch() {
+    val vbRake = RakeFormation(
+      id = "vb_test_16",
+      rakeName = "20833-20834",
+      category = RakeCategory.VANDE_BHARAT.name,
+      coaches = RakeFormationEngine.buildTemplateCoaches(RakeCategory.VANDE_BHARAT, 16),
+      lastMonthlyDate = "2026-10-15",
+      lastQuarterlyDate = "2026-09-01",
+      lastNinthMonthlyDate = "2026-06-10",
+      lastSs1Date = "2025-12-20"
+    )
+    assertTrue(RakeFormationEngine.matchesQuery(vbRake, "VB"))
+    assertTrue(RakeFormationEngine.matchesQuery(vbRake, "SS1"))
+
+    val schedules = listOf(
+      DailyRakeScheduleRecord(
+        id = "2026-11-18",
+        date = "2026-11-18",
+        roads = mapOf(
+          "ROAD_1" to RoadScheduleEntry(
+            road = "ROAD_1",
+            rakeId = vbRake.id,
+            rakeName = vbRake.rakeName,
+            rakeCategory = vbRake.category,
+            coachCount = 16L,
+            granularity = ScheduleGranularity.BASIC_UNIT_WISE.name,
+            itemSchedules = mapOf("U_1" to "MONTHLY", "U_2" to "QUARTERLY")
+          )
+        )
+      ),
+      DailyRakeScheduleRecord(
+        id = "2026-12-01",
+        date = "2026-12-01",
+        roads = mapOf(
+          "ROAD_2" to RoadScheduleEntry(
+            road = "ROAD_2",
+            rakeId = vbRake.id,
+            rakeName = vbRake.rakeName,
+            rakeCategory = vbRake.category,
+            coachCount = 16L,
+            granularity = ScheduleGranularity.BASIC_UNIT_WISE.name,
+            itemSchedules = mapOf("U_1" to "NINTH_MONTHLY", "U_2" to "WEEKLY")
+          )
+        )
+      )
+    )
+
+    val merged = RakeScheduleEngine.computeLastMaintenanceDates(vbRake, schedules)
+    assertEquals("2026-11-18", merged.lastMonthlyDate)
+    assertEquals("2026-11-18", merged.lastQuarterlyDate)
+    assertEquals("2026-12-01", merged.lastNinthMonthlyDate)
+    assertEquals("2025-12-20", merged.lastSs1Date)
+
+    val shareText = RakeFormationEngine.formatRakeShareText(vbRake, merged)
+    assertTrue(
+      shareText.contains(
+        "Last Done — Monthly: 18 Nov 2026 | Quarterly: 18 Nov 2026 | Nine-Monthly: 01 Dec 2026 | SS1: 20 Dec 2025"
+      )
+    )
+    assertFalse(shareText.contains("IA:"))
+    assertFalse(shareText.contains("POH:"))
   }
 }

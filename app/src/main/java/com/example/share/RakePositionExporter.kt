@@ -67,7 +67,8 @@ object RakePositionExporter {
     allRakes: List<RakeFormation>,
     assignments: List<ShiftSlotAssignment>,
     customStaffLines: List<String>? = null,
-    remarks: String = ""
+    remarks: String = "",
+    includeKzjRakes: Boolean = false
   ): RakePositionSheetData {
     val rakesById = allRakes.associateBy { it.id.trim() }
     val staffLines = customStaffLines
@@ -121,7 +122,7 @@ object RakePositionExporter {
 
     val emuRows = RakePositionTag.emuTags.map { buildRow(it) }
     val memuRows = if (session == RakePositionSession.MORNING) {
-      RakePositionTag.memuTags.map { buildRow(it) }
+      RakePositionTag.memuTagsForShare(includeKzjRakes).map { buildRow(it) }
     } else {
       emptyList()
     }

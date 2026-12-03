@@ -52,6 +52,11 @@ enum class RakePositionTag(
   companion object {
     val emuTags: List<RakePositionTag> = entries.filter { it.group == RakePositionGroup.EMU }
     val memuTags: List<RakePositionTag> = entries.filter { it.group == RakePositionGroup.MEMU }
+    val kzjMemuTags: Set<RakePositionTag> = setOf(SC_MEMU, DKJ_MEMU, BPQ_MEMU)
+    val nonKzjMemuTags: List<RakePositionTag> = memuTags.filterNot { it in kzjMemuTags }
+
+    fun memuTagsForShare(includeKzjRakes: Boolean): List<RakePositionTag> =
+      if (includeKzjRakes) memuTags else nonKzjMemuTags
 
     fun fromKey(key: String?): RakePositionTag? =
       entries.firstOrNull {
@@ -210,6 +215,20 @@ object RakePositionEngine {
    */
   fun tagsForSession(session: RakePositionSession): List<RakePositionTag> = when (session) {
     RakePositionSession.MORNING -> RakePositionTag.entries
+    RakePositionSession.EVENING -> RakePositionTag.emuTags
+  }
+
+  /**
+   * Tags included when sharing or exporting a Rake Position sheet.
+   * By default (includeKzjRakes = false), Morning share includes only up to 67776 and hides
+   * the 3 KZJ MEMU rakes below it (SC MEMU, DKJ MEMU, BPQ MEMU).
+   */
+  fun tagsForSessionShare(
+    session: RakePositionSession,
+    includeKzjRakes: Boolean = false
+  ): List<RakePositionTag> = when (session) {
+    RakePositionSession.MORNING ->
+      RakePositionTag.emuTags + RakePositionTag.memuTagsForShare(includeKzjRakes)
     RakePositionSession.EVENING -> RakePositionTag.emuTags
   }
 
@@ -390,7 +409,8 @@ object RakePositionEngine {
     positions: Map<String, String>,
     positionLabels: Map<String, String>,
     allRakes: List<RakeFormation>,
-    remarks: String = ""
+    remarks: String = "",
+    includeKzjRakes: Boolean = false
   ): String {
     val rakesById = allRakes.associateBy { it.id.trim() }
     return buildString {
@@ -406,7 +426,7 @@ object RakePositionEngine {
       if (session == RakePositionSession.MORNING) {
         appendLine()
         appendLine("MEMU TRAINS & LINKS")
-        RakePositionTag.memuTags.forEach { tag ->
+        RakePositionTag.memuTagsForShare(includeKzjRakes).forEach { tag ->
           val label = resolveDisplayLabel(tag, positions, positionLabels, rakesById)
             .ifBlank { "—" }
           appendLine("${tag.label.padEnd(9)} : $label")

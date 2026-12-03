@@ -200,6 +200,17 @@ class LocalRosterRepository(
     }
   }
 
+  override suspend fun updateShowKzjRakesInPositionShare(enabled: Boolean, updatedByUid: String) {
+    mutex.withLock {
+      _depotSettings.value = _depotSettings.value.copy(
+        showKzjRakesInPositionShare = enabled,
+        updatedByUid = updatedByUid.trim().take(128),
+        updatedAt = Timestamp.now()
+      )
+      persistToDisk()
+    }
+  }
+
   override suspend fun updateActiveShiftIncharge(
     shiftKey: String,
     staffId: String,
@@ -846,6 +857,10 @@ class LocalRosterRepository(
       lastIaDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastIaDate),
       lastIcDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastIcDate),
       lastPohDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate),
+      lastMonthlyDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastMonthlyDate),
+      lastQuarterlyDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastQuarterlyDate),
+      lastNinthMonthlyDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastNinthMonthlyDate),
+      lastSs1Date = com.example.model.RakeScheduleEngine.normalizeIsoDate(rake.lastSs1Date),
       updatedByUid = updatedByUid.trim().take(128).ifBlank { DepotRoleManager.ADMIN_ACCOUNT_ID },
       updatedByName = updatedByName.trim().take(100).ifBlank { "Depot Control" },
       createdAt = existing?.createdAt ?: now,
@@ -1779,6 +1794,7 @@ class LocalRosterRepository(
           roleJobCardAccess = RoleAccessPolicy.sanitizeJobCardAccessMap(parsedJobCardAccess),
           shiftInchargeSelectorEnabled = settingsObj.optBoolean("shiftInchargeSelectorEnabled", true),
           shiftHandoverAndShuntingEnabled = settingsObj.optBoolean("shiftHandoverAndShuntingEnabled", true),
+          showKzjRakesInPositionShare = settingsObj.optBoolean("showKzjRakesInPositionShare", false),
           activeShiftInchargeShiftKey = settingsObj.optString("activeShiftInchargeShiftKey", ""),
           activeShiftInchargeStaffId = settingsObj.optString("activeShiftInchargeStaffId", ""),
           activeShiftInchargeName = settingsObj.optString("activeShiftInchargeName", ""),
@@ -1926,6 +1942,10 @@ class LocalRosterRepository(
               lastIaDate = o.optString("lastIaDate", ""),
               lastIcDate = o.optString("lastIcDate", ""),
               lastPohDate = o.optString("lastPohDate", ""),
+              lastMonthlyDate = o.optString("lastMonthlyDate", ""),
+              lastQuarterlyDate = o.optString("lastQuarterlyDate", ""),
+              lastNinthMonthlyDate = o.optString("lastNinthMonthlyDate", ""),
+              lastSs1Date = o.optString("lastSs1Date", ""),
               updatedByUid = o.optString("updatedByUid", ""),
               updatedByName = o.optString("updatedByName", "")
             )
@@ -2437,6 +2457,7 @@ class LocalRosterRepository(
         put("roleJobCardAccess", jobCardObj)
         put("shiftInchargeSelectorEnabled", _depotSettings.value.shiftInchargeSelectorEnabled)
         put("shiftHandoverAndShuntingEnabled", _depotSettings.value.shiftHandoverAndShuntingEnabled)
+        put("showKzjRakesInPositionShare", _depotSettings.value.showKzjRakesInPositionShare)
         put("activeShiftInchargeShiftKey", _depotSettings.value.activeShiftInchargeShiftKey)
         put("activeShiftInchargeStaffId", _depotSettings.value.activeShiftInchargeStaffId)
         put("activeShiftInchargeName", _depotSettings.value.activeShiftInchargeName)
@@ -2544,6 +2565,10 @@ class LocalRosterRepository(
             put("lastIaDate", rake.lastIaDate)
             put("lastIcDate", rake.lastIcDate)
             put("lastPohDate", rake.lastPohDate)
+            put("lastMonthlyDate", rake.lastMonthlyDate)
+            put("lastQuarterlyDate", rake.lastQuarterlyDate)
+            put("lastNinthMonthlyDate", rake.lastNinthMonthlyDate)
+            put("lastSs1Date", rake.lastSs1Date)
             put("updatedByUid", rake.updatedByUid)
             put("updatedByName", rake.updatedByName)
           }

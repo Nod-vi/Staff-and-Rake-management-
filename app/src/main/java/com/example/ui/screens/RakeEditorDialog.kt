@@ -92,7 +92,11 @@ private val DIRECTION_OPTIONS = listOf("KZJ", "SC")
 private enum class MaintenanceDateField(val label: String) {
   IA("Last IA"),
   IC("Last IC"),
-  POH("Last POH")
+  POH("Last POH"),
+  MONTHLY("Last Monthly"),
+  QUARTERLY("Last Quarterly"),
+  NINTH_MONTHLY("Last Nine-Monthly"),
+  SS1("Last SS1")
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -156,6 +160,34 @@ fun RakeEditorDialog(
     mutableStateOf(
       RakeScheduleEngine.normalizeIsoDate(initialRake?.lastPohDate).ifBlank {
         RakeScheduleEngine.normalizeIsoDate(initialMaintenanceDates?.lastPohDate)
+      }
+    )
+  }
+  var lastMonthlyDate by remember(initialRake, initialMaintenanceDates) {
+    mutableStateOf(
+      RakeScheduleEngine.normalizeIsoDate(initialRake?.lastMonthlyDate).ifBlank {
+        RakeScheduleEngine.normalizeIsoDate(initialMaintenanceDates?.lastMonthlyDate)
+      }
+    )
+  }
+  var lastQuarterlyDate by remember(initialRake, initialMaintenanceDates) {
+    mutableStateOf(
+      RakeScheduleEngine.normalizeIsoDate(initialRake?.lastQuarterlyDate).ifBlank {
+        RakeScheduleEngine.normalizeIsoDate(initialMaintenanceDates?.lastQuarterlyDate)
+      }
+    )
+  }
+  var lastNinthMonthlyDate by remember(initialRake, initialMaintenanceDates) {
+    mutableStateOf(
+      RakeScheduleEngine.normalizeIsoDate(initialRake?.lastNinthMonthlyDate).ifBlank {
+        RakeScheduleEngine.normalizeIsoDate(initialMaintenanceDates?.lastNinthMonthlyDate)
+      }
+    )
+  }
+  var lastSs1Date by remember(initialRake, initialMaintenanceDates) {
+    mutableStateOf(
+      RakeScheduleEngine.normalizeIsoDate(initialRake?.lastSs1Date).ifBlank {
+        RakeScheduleEngine.normalizeIsoDate(initialMaintenanceDates?.lastSs1Date)
       }
     )
   }
@@ -523,7 +555,8 @@ fun RakeEditorDialog(
               .testTag("rake_editor_remarks_input")
           )
 
-          // Last IA, IC, and POH Maintenance Done Dates (Optional)
+          // Last Maintenance Done Dates (VB: Monthly/Quarterly/9th Monthly/SS1; Others: IA/IC/POH)
+          val isVandeBharat = selectedCategory == RakeCategory.VANDE_BHARAT
           Surface(
             shape = RoundedCornerShape(14.dp),
             color = GlassSurfaceSoft,
@@ -542,34 +575,72 @@ fun RakeEditorDialog(
                 fontWeight = FontWeight.Bold
               )
               Text(
-                text = stringResource(R.string.rake_editor_maintenance_hint),
+                text = stringResource(
+                  if (isVandeBharat) R.string.rake_editor_maintenance_hint_vb
+                  else R.string.rake_editor_maintenance_hint
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
-              MaintenanceDatePickerField(
-                label = stringResource(R.string.rake_last_ia_label),
-                isoDate = lastIaDate,
-                accentColor = RailwayCobalt,
-                testTag = "rake_editor_last_ia_btn",
-                onPick = { pickingDateField = MaintenanceDateField.IA },
-                onClear = { lastIaDate = "" }
-              )
-              MaintenanceDatePickerField(
-                label = stringResource(R.string.rake_last_ic_label),
-                isoDate = lastIcDate,
-                accentColor = SafetyAmber,
-                testTag = "rake_editor_last_ic_btn",
-                onPick = { pickingDateField = MaintenanceDateField.IC },
-                onClear = { lastIcDate = "" }
-              )
-              MaintenanceDatePickerField(
-                label = stringResource(R.string.rake_last_poh_label),
-                isoDate = lastPohDate,
-                accentColor = SignalCrimson,
-                testTag = "rake_editor_last_poh_btn",
-                onPick = { pickingDateField = MaintenanceDateField.POH },
-                onClear = { lastPohDate = "" }
-              )
+              if (isVandeBharat) {
+                MaintenanceDatePickerField(
+                  label = stringResource(R.string.rake_last_monthly_label),
+                  isoDate = lastMonthlyDate,
+                  accentColor = SignalEmerald,
+                  testTag = "rake_editor_last_monthly_btn",
+                  onPick = { pickingDateField = MaintenanceDateField.MONTHLY },
+                  onClear = { lastMonthlyDate = "" }
+                )
+                MaintenanceDatePickerField(
+                  label = stringResource(R.string.rake_last_quarterly_label),
+                  isoDate = lastQuarterlyDate,
+                  accentColor = SafetyAmber,
+                  testTag = "rake_editor_last_quarterly_btn",
+                  onPick = { pickingDateField = MaintenanceDateField.QUARTERLY },
+                  onClear = { lastQuarterlyDate = "" }
+                )
+                MaintenanceDatePickerField(
+                  label = stringResource(R.string.rake_last_ninth_monthly_label),
+                  isoDate = lastNinthMonthlyDate,
+                  accentColor = SignalCrimson,
+                  testTag = "rake_editor_last_ninth_monthly_btn",
+                  onPick = { pickingDateField = MaintenanceDateField.NINTH_MONTHLY },
+                  onClear = { lastNinthMonthlyDate = "" }
+                )
+                MaintenanceDatePickerField(
+                  label = stringResource(R.string.rake_last_ss1_label),
+                  isoDate = lastSs1Date,
+                  accentColor = RailwayCobalt,
+                  testTag = "rake_editor_last_ss1_btn",
+                  onPick = { pickingDateField = MaintenanceDateField.SS1 },
+                  onClear = { lastSs1Date = "" }
+                )
+              } else {
+                MaintenanceDatePickerField(
+                  label = stringResource(R.string.rake_last_ia_label),
+                  isoDate = lastIaDate,
+                  accentColor = RailwayCobalt,
+                  testTag = "rake_editor_last_ia_btn",
+                  onPick = { pickingDateField = MaintenanceDateField.IA },
+                  onClear = { lastIaDate = "" }
+                )
+                MaintenanceDatePickerField(
+                  label = stringResource(R.string.rake_last_ic_label),
+                  isoDate = lastIcDate,
+                  accentColor = SafetyAmber,
+                  testTag = "rake_editor_last_ic_btn",
+                  onPick = { pickingDateField = MaintenanceDateField.IC },
+                  onClear = { lastIcDate = "" }
+                )
+                MaintenanceDatePickerField(
+                  label = stringResource(R.string.rake_last_poh_label),
+                  isoDate = lastPohDate,
+                  accentColor = SignalCrimson,
+                  testTag = "rake_editor_last_poh_btn",
+                  onPick = { pickingDateField = MaintenanceDateField.POH },
+                  onClear = { lastPohDate = "" }
+                )
+              }
             }
           }
 
@@ -739,7 +810,11 @@ fun RakeEditorDialog(
                 coaches = RakeFormationEngine.reindexCoaches(coaches),
                 lastIaDate = RakeScheduleEngine.normalizeIsoDate(lastIaDate),
                 lastIcDate = RakeScheduleEngine.normalizeIsoDate(lastIcDate),
-                lastPohDate = RakeScheduleEngine.normalizeIsoDate(lastPohDate)
+                lastPohDate = RakeScheduleEngine.normalizeIsoDate(lastPohDate),
+                lastMonthlyDate = RakeScheduleEngine.normalizeIsoDate(lastMonthlyDate),
+                lastQuarterlyDate = RakeScheduleEngine.normalizeIsoDate(lastQuarterlyDate),
+                lastNinthMonthlyDate = RakeScheduleEngine.normalizeIsoDate(lastNinthMonthlyDate),
+                lastSs1Date = RakeScheduleEngine.normalizeIsoDate(lastSs1Date)
               )
               onSave(saved, isEdit)
             },
@@ -761,6 +836,10 @@ fun RakeEditorDialog(
       MaintenanceDateField.IA -> lastIaDate
       MaintenanceDateField.IC -> lastIcDate
       MaintenanceDateField.POH -> lastPohDate
+      MaintenanceDateField.MONTHLY -> lastMonthlyDate
+      MaintenanceDateField.QUARTERLY -> lastQuarterlyDate
+      MaintenanceDateField.NINTH_MONTHLY -> lastNinthMonthlyDate
+      MaintenanceDateField.SS1 -> lastSs1Date
     }
     val initialDate = runCatching { LocalDate.parse(currentIso) }.getOrElse { LocalDate.now() }
     val initialMillis = initialDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
@@ -776,6 +855,10 @@ fun RakeEditorDialog(
                 MaintenanceDateField.IA -> lastIaDate = pickedIso
                 MaintenanceDateField.IC -> lastIcDate = pickedIso
                 MaintenanceDateField.POH -> lastPohDate = pickedIso
+                MaintenanceDateField.MONTHLY -> lastMonthlyDate = pickedIso
+                MaintenanceDateField.QUARTERLY -> lastQuarterlyDate = pickedIso
+                MaintenanceDateField.NINTH_MONTHLY -> lastNinthMonthlyDate = pickedIso
+                MaintenanceDateField.SS1 -> lastSs1Date = pickedIso
               }
             }
             pickingDateField = null

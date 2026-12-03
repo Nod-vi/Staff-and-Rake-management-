@@ -278,6 +278,7 @@ service cloud.firestore {
               !('roleJobCardAccess' in incoming()) &&
               !('shiftInchargeSelectorEnabled' in incoming()) &&
               !('shiftHandoverAndShuntingEnabled' in incoming()) &&
+              !('showKzjRakesInPositionShare' in incoming()) &&
               (
                 resolvedRoleMenuLevel(role, 'SCHEDULE') == 'FULL_CONTROL' ||
                 resolvedRoleMenuLevel(role, 'DUTIES') == 'FULL_CONTROL' ||
@@ -288,7 +289,7 @@ service cloud.firestore {
 
     function canUpdateSettings(diffKeys) {
       let role = callerRole();
-      return (role == 'ADMIN' && diffKeys.hasOnly(['allowTechnicianShare', 'showShunterForTechnicians', 'includeShunterInExport', 'importantContactsInitialized', 'rakesInitialized', 'rakesSchemaVersion', 'roleMenuAccess', 'roleJobCardAccess', 'shiftInchargeSelectorEnabled', 'shiftHandoverAndShuntingEnabled', 'activeShiftInchargeShiftKey', 'activeShiftInchargeStaffId', 'activeShiftInchargeName', 'activeShiftInchargeDesignation', 'updatedByUid', 'updatedAt'])) ||
+      return (role == 'ADMIN' && diffKeys.hasOnly(['allowTechnicianShare', 'showShunterForTechnicians', 'includeShunterInExport', 'importantContactsInitialized', 'rakesInitialized', 'rakesSchemaVersion', 'roleMenuAccess', 'roleJobCardAccess', 'shiftInchargeSelectorEnabled', 'shiftHandoverAndShuntingEnabled', 'showKzjRakesInPositionShare', 'activeShiftInchargeShiftKey', 'activeShiftInchargeStaffId', 'activeShiftInchargeName', 'activeShiftInchargeDesignation', 'updatedByUid', 'updatedAt'])) ||
              (role in ['SHIFT_INCHARGE', 'JE', 'SSE', 'SUPERVISOR'] &&
               (!('shiftInchargeSelectorEnabled' in existing()) || existing().shiftInchargeSelectorEnabled == true) &&
               diffKeys.hasOnly(['activeShiftInchargeShiftKey', 'activeShiftInchargeStaffId', 'activeShiftInchargeName', 'activeShiftInchargeDesignation', 'updatedByUid', 'updatedAt'])) ||
@@ -528,6 +529,7 @@ service cloud.firestore {
              (!('roleJobCardAccess' in data) || isValidRoleJobCardAccess(data.roleJobCardAccess)) &&
              (!('shiftInchargeSelectorEnabled' in data) || data.shiftInchargeSelectorEnabled is bool) &&
              (!('shiftHandoverAndShuntingEnabled' in data) || data.shiftHandoverAndShuntingEnabled is bool) &&
+             (!('showKzjRakesInPositionShare' in data) || data.showKzjRakesInPositionShare is bool) &&
              (!('activeShiftInchargeShiftKey' in data) || (data.activeShiftInchargeShiftKey is string && (data.activeShiftInchargeShiftKey == '' || data.activeShiftInchargeShiftKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}_SHIFT_(06_14|14_22|22_06)$')))) &&
              (!('activeShiftInchargeStaffId' in data) || (data.activeShiftInchargeStaffId is string && data.activeShiftInchargeStaffId.size() <= 128)) &&
              (!('activeShiftInchargeName' in data) || (data.activeShiftInchargeName is string && data.activeShiftInchargeName.size() <= 100)) &&
@@ -587,6 +589,10 @@ service cloud.firestore {
              (!('lastIaDate' in data) || data.lastIaDate == '' || isValidDateString(data.lastIaDate)) &&
              (!('lastIcDate' in data) || data.lastIcDate == '' || isValidDateString(data.lastIcDate)) &&
              (!('lastPohDate' in data) || data.lastPohDate == '' || isValidDateString(data.lastPohDate)) &&
+             (!('lastMonthlyDate' in data) || data.lastMonthlyDate == '' || isValidDateString(data.lastMonthlyDate)) &&
+             (!('lastQuarterlyDate' in data) || data.lastQuarterlyDate == '' || isValidDateString(data.lastQuarterlyDate)) &&
+             (!('lastNinthMonthlyDate' in data) || data.lastNinthMonthlyDate == '' || isValidDateString(data.lastNinthMonthlyDate)) &&
+             (!('lastSs1Date' in data) || data.lastSs1Date == '' || isValidDateString(data.lastSs1Date)) &&
              data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
              data.updatedByName is string && data.updatedByName.size() <= 100;
     }
@@ -675,16 +681,13 @@ service cloud.firestore {
 
     function isValidRoadScheduleEntry(entry, roadKey) {
       return entry is map &&
-             entry.keys().hasAll(['road', 'rakeId', 'rakeName', 'rakeCategory', 'coachCount', 'granularity', 'itemSchedules', 'itemLabels', 'remarks']) &&
              entry.keys().hasOnly(['road', 'rakeId', 'rakeName', 'rakeCategory', 'coachCount', 'granularity', 'itemSchedules', 'itemLabels', 'remarks', 'startEnd', 'finishEnd']) &&
              entry.road == roadKey &&
              entry.rakeId is string && entry.rakeId.size() >= 1 && entry.rakeId.size() <= 128 &&
              entry.rakeName is string && entry.rakeName.size() >= 1 && entry.rakeName.size() <= 80 &&
              entry.rakeCategory in ['EMU_3PHASE_12CAR', 'EMU_CONV_9CAR', 'MEMU_3PHASE_12CAR', 'MEMU_BHEL', 'VANDE_BHARAT', 'SPARE_UNIT'] &&
              entry.coachCount is int && entry.coachCount >= 1 && entry.coachCount <= 24 &&
-             entry.granularity in ['BASIC_UNIT_WISE', 'COACH_WISE'] &&
-             ((entry.rakeCategory == 'EMU_CONV_9CAR' && entry.granularity == 'COACH_WISE') ||
-              (entry.rakeCategory != 'EMU_CONV_9CAR' && entry.granularity == 'BASIC_UNIT_WISE')) &&
+             entry.granularity == (entry.rakeCategory == 'EMU_CONV_9CAR' ? 'COACH_WISE' : 'BASIC_UNIT_WISE') &&
              entry.itemSchedules is map && entry.itemSchedules.size() <= 24 &&
              entry.itemLabels is map && entry.itemLabels.size() <= 24 &&
              entry.remarks is string && entry.remarks.size() <= 200 &&
@@ -1019,7 +1022,7 @@ service cloud.firestore {
         allow create: if isSharedDepot(depotId) &&
                          settingId == 'config' &&
                          incoming().keys().hasAll(['allowTechnicianShare', 'updatedByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['allowTechnicianShare', 'showShunterForTechnicians', 'includeShunterInExport', 'importantContactsInitialized', 'rakesInitialized', 'rakesSchemaVersion', 'roleMenuAccess', 'roleJobCardAccess', 'shiftInchargeSelectorEnabled', 'shiftHandoverAndShuntingEnabled', 'activeShiftInchargeShiftKey', 'activeShiftInchargeStaffId', 'activeShiftInchargeName', 'activeShiftInchargeDesignation', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['allowTechnicianShare', 'showShunterForTechnicians', 'includeShunterInExport', 'importantContactsInitialized', 'rakesInitialized', 'rakesSchemaVersion', 'roleMenuAccess', 'roleJobCardAccess', 'shiftInchargeSelectorEnabled', 'shiftHandoverAndShuntingEnabled', 'showKzjRakesInPositionShare', 'activeShiftInchargeShiftKey', 'activeShiftInchargeStaffId', 'activeShiftInchargeName', 'activeShiftInchargeDesignation', 'updatedByUid', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidDepotSettings(incoming()) &&
@@ -1110,7 +1113,7 @@ service cloud.firestore {
                          isSharedDepot(depotId) &&
                          isValidId(rakeId) &&
                          incoming().keys().hasAll(['userId', 'rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'lastIaDate', 'lastIcDate', 'lastPohDate', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'lastIaDate', 'lastIcDate', 'lastPohDate', 'lastMonthlyDate', 'lastQuarterlyDate', 'lastNinthMonthlyDate', 'lastSs1Date', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidRakeFormation(incoming(), depotId);
@@ -1121,7 +1124,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'lastIaDate', 'lastIcDate', 'lastPohDate', 'updatedByUid', 'updatedByName', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'lastIaDate', 'lastIcDate', 'lastPohDate', 'lastMonthlyDate', 'lastQuarterlyDate', 'lastNinthMonthlyDate', 'lastSs1Date', 'updatedByUid', 'updatedByName', 'updatedAt']);
       }
 
       match /appRelease/{releaseId} {
@@ -1211,7 +1214,6 @@ service cloud.firestore {
         allow create: if hasEditOrFullControl('RAKES') &&
                          isSharedDepot(depotId) &&
                          isValidDateString(scheduleDate) &&
-                         incoming().keys().hasAll(['userId', 'date', 'roads', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'date', 'roads', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&

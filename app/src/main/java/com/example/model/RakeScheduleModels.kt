@@ -56,13 +56,15 @@ enum class RakeScheduleType(
   SPECIAL_ATTENTION("Special attention", "Special attention", "Special Attention"),
   WEEKLY("Weekly", "Weekly", "Weekly Schedule"),
   MONTHLY("Monthly", "Monthly", "Monthly Schedule"),
-  QUARTERLY("Quarterly", "Quarterly", "Quarterly Schedule");
+  QUARTERLY("Quarterly", "Quarterly", "Quarterly Schedule"),
+  NINTH_MONTHLY("NINE-MONTHLY", "NINE-MONTHLY", "Nine-Monthly Schedule");
 
   val shareSheetLabel: String
     get() = when (this) {
       WEEKLY -> "Weekly Sch"
       MONTHLY -> "Monthly Sch"
       QUARTERLY -> "Quarterly Sch"
+      NINTH_MONTHLY -> "NINE-MONTHLY"
       else -> boardLabel
     }
 
@@ -71,10 +73,10 @@ enum class RakeScheduleType(
       TRIP, IA, IC, IC2, POH, APOH, SPECIAL_ATTENTION
     )
     val vandeBharatOptions: List<RakeScheduleType> = listOf(
-      WEEKLY, MONTHLY, QUARTERLY, POH
+      WEEKLY, MONTHLY, QUARTERLY, NINTH_MONTHLY
     )
     val activeOptions: List<RakeScheduleType> = listOf(
-      TRIP, IA, IC, IC2, POH, APOH, SPECIAL_ATTENTION, WEEKLY, MONTHLY, QUARTERLY
+      TRIP, IA, IC, IC2, POH, APOH, SPECIAL_ATTENTION, WEEKLY, MONTHLY, QUARTERLY, NINTH_MONTHLY
     )
 
     fun fromRaw(raw: String?): RakeScheduleType = when (raw?.trim()?.uppercase()) {
@@ -89,6 +91,9 @@ enum class RakeScheduleType(
       "WEEKLY", "WEEKLY SCH" -> WEEKLY
       "MONTHLY", "MONTHLY SCH" -> MONTHLY
       "QUARTERLY", "QUARTERLY SCH" -> QUARTERLY
+      "NINTH_MONTHLY", "NINE-MONTHLY", "NINE MONTHLY", "NINE_MONTHLY", "NINE-MONTHLY SCH",
+      "9TH_MONTHLY", "9TH MONTHLY", "9TH MONTHLY SCH",
+      "9 MONTHLY", "9M" -> NINTH_MONTHLY
       else -> NONE
     }
   }
@@ -97,10 +102,20 @@ enum class RakeScheduleType(
 data class RakeLastMaintenanceDates(
   val lastIaDate: String = "",
   val lastIcDate: String = "",
-  val lastPohDate: String = ""
+  val lastPohDate: String = "",
+  val lastMonthlyDate: String = "",
+  val lastQuarterlyDate: String = "",
+  val lastNinthMonthlyDate: String = "",
+  val lastSs1Date: String = ""
 ) {
   val hasAnyDate: Boolean
-    get() = lastIaDate.isNotBlank() || lastIcDate.isNotBlank() || lastPohDate.isNotBlank()
+    get() = lastIaDate.isNotBlank() ||
+      lastIcDate.isNotBlank() ||
+      lastPohDate.isNotBlank() ||
+      lastMonthlyDate.isNotBlank() ||
+      lastQuarterlyDate.isNotBlank() ||
+      lastNinthMonthlyDate.isNotBlank() ||
+      lastSs1Date.isNotBlank()
 }
 
 data class ScheduleTargetItem(
@@ -250,8 +265,10 @@ object RakeScheduleEngine {
   }
 
   /**
-   * Computes the latest IA, IC, and POH done dates for [rake] by combining all saved
-   * daily rake maintenance schedule records with any baseline/manual dates saved on [rake].
+   * Computes the latest maintenance done dates for [rake] by combining all saved daily rake
+   * maintenance schedule records with any baseline/manual dates saved on [rake]:
+   * - EMU/MEMU/BHEL/Spare: IA, IC (including IC₂), POH
+   * - Vande Bharat: Monthly, Quarterly, 9th Monthly, and SS1
    */
   fun computeLastMaintenanceDates(
     rake: RakeFormation,
@@ -260,6 +277,10 @@ object RakeScheduleEngine {
     var bestIa = normalizeIsoDate(rake.lastIaDate)
     var bestIc = normalizeIsoDate(rake.lastIcDate)
     var bestPoh = normalizeIsoDate(rake.lastPohDate)
+    var bestMonthly = normalizeIsoDate(rake.lastMonthlyDate)
+    var bestQuarterly = normalizeIsoDate(rake.lastQuarterlyDate)
+    var bestNinthMonthly = normalizeIsoDate(rake.lastNinthMonthlyDate)
+    val bestSs1 = normalizeIsoDate(rake.lastSs1Date)
 
     val targetId = rake.id.trim()
     val targetName = rake.rakeName.trim()
@@ -278,6 +299,9 @@ object RakeScheduleEngine {
             RakeScheduleType.IA -> bestIa = maxIsoDate(bestIa, schedDate)
             RakeScheduleType.IC, RakeScheduleType.IC2 -> bestIc = maxIsoDate(bestIc, schedDate)
             RakeScheduleType.POH -> bestPoh = maxIsoDate(bestPoh, schedDate)
+            RakeScheduleType.MONTHLY -> bestMonthly = maxIsoDate(bestMonthly, schedDate)
+            RakeScheduleType.QUARTERLY -> bestQuarterly = maxIsoDate(bestQuarterly, schedDate)
+            RakeScheduleType.NINTH_MONTHLY -> bestNinthMonthly = maxIsoDate(bestNinthMonthly, schedDate)
             else -> Unit
           }
         }
@@ -287,7 +311,11 @@ object RakeScheduleEngine {
     return RakeLastMaintenanceDates(
       lastIaDate = bestIa,
       lastIcDate = bestIc,
-      lastPohDate = bestPoh
+      lastPohDate = bestPoh,
+      lastMonthlyDate = bestMonthly,
+      lastQuarterlyDate = bestQuarterly,
+      lastNinthMonthlyDate = bestNinthMonthly,
+      lastSs1Date = bestSs1
     )
   }
 
@@ -308,7 +336,7 @@ object RakeScheduleEngine {
   /**
    * Schedule types applicable to each rake category:
    * - EMU, MEMU, BHEL, Spare Unit: Trip, IA, IC, IC₂, POH, A/POH, Special attention
-   * - Vande Bharat: Weekly, Monthly, Quarterly, POH
+   * - Vande Bharat: Weekly, Monthly, Quarterly, 9th MONTHLY
    */
   fun scheduleOptionsFor(category: RakeCategory): List<RakeScheduleType> = when (category) {
     RakeCategory.VANDE_BHARAT -> RakeScheduleType.vandeBharatOptions

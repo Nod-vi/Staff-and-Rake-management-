@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,6 +62,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -99,6 +102,7 @@ import com.example.model.RakePositionSession
 import com.example.model.RakePositionTag
 import com.example.model.ResolvedRoleAccess
 import com.example.model.ShiftSlotAssignment
+import com.example.model.UserRole
 import com.example.share.RakePositionExporter
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
@@ -144,9 +148,12 @@ fun RakePositionTabContent(
   assignments: List<ShiftSlotAssignment>,
   isBusy: Boolean,
   onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String, Map<String, String>, Map<String, String>) -> Unit,
+  showKzjRakesInShare: Boolean = false,
+  onToggleShowKzjRakesInShare: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
+  val isAdmin = roleAccess.role == UserRole.ADMIN
   val today = remember { LocalDate.now() }
   var activeDateIso by rememberSaveable { mutableStateOf(today.toString()) }
   val activeDate = remember(activeDateIso) {
@@ -278,6 +285,88 @@ fun RakePositionTabContent(
     verticalArrangement = Arrangement.spacedBy(12.dp),
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
+    // 0. Admin-only Top Toggle: Show or Hide KZJ Rakes (SC, DKJ, BPQ MEMU) in Shared Image
+    if (isAdmin) {
+      item(key = "admin_kzj_share_toggle") {
+        GlassTile(
+          modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 780.dp)
+            .testTag("rake_pos_kzj_share_toggle"),
+          shape = RoundedCornerShape(18.dp),
+          topColor = GlassSurfaceBright,
+          bottomColor = GlassSurfaceMid
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable(enabled = !isBusy) {
+                onToggleShowKzjRakesInShare(!showKzjRakesInShare)
+              }
+              .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            GlassIconOrb(
+              modifier = Modifier.size(38.dp),
+              tintColor = if (showKzjRakesInShare) SignalEmeraldContainer else SafetyAmberContainer
+            ) {
+              Icon(
+                imageVector = if (showKzjRakesInShare) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                contentDescription = stringResource(R.string.rake_position_kzj_share_toggle_title),
+                tint = if (showKzjRakesInShare) SignalEmerald else SafetyAmber,
+                modifier = Modifier.size(20.dp)
+              )
+            }
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                Text(
+                  text = stringResource(R.string.rake_position_kzj_share_toggle_title),
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface
+                )
+                GlassPillBadge(
+                  text = stringResource(R.string.rake_position_admin_only_badge),
+                  tintColor = RailwayCobaltContainer,
+                  textColor = RailwayCobaltOnContainer
+                )
+              }
+              Text(
+                text = stringResource(
+                  if (showKzjRakesInShare) {
+                    R.string.rake_position_kzj_share_shown_subtitle
+                  } else {
+                    R.string.rake_position_kzj_share_hidden_subtitle
+                  }
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Switch(
+              checked = showKzjRakesInShare,
+              onCheckedChange = { onToggleShowKzjRakesInShare(it) },
+              enabled = !isBusy,
+              colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = SignalEmerald,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+              ),
+              modifier = Modifier.testTag("rake_pos_kzj_share_switch")
+            )
+          }
+        }
+      }
+    }
+
     // 1. Date, Morning/Evening Session, Summary & Actions Header Card
     item(key = "header_controls") {
       GlassTile(
@@ -931,6 +1020,7 @@ fun RakePositionTabContent(
       draftTmrNumbers = draftTmrNumbers,
       remarks = draftRemarks,
       canEdit = canEdit,
+      includeKzjRakes = showKzjRakesInShare,
       onUpdateSheetMetadata = { updatedTrains, updatedTmrs ->
         draftTrainNumbers = updatedTrains
         draftTmrNumbers = updatedTmrs
@@ -942,7 +1032,8 @@ fun RakePositionTabContent(
           positions = draftSelections,
           positionLabels = savedRecord?.positionLabels ?: emptyMap(),
           allRakes = rakes,
-          remarks = draftRemarks
+          remarks = draftRemarks,
+          includeKzjRakes = showKzjRakesInShare
         )
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
           type = "text/plain"
@@ -1666,27 +1757,31 @@ private fun RakePositionShareDialog(
   draftTmrNumbers: Map<String, String>,
   remarks: String,
   canEdit: Boolean,
+  includeKzjRakes: Boolean = false,
   onUpdateSheetMetadata: (Map<String, String>, Map<String, String>) -> Unit,
   onShareText: () -> Unit,
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val sessionTags = remember(session) { RakePositionEngine.tagsForSession(session) }
+  val allSessionTags = remember(session) { RakePositionEngine.tagsForSession(session) }
+  val shareSessionTags = remember(session, includeKzjRakes) {
+    RakePositionEngine.tagsForSessionShare(session, includeKzjRakes)
+  }
   val defaultStaffText = remember(date, session, assignments) {
     RakePositionEngine.resolveOnDutyStaffLines(date, session, assignments).joinToString("\n")
   }
   var staffText by remember(date, session, defaultStaffText) { mutableStateOf(defaultStaffText) }
   var trainMap by remember(date, session, draftTrainNumbers) {
     mutableStateOf(
-      sessionTags.associate { tag ->
+      allSessionTags.associate { tag ->
         tag.name to RakePositionEngine.effectiveTrainNumber(tag, session, draftTrainNumbers)
       }
     )
   }
   var tmrMap by remember(date, session, draftTmrNumbers) {
     mutableStateOf(
-      sessionTags.associate { tag ->
+      allSessionTags.associate { tag ->
         tag.name to draftTmrNumbers[tag.name].orEmpty()
       }
     )
@@ -1705,7 +1800,8 @@ private fun RakePositionShareDialog(
     allRakes,
     assignments,
     staffText,
-    remarks
+    remarks,
+    includeKzjRakes
   ) {
     val customStaff = staffText
       .lines()
@@ -1721,7 +1817,8 @@ private fun RakePositionShareDialog(
       allRakes = allRakes,
       assignments = assignments,
       customStaffLines = customStaff,
-      remarks = remarks
+      remarks = remarks,
+      includeKzjRakes = includeKzjRakes
     )
   }
 
@@ -1773,6 +1870,21 @@ private fun RakePositionShareDialog(
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (session == RakePositionSession.MORNING) {
+              Text(
+                text = stringResource(
+                  if (includeKzjRakes) {
+                    R.string.rake_position_share_kzj_included_note
+                  } else {
+                    R.string.rake_position_share_kzj_hidden_note
+                  }
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (includeKzjRakes) SignalEmerald else SafetyAmber,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.testTag("rake_pos_share_kzj_status")
+              )
+            }
           }
           IconButton(
             onClick = onDismiss,
@@ -1831,7 +1943,7 @@ private fun RakePositionShareDialog(
                 .testTag("rake_pos_share_staff_input")
             )
 
-            sessionTags.forEach { tag ->
+            shareSessionTags.forEach { tag ->
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

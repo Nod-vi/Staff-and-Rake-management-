@@ -138,6 +138,11 @@ internal fun rakeScheduleTypeColors(type: RakeScheduleType): Triple<Color, Color
     SignalCrimsonOnContainer,
     SignalCrimson
   )
+  RakeScheduleType.NINTH_MONTHLY -> Triple(
+    SignalIndigoContainer.copy(alpha = 0.90f),
+    SignalIndigoOnContainer,
+    SignalIndigo
+  )
   RakeScheduleType.NONE -> Triple(
     GlassSurfaceSoft,
     RailwayCobalt,

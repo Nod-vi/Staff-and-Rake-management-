@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
@@ -71,10 +72,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.LeaveBalanceEngine
 import com.example.domain.LeaveRecordPolicy
 import com.example.domain.SupervisorAnalyticsEngine
@@ -126,6 +129,17 @@ private enum class ActiveDatePickerTarget {
   END_DATE,
   DATE_RANGE
 }
+
+private data class LeaveSubmissionFeedback(
+  val staffId: String,
+  val staffName: String,
+  val leaveType: LeaveType,
+  val startDate: String,
+  val endDate: String,
+  val status: LeaveStatus,
+  val forwardedToName: String,
+  val isConfirmed: Boolean
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -238,6 +252,43 @@ fun LeaveAndRestScreen(
   var editingLeave by remember { mutableStateOf<LeaveRecord?>(null) }
   var showLapUpdateDialog by remember { mutableStateOf(false) }
   var leaveRecordsSearchQuery by rememberSaveable { mutableStateOf("") }
+  var recentSubmission by remember { mutableStateOf<LeaveSubmissionFeedback?>(null) }
+
+  androidx.compose.runtime.LaunchedEffect(prefillLeaveSignal) {
+    if (prefillLeaveSignal > 0) {
+      recentSubmission = null
+    }
+  }
+
+  androidx.compose.runtime.LaunchedEffect(leaves, recentSubmission, isBusy) {
+    val snap = recentSubmission ?: return@LaunchedEffect
+    val recorded = leaves.any {
+      it.staffId == snap.staffId &&
+        it.startDate == snap.startDate &&
+        it.endDate == snap.endDate &&
+        it.leaveTypeEnum == snap.leaveType
+    }
+    if (!snap.isConfirmed) {
+      if (recorded) {
+        recentSubmission = snap.copy(isConfirmed = true)
+      } else if (!isBusy) {
+        kotlinx.coroutines.delay(450L)
+        val recordedAfterGrace = leaves.any {
+          it.staffId == snap.staffId &&
+            it.startDate == snap.startDate &&
+            it.endDate == snap.endDate &&
+            it.leaveTypeEnum == snap.leaveType
+        }
+        if (recordedAfterGrace) {
+          recentSubmission = snap.copy(isConfirmed = true)
+        } else if (recentSubmission == snap) {
+          recentSubmission = null
+        }
+      }
+    } else if (!recorded) {
+      recentSubmission = null
+    }
+  }
 
   val activeLeavesCount = remember(leaves, today) {
     leaves.count { !LeaveRecordPolicy.isCompleted(it, today) }
@@ -302,6 +353,20 @@ fun LeaveAndRestScreen(
         }
       }
     }
+  }
+
+  val activeSubmissionFeedback = remember(recentSubmission, selectedStaff, startStr, endStr, overlappingLeave) {
+    val snap = recentSubmission ?: return@remember null
+    val matchesCurrentForm = selectedStaff?.id == snap.staffId &&
+      startStr == snap.startDate &&
+      endStr == snap.endDate
+    if (!matchesCurrentForm) return@remember null
+    val overlapMatchesSubmission = overlappingLeave == null || (
+      overlappingLeave.staffId == snap.staffId &&
+        overlappingLeave.startDate == snap.startDate &&
+        overlappingLeave.endDate == snap.endDate
+      )
+    if (overlapMatchesSubmission) snap else null
   }
 
   val impactedAssignmentCount = remember(selectedStaff, assignments, startStr, endStr, effectiveSubmitStatus) {
@@ -609,7 +674,10 @@ fun LeaveAndRestScreen(
                       )
                     })
                       .heightIn(min = 48.dp)
-                      .clickable { selectedLeaveType = type }
+                      .clickable {
+                        selectedLeaveType = type
+                        recentSubmission = null
+                      }
                       .padding(horizontal = 14.dp, vertical = 8.dp)
                       .testTag("leave_type_${type.code}"),
                     contentAlignment = Alignment.Center
@@ -680,7 +748,10 @@ fun LeaveAndRestScreen(
                           })
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .clickable { selectedLeaveStatus = st }
+                            .clickable {
+                              selectedLeaveStatus = st
+                              recentSubmission = null
+                            }
                             .padding(horizontal = 8.dp, vertical = 8.dp)
                             .testTag("leave_status_${st.name.lowercase()}"),
                           contentAlignment = Alignment.Center
@@ -807,10 +878,12 @@ fun LeaveAndRestScreen(
                   onDec = {
                     startDate = startDate.minusDays(1)
                     if (endDate.isBefore(startDate)) endDate = startDate
+                    recentSubmission = null
                   },
                   onInc = {
                     startDate = startDate.plusDays(1)
                     if (endDate.isBefore(startDate)) endDate = startDate
+                    recentSubmission = null
                   },
                   modifier = Modifier.weight(1f),
                   tagPrefix = "leave_start"
@@ -823,14 +896,134 @@ fun LeaveAndRestScreen(
                   onDec = {
                     val next = endDate.minusDays(1)
                     if (!next.isBefore(startDate)) endDate = next
+                    recentSubmission = null
                   },
-                  onInc = { endDate = endDate.plusDays(1) },
+                  onInc = {
+                    endDate = endDate.plusDays(1)
+                    recentSubmission = null
+                  },
                   modifier = Modifier.weight(1f),
                   tagPrefix = "leave_end"
                 )
               }
 
-              if (overlappingLeave != null) {
+              if (activeSubmissionFeedback != null) {
+                val typeLabel = if (activeSubmissionFeedback.leaveType == LeaveType.TRAINING) {
+                  "Training"
+                } else {
+                  activeSubmissionFeedback.leaveType.code
+                }
+                Surface(
+                  color = SignalEmeraldContainer,
+                  border = BorderStroke(1.dp, SignalEmerald.copy(alpha = 0.65f)),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("leave_applied_confirmation_banner")
+                ) {
+                  Column(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                      Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = SignalEmerald
+                      )
+                      Column(modifier = Modifier.weight(1f)) {
+                        if (activeSubmissionFeedback.isConfirmed) {
+                          val titleText = when {
+                            !canApproveLeaves -> stringResource(R.string.leave_applied_title_forwarded)
+                            activeSubmissionFeedback.status == LeaveStatus.APPROVED ->
+                              stringResource(R.string.leave_applied_title_approved)
+                            else -> stringResource(
+                              R.string.leave_applied_title_recorded,
+                              activeSubmissionFeedback.status.label
+                            )
+                          }
+                          val bodyText = if (!canApproveLeaves) {
+                            stringResource(
+                              R.string.leave_applied_message_forwarded,
+                              typeLabel,
+                              activeSubmissionFeedback.startDate,
+                              activeSubmissionFeedback.endDate,
+                              activeSubmissionFeedback.forwardedToName.ifBlank { "Supervisor" }
+                            )
+                          } else {
+                            stringResource(
+                              R.string.leave_applied_message_approved,
+                              typeLabel,
+                              activeSubmissionFeedback.staffName,
+                              activeSubmissionFeedback.startDate,
+                              activeSubmissionFeedback.endDate
+                            )
+                          }
+                          Text(
+                            text = titleText,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = SignalEmeraldOnContainer
+                          )
+                          Text(
+                            text = bodyText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SignalEmeraldOnContainer
+                          )
+                        } else {
+                          Text(
+                            text = stringResource(
+                              R.string.leave_applied_saving_message,
+                              typeLabel,
+                              activeSubmissionFeedback.startDate,
+                              activeSubmissionFeedback.endDate
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = SignalEmeraldOnContainer
+                          )
+                        }
+                      }
+                    }
+                    if (activeSubmissionFeedback.isConfirmed) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                      ) {
+                        OutlinedButton(
+                          onClick = {
+                            val nextAvailableDay = endDate.plusDays(1)
+                            startDate = nextAvailableDay
+                            endDate = nextAvailableDay
+                            recentSubmission = null
+                          },
+                          border = BorderStroke(1.dp, SignalEmerald),
+                          colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = GlassSurfaceBright.copy(alpha = 0.7f),
+                            contentColor = SignalEmeraldOnContainer
+                          ),
+                          shape = RoundedCornerShape(10.dp),
+                          modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("leave_apply_another_button")
+                        ) {
+                          Text(
+                            text = stringResource(R.string.leave_applied_another_action),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              } else if (overlappingLeave != null) {
                 Surface(
                   color = SignalCrimsonContainer,
                   shape = RoundedCornerShape(10.dp),
@@ -898,14 +1091,26 @@ fun LeaveAndRestScreen(
                   .testTag("leave_notes_input")
               )
 
+              val isConfirmedSubmissionShowing = activeSubmissionFeedback?.isConfirmed == true
               val canSubmit = selectedStaff != null &&
                 overlappingLeave == null &&
+                !isConfirmedSubmissionShowing &&
                 !isBusy &&
                 (canApproveLeaves || selectedSseSupervisor != null)
 
               Button(
                 onClick = {
                   val staff = selectedStaff ?: return@Button
+                  recentSubmission = LeaveSubmissionFeedback(
+                    staffId = staff.id,
+                    staffName = staff.name,
+                    leaveType = selectedLeaveType,
+                    startDate = startStr,
+                    endDate = endStr,
+                    status = effectiveSubmitStatus,
+                    forwardedToName = if (canApproveLeaves) "" else selectedSseSupervisor?.name.orEmpty(),
+                    isConfirmed = false
+                  )
                   onAddLeave(
                     staff,
                     selectedLeaveType,
@@ -921,7 +1126,20 @@ fun LeaveAndRestScreen(
                 enabled = canSubmit,
                 elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
                 colors = ButtonDefaults.buttonColors(
-                  containerColor = if (canSubmit) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                  containerColor = when {
+                    canSubmit -> Color.Transparent
+                    isConfirmedSubmissionShowing -> SignalEmerald.copy(alpha = 0.82f)
+                    else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                  },
+                  disabledContainerColor = when {
+                    isConfirmedSubmissionShowing -> SignalEmerald.copy(alpha = 0.82f)
+                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                  },
+                  disabledContentColor = if (isConfirmedSubmissionShowing) {
+                    Color.White
+                  } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                  },
                   contentColor = Color.White
                 ),
                 modifier = Modifier
@@ -937,7 +1155,17 @@ fun LeaveAndRestScreen(
                   .testTag("submit_leave_button"),
                 shape = RoundedCornerShape(16.dp)
               ) {
-                if (!canApproveLeaves) {
+                if (isConfirmedSubmissionShowing) {
+                  Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = if (!canApproveLeaves) {
+                      stringResource(R.string.leave_applied_button_forwarded)
+                    } else {
+                      stringResource(R.string.leave_applied_button_done)
+                    }
+                  )
+                } else if (!canApproveLeaves) {
                   Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                   Spacer(modifier = Modifier.width(6.dp))
                   Text(
@@ -1244,6 +1472,7 @@ fun LeaveAndRestScreen(
       onDismiss = { showStaffPicker = false },
       onSelectStaff = { member ->
         selectedStaffId = member.id
+        recentSubmission = null
         showStaffPicker = false
       }
     )
@@ -1259,6 +1488,7 @@ fun LeaveAndRestScreen(
           onConfirm = { picked ->
             startDate = picked
             if (endDate.isBefore(picked)) endDate = picked
+            recentSubmission = null
             activePicker = null
           }
         )
@@ -1273,6 +1503,7 @@ fun LeaveAndRestScreen(
               startDate = picked
             }
             endDate = picked
+            recentSubmission = null
             activePicker = null
           }
         )
@@ -1285,6 +1516,7 @@ fun LeaveAndRestScreen(
           onConfirm = { start, end ->
             startDate = start
             endDate = if (end.isBefore(start)) start else end
+            recentSubmission = null
             activePicker = null
           }
         )

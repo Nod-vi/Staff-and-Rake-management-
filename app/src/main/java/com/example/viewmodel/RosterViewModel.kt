@@ -1431,6 +1431,32 @@ class RosterViewModel(
     }
   }
 
+  fun setShowKzjRakesInPositionShare(enabled: Boolean) {
+    if (!currentAccess().isAdmin) {
+      _actionStatus.value = "Only Admin can show or hide KZJ rakes in Rake Position share."
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.updateShowKzjRakesInPositionShare(enabled, _actorUid.value)
+        }
+        _actionStatus.value = if (enabled) {
+          "KZJ rakes (SC, DKJ & BPQ MEMU) will be shown when sharing Rake Position."
+        } else {
+          "KZJ rakes hidden when sharing Rake Position (sharing up to 67776 only)."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to update KZJ share setting: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
   fun selectActiveShiftIncharge(shiftKey: String, staff: StaffMember?) {
     val role = _userRole.value
     val allowedRoles = setOf(
@@ -2100,15 +2126,15 @@ class RosterViewModel(
         }
 
         if (isSelfApplicantOnly) {
-          _actionStatus.value = "Leave application for ${staff.name} forwarded to SSE ${forwardedToSupervisor?.name}."
+          _actionStatus.value = "Leave applied & forwarded to SSE ${forwardedToSupervisor?.name} for ${staff.name}."
         } else if (impactedIds.isNotEmpty() && autoClearConflictingShifts) {
           _actionStatus.value =
-            "${effectiveStatus.label} leave saved for ${staff.name} ($startStr to $endStr). Vacated ${impactedIds.size} overlapping shift slot(s)."
+            "Leave applied (${effectiveStatus.label}) for ${staff.name} ($startStr to $endStr). Vacated ${impactedIds.size} overlapping shift slot(s)."
         } else if (impactedIds.isNotEmpty()) {
           _actionStatus.value =
-            "${effectiveStatus.label} leave saved for ${staff.name}. Warning: ${impactedIds.size} existing shift assignment(s) now have a leave conflict!"
+            "Leave applied (${effectiveStatus.label}) for ${staff.name}. Note: ${impactedIds.size} existing shift assignment(s) remain scheduled."
         } else {
-          _actionStatus.value = "${effectiveStatus.label} leave recorded for ${staff.name} ($startStr to $endStr)."
+          _actionStatus.value = "Leave applied (${effectiveStatus.label}) for ${staff.name} ($startStr to $endStr)."
         }
       } catch (e: CancellationException) {
         throw e
@@ -2735,7 +2761,11 @@ class RosterViewModel(
       coaches = cleanedCoaches,
       lastIaDate = RakeScheduleEngine.normalizeIsoDate(rake.lastIaDate),
       lastIcDate = RakeScheduleEngine.normalizeIsoDate(rake.lastIcDate),
-      lastPohDate = RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate)
+      lastPohDate = RakeScheduleEngine.normalizeIsoDate(rake.lastPohDate),
+      lastMonthlyDate = RakeScheduleEngine.normalizeIsoDate(rake.lastMonthlyDate),
+      lastQuarterlyDate = RakeScheduleEngine.normalizeIsoDate(rake.lastQuarterlyDate),
+      lastNinthMonthlyDate = RakeScheduleEngine.normalizeIsoDate(rake.lastNinthMonthlyDate),
+      lastSs1Date = RakeScheduleEngine.normalizeIsoDate(rake.lastSs1Date)
     )
 
     viewModelScope.launch {
@@ -2925,7 +2955,10 @@ class RosterViewModel(
               rake = liveRake.copy(
                 lastIaDate = if (liveRake.lastIaDate == dateStr) "" else liveRake.lastIaDate,
                 lastIcDate = if (liveRake.lastIcDate == dateStr) "" else liveRake.lastIcDate,
-                lastPohDate = if (liveRake.lastPohDate == dateStr) "" else liveRake.lastPohDate
+                lastPohDate = if (liveRake.lastPohDate == dateStr) "" else liveRake.lastPohDate,
+                lastMonthlyDate = if (liveRake.lastMonthlyDate == dateStr) "" else liveRake.lastMonthlyDate,
+                lastQuarterlyDate = if (liveRake.lastQuarterlyDate == dateStr) "" else liveRake.lastQuarterlyDate,
+                lastNinthMonthlyDate = if (liveRake.lastNinthMonthlyDate == dateStr) "" else liveRake.lastNinthMonthlyDate
               ),
               schedules = otherSchedules
             )
@@ -2952,23 +2985,50 @@ class RosterViewModel(
             } else {
               RakeScheduleEngine.normalizeIsoDate(liveRake.lastPohDate)
             }
+            val nextMonthly = if (com.example.model.RakeScheduleType.MONTHLY in newTypes) {
+              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastMonthlyDate, dateStr)
+            } else if (liveRake.lastMonthlyDate == dateStr) {
+              recomputedWithoutDate.lastMonthlyDate
+            } else {
+              RakeScheduleEngine.normalizeIsoDate(liveRake.lastMonthlyDate)
+            }
+            val nextQuarterly = if (com.example.model.RakeScheduleType.QUARTERLY in newTypes) {
+              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastQuarterlyDate, dateStr)
+            } else if (liveRake.lastQuarterlyDate == dateStr) {
+              recomputedWithoutDate.lastQuarterlyDate
+            } else {
+              RakeScheduleEngine.normalizeIsoDate(liveRake.lastQuarterlyDate)
+            }
+            val nextNinthMonthly = if (com.example.model.RakeScheduleType.NINTH_MONTHLY in newTypes) {
+              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastNinthMonthlyDate, dateStr)
+            } else if (liveRake.lastNinthMonthlyDate == dateStr) {
+              recomputedWithoutDate.lastNinthMonthlyDate
+            } else {
+              RakeScheduleEngine.normalizeIsoDate(liveRake.lastNinthMonthlyDate)
+            }
             if (nextIa != liveRake.lastIaDate ||
               nextIc != liveRake.lastIcDate ||
-              nextPoh != liveRake.lastPohDate
+              nextPoh != liveRake.lastPohDate ||
+              nextMonthly != liveRake.lastMonthlyDate ||
+              nextQuarterly != liveRake.lastQuarterlyDate ||
+              nextNinthMonthly != liveRake.lastNinthMonthlyDate
             ) {
               runCatching {
                 repository.saveRakeFormation(
                   rake = liveRake.copy(
                     lastIaDate = nextIa,
                     lastIcDate = nextIc,
-                    lastPohDate = nextPoh
+                    lastPohDate = nextPoh,
+                    lastMonthlyDate = nextMonthly,
+                    lastQuarterlyDate = nextQuarterly,
+                    lastNinthMonthlyDate = nextNinthMonthly
                   ),
                   existingDocPresent = true,
                   updatedByUid = _actorUid.value,
                   updatedByName = _actorName.value
                 )
               }.onFailure { err ->
-                Log.w(TAG, "Non-fatal sync of last IA/IC/POH dates on rake $rakeId", err)
+                Log.w(TAG, "Non-fatal sync of last maintenance dates on rake $rakeId", err)
               }
             }
           }

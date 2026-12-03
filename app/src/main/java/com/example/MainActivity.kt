@@ -1358,6 +1358,7 @@ private fun PpioRosterShell(
                     rakeSchedules = rakeSchedules,
                     onlineDefects = onlineDefects,
                     onSaveRakePosition = rosterViewModel::saveRakePosition,
+                    onToggleShowKzjRakesInShare = rosterViewModel::setShowKzjRakesInPositionShare,
                     onArchiveDefectsToJobCard = rosterViewModel::archiveOnlineDefectsToJobCard,
                     onReassignRakeScheduleRoads = { scheduleDate, updatedRoads ->
                       rosterViewModel.reassignDailyRakeScheduleRoads(scheduleDate, updatedRoads)
