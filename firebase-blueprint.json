@@ -414,6 +414,11 @@
         "resolvedByUid": { "type": "string", "description": "UID of staff who resolved the defect" },
         "resolvedByName": { "type": "string", "description": "Display name of staff who resolved the defect" },
         "resolutionNotes": { "type": "string", "description": "Optional action taken / resolution notes" },
+        "photoBase64List": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional list of up to 3 compressed Base64 JPEG photos attached from camera or gallery when logging the defect"
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

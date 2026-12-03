@@ -3,4 +3,7 @@
     <cache-path
         name="shared_duties"
         path="shared_duties/" />
+    <cache-path
+        name="defect_photos"
+        path="defect_photos/" />
 </paths>

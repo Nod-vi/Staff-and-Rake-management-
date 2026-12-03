@@ -665,7 +665,14 @@ service cloud.firestore {
              data.resolvedByUid is string && data.resolvedByUid.size() <= 128 &&
              data.resolvedByName is string && data.resolvedByName.size() <= 100 &&
              data.resolutionNotes is string && data.resolutionNotes.size() <= 400 &&
-             (!('attendedScheduleDate' in data) || (data.attendedScheduleDate is string && (data.attendedScheduleDate == '' || isValidDateString(data.attendedScheduleDate))));
+             (!('attendedScheduleDate' in data) || (data.attendedScheduleDate is string && (data.attendedScheduleDate == '' || isValidDateString(data.attendedScheduleDate)))) &&
+             (!('photoBase64List' in data) || (
+               data.photoBase64List is list &&
+               data.photoBase64List.size() <= 3 &&
+               (data.photoBase64List.size() == 0 || (data.photoBase64List[0] is string && data.photoBase64List[0].size() <= 180000)) &&
+               (data.photoBase64List.size() <= 1 || (data.photoBase64List[1] is string && data.photoBase64List[1].size() <= 180000)) &&
+               (data.photoBase64List.size() <= 2 || (data.photoBase64List[2] is string && data.photoBase64List[2].size() <= 180000))
+             ));
     }
 
     function isValidOnlineDefectUpdate(data) {
@@ -1188,7 +1195,7 @@ service cloud.firestore {
                          isSharedDepot(depotId) &&
                          isValidId(defectId) &&
                          incoming().keys().hasAll(['userId', 'date', 'rakeId', 'rakeName', 'rakeCategory', 'coachNumber', 'coachRole', 'coachPosition', 'coachEndTag', 'defectDescription', 'severity', 'status', 'reportedByUid', 'reportedByName', 'reportedByRole', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'date', 'rakeId', 'rakeName', 'rakeCategory', 'coachNumber', 'coachRole', 'coachPosition', 'coachEndTag', 'defectDescription', 'severity', 'status', 'reportedByUid', 'reportedByName', 'reportedByRole', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'attendedScheduleDate', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'date', 'rakeId', 'rakeName', 'rakeCategory', 'coachNumber', 'coachRole', 'coachPosition', 'coachEndTag', 'defectDescription', 'severity', 'status', 'reportedByUid', 'reportedByName', 'reportedByRole', 'resolvedByUid', 'resolvedByName', 'resolutionNotes', 'attendedScheduleDate', 'photoBase64List', 'createdAt', 'updatedAt']) &&
                          incoming().reportedByUid == request.auth.uid &&
                          incoming().status == 'OPEN' &&
                          incoming().resolvedByUid == '' &&

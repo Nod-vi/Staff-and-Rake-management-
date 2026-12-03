@@ -36,7 +36,7 @@ class RakePositionEngineTest {
   @Test
   fun memuTags_onlyPopulate3PhaseAndBhelMemuRakes() {
     assertEquals(
-      listOf("67785", "17694", "67776", "SC MEMU", "DKJ MEMU", "BPQ MEMU"),
+      listOf("67785", "17693", "67776", "67764 (KZJ-SC)", "67765 (KZJ-DKJ)", "17003 (Ramagiri MEMU)"),
       RakePositionTag.memuTags.map { it.label }
     )
 
@@ -138,11 +138,11 @@ class RakePositionEngineTest {
     assertTrue(text.contains("R1"))
     assertTrue(text.contains("R12"))
     assertTrue(text.contains("67785"))
-    assertTrue(text.contains("17694"))
+    assertTrue(text.contains("17693"))
     assertTrue(text.contains("67776"))
-    assertTrue(text.contains("SC MEMU"))
-    assertTrue(text.contains("DKJ MEMU"))
-    assertTrue(text.contains("BPQ MEMU"))
+    assertTrue(text.contains("67764 (KZJ-SC)"))
+    assertTrue(text.contains("67765 (KZJ-DKJ)"))
+    assertTrue(text.contains("17003 (Ramagiri MEMU)"))
     assertTrue(text.contains(emu1.rakeName))
     assertTrue(text.contains(memu1.rakeName))
     assertTrue(text.contains("All links checked at 07:30"))
@@ -182,7 +182,7 @@ class RakePositionEngineTest {
     assertTrue(shareText.contains("R12"))
     assertFalse(shareText.contains("MEMU TRAINS & LINKS"))
     assertFalse(shareText.contains("67785"))
-    assertFalse(shareText.contains("SC MEMU"))
+    assertFalse(shareText.contains("67764 (KZJ-SC)"))
   }
 
   @Test
@@ -323,7 +323,7 @@ class RakePositionEngineTest {
     assertTrue(shareText.contains("R1   : CANCELLED"))
     assertTrue(shareText.contains("R3   : EMU-901 Spare at SC"))
     assertTrue(shareText.contains("67785     : CANCELLED"))
-    assertTrue(shareText.contains("17694     : 67785 Diverted via KZJ"))
+    assertTrue(shareText.contains("17693     : 67785 Diverted via KZJ"))
   }
 
   @Test
@@ -422,9 +422,9 @@ class RakePositionEngineTest {
       includeKzjRakes = false
     )
     assertTrue(hiddenText.contains("67776"))
-    assertFalse(hiddenText.contains("SC MEMU"))
-    assertFalse(hiddenText.contains("DKJ MEMU"))
-    assertFalse(hiddenText.contains("BPQ MEMU"))
+    assertFalse(hiddenText.contains("67764 (KZJ-SC)"))
+    assertFalse(hiddenText.contains("67765 (KZJ-DKJ)"))
+    assertFalse(hiddenText.contains("17003 (Ramagiri MEMU)"))
 
     // Enabled by Admin: all 6 MEMU rakes included
     assertEquals(RakePositionTag.memuTags, RakePositionTag.memuTagsForShare(includeKzjRakes = true))
@@ -449,8 +449,8 @@ class RakePositionEngineTest {
       includeKzjRakes = true
     )
     assertTrue(shownText.contains("67776"))
-    assertTrue(shownText.contains("SC MEMU"))
-    assertTrue(shownText.contains("DKJ MEMU"))
-    assertTrue(shownText.contains("BPQ MEMU"))
+    assertTrue(shownText.contains("67764 (KZJ-SC)"))
+    assertTrue(shownText.contains("67765 (KZJ-DKJ)"))
+    assertTrue(shownText.contains("17003 (Ramagiri MEMU)"))
   }
 }

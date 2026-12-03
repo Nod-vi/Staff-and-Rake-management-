@@ -108,6 +108,7 @@ internal fun rakeScheduleTypeColors(type: RakeScheduleType): Triple<Color, Color
     SignalOrangeOnContainer,
     SignalOrange
   )
+  RakeScheduleType.BRAKE_SCHEDULE,
   RakeScheduleType.POH -> Triple(
     SignalCrimsonContainer.copy(alpha = 0.88f),
     SignalCrimsonOnContainer,

@@ -471,7 +471,15 @@ object RakePositionExporter {
         val bg = if (idx % 2 == 1) evenRowBgPaint else whiteBgPaint
         canvas.drawRect(left, y, right, y + h, bg)
 
-        canvas.drawText(row.linkLabel, left + 12f, textBaseline(y, h, linkCellPaint), linkCellPaint)
+        val memuLinkMaxW = (memuLeftRight - left - 22f).coerceAtLeast(120f)
+        val memuLinkPaint = Paint(linkCellPaint).apply {
+          var sizePx = linkCellPaint.textSize
+          while (sizePx > 15f && measureText(row.linkLabel) > memuLinkMaxW) {
+            sizePx -= 1f
+            textSize = sizePx
+          }
+        }
+        canvas.drawText(row.linkLabel, left + 12f, textBaseline(y, h, memuLinkPaint), memuLinkPaint)
 
         val rakePaint = when (row.tone) {
           RakeSheetValueTone.THREE_PHASE_GREEN -> rakeGreenPaint

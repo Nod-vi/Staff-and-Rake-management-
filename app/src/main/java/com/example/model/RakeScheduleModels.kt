@@ -51,6 +51,7 @@ enum class RakeScheduleType(
   IA("IA", "IA", "IA Schedule"),
   IC("IC", "IC", "IC Schedule"),
   IC2("IC₂", "IC₂", "IC₂ Schedule"),
+  BRAKE_SCHEDULE("BRAKE SCHEDULE", "BRAKE SCHEDULE", "Brake Schedule"),
   POH("POH", "POH", "POH Schedule"),
   APOH("A/POH", "A/POH", "A/POH Schedule"),
   SPECIAL_ATTENTION("Special attention", "Special attention", "Special Attention"),
@@ -70,13 +71,13 @@ enum class RakeScheduleType(
 
   companion object {
     val emuMemuOptions: List<RakeScheduleType> = listOf(
-      TRIP, IA, IC, IC2, POH, APOH, SPECIAL_ATTENTION
+      TRIP, IA, IC, IC2, BRAKE_SCHEDULE, APOH, SPECIAL_ATTENTION
     )
     val vandeBharatOptions: List<RakeScheduleType> = listOf(
       WEEKLY, MONTHLY, QUARTERLY, NINTH_MONTHLY
     )
     val activeOptions: List<RakeScheduleType> = listOf(
-      TRIP, IA, IC, IC2, POH, APOH, SPECIAL_ATTENTION, WEEKLY, MONTHLY, QUARTERLY, NINTH_MONTHLY
+      TRIP, IA, IC, IC2, BRAKE_SCHEDULE, APOH, SPECIAL_ATTENTION, WEEKLY, MONTHLY, QUARTERLY, NINTH_MONTHLY
     )
 
     fun fromRaw(raw: String?): RakeScheduleType = when (raw?.trim()?.uppercase()) {
@@ -84,6 +85,7 @@ enum class RakeScheduleType(
       "IA" -> IA
       "IC" -> IC
       "IC2", "IC₂", "IC-2", "IC 2" -> IC2
+      "BRAKE_SCHEDULE", "BRAKE SCHEDULE", "BRAKE-SCHEDULE", "BRAKE SCH", "BRAKE" -> BRAKE_SCHEDULE
       "POH", "POH SCH" -> POH
       "APOH", "A/POH", "A-POH", "A POH", "A/POH SCH" -> APOH
       "SPECIAL_ATTENTION", "SPECIAL ATTENTION", "SPECIALATTENTION",
@@ -335,8 +337,8 @@ object RakeScheduleEngine {
 
   /**
    * Schedule types applicable to each rake category:
-   * - EMU, MEMU, BHEL, Spare Unit: Trip, IA, IC, IC₂, POH, A/POH, Special attention
-   * - Vande Bharat: Weekly, Monthly, Quarterly, 9th MONTHLY
+   * - EMU, MEMU, BHEL, Spare Unit: Trip, IA, IC, IC₂, BRAKE SCHEDULE, A/POH, Special attention
+   * - Vande Bharat: Weekly, Monthly, Quarterly, NINE-MONTHLY
    */
   fun scheduleOptionsFor(category: RakeCategory): List<RakeScheduleType> = when (category) {
     RakeCategory.VANDE_BHARAT -> RakeScheduleType.vandeBharatOptions

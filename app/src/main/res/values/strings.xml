@@ -223,7 +223,7 @@
     <string name="rake_last_ss1_label">Last SS1</string>
     <string name="rake_maintenance_not_recorded">Not recorded</string>
     <string name="rake_editor_maintenance_title">Last Maintenance Done Dates (Optional)</string>
-    <string name="rake_editor_maintenance_hint">Auto-updated whenever IA, IC, IC₂, or POH is saved in Daily Schedule. You can also record historical or workshop dates here.</string>
+    <string name="rake_editor_maintenance_hint">Auto-updated whenever IA, IC, or IC₂ is saved in Daily Schedule. You can also record historical or POH workshop dates here.</string>
     <string name="rake_editor_maintenance_hint_vb">Auto-updated whenever Monthly, Quarterly, or NINE-MONTHLY is saved in Daily Schedule. You can also record SS1 or workshop dates here.</string>
     <string name="rake_editor_select_date_placeholder">Tap to select date</string>
     <string name="rake_editor_clear_date_cd">Clear %1$s date</string>
@@ -259,8 +259,23 @@
     <string name="leave_applied_dismiss_cd">Dismiss leave confirmation</string>
     <string name="rake_position_kzj_share_toggle_title">Show KZJ Rakes in Share</string>
     <string name="rake_position_admin_only_badge">ADMIN</string>
-    <string name="rake_position_kzj_share_shown_subtitle">Showing SC, DKJ &amp; BPQ MEMU below 67776 when sharing</string>
+    <string name="rake_position_kzj_share_shown_subtitle">Showing 67764, 67765 &amp; 17003 below 67776 when sharing</string>
     <string name="rake_position_kzj_share_hidden_subtitle">Hidden when sharing (only up to 67776 included in image)</string>
-    <string name="rake_position_share_kzj_included_note">Including KZJ rakes (SC, DKJ &amp; BPQ MEMU)</string>
+    <string name="rake_position_share_kzj_included_note">Including KZJ rakes (67764, 67765 &amp; 17003)</string>
     <string name="rake_position_share_kzj_hidden_note">Sharing up to 67776 only · KZJ rakes hidden</string>
+    <string name="rake_position_clear_confirm_title">Clear %1$s Position?</string>
+    <string name="rake_position_clear_confirm_body">Are you sure you want to clear all %1$d assigned rake(s) and entries for %2$s (%3$s)? Tap Save Position afterwards to publish the cleared board.</string>
+    <string name="rake_position_clear_row_confirm_title">Clear %1$s Selection?</string>
+    <string name="rake_position_clear_row_confirm_body">Are you sure you want to remove the selected rake from %1$s?</string>
+    <string name="defect_attach_photos_title">Attach Photos (Optional)</string>
+    <string name="defect_attach_photos_subtitle">Add up to %1$d photos from camera or gallery (%2$d/%1$d attached)</string>
+    <string name="defect_attach_camera_button">Camera</string>
+    <string name="defect_attach_gallery_button">Gallery</string>
+    <string name="defect_attach_processing">Optimizing photo…</string>
+    <string name="defect_photo_remove_cd">Remove attached photo</string>
+    <string name="defect_photo_preview_cd">Preview defect photo %1$d</string>
+    <string name="defect_photo_close_cd">Close photo preview</string>
+    <string name="defect_camera_permission_denied">Camera permission is required to capture a defect photo.</string>
+    <string name="defect_photo_max_reached">Maximum of %1$d photos can be attached per defect.</string>
+    <string name="defect_photo_load_failed">Could not attach photo. Please try another image.</string>
 </resources>

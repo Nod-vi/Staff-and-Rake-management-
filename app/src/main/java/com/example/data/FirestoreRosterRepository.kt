@@ -1501,6 +1501,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     val cleanDescription = defect.defectDescription.trim().take(600)
     val cleanReporterName = defect.reportedByName.trim().ifBlank { "Depot Staff" }.take(100)
     val cleanReporterRole = defect.reportedByRole.trim().ifBlank { "Staff" }.take(40)
+    val cleanPhotos = com.example.share.DefectPhotoCodec.sanitizePhotoBase64List(defect.photoBase64List)
     try {
       docRef.set(
         mapOf(
@@ -1523,6 +1524,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
           "resolvedByName" to "",
           "resolutionNotes" to "",
           "attendedScheduleDate" to "",
+          "photoBase64List" to cleanPhotos,
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp()
         )

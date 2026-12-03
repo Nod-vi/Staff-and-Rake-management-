@@ -2565,10 +2565,29 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
     )
   );
 
-  // Station Duty Staff CAN log valid OPEN defects with ATTENDED (stays OPEN) and TEMPORARILY_ATTENDED
+  // Station Duty Staff CAN log valid OPEN defects with ATTENDED (stays OPEN) and TEMPORARILY_ATTENDED, including up to 3 photos
   await assertSucceeds(
     stationTechDepot.collection("onlineDefects").doc("def_station_1").set(
-      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Station Duty Staff", { severity: "ATTENDED" })
+      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Station Duty Staff", {
+        severity: "ATTENDED",
+        photoBase64List: ["/9j/4AAQSkZJRgABAQAAAQABAAD/photo1", "/9j/4AAQSkZJRgABAQAAAQABAAD/photo2"],
+      })
+    )
+  );
+
+  // Photo list validation: >3 photos or non-string entries must be rejected
+  await assertFails(
+    stationTechDepot.collection("onlineDefects").doc("def_too_many_photos").set(
+      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Station Duty Staff", {
+        photoBase64List: ["p1", "p2", "p3", "p4"],
+      })
+    )
+  );
+  await assertFails(
+    stationTechDepot.collection("onlineDefects").doc("def_bad_photo_type").set(
+      makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Station Duty Staff", {
+        photoBase64List: [12345],
+      })
     )
   );
 

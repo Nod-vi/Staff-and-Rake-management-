@@ -27,7 +27,7 @@ class RakeScheduleEngineTest {
       RakeScheduleType.IA,
       RakeScheduleType.IC,
       RakeScheduleType.IC2,
-      RakeScheduleType.POH,
+      RakeScheduleType.BRAKE_SCHEDULE,
       RakeScheduleType.APOH,
       RakeScheduleType.SPECIAL_ATTENTION
     )
@@ -36,6 +36,7 @@ class RakeScheduleEngineTest {
     assertEquals(emuMemuExpected, RakeScheduleEngine.scheduleOptionsFor(RakeCategory.MEMU_3PHASE_12CAR))
     assertEquals(emuMemuExpected, RakeScheduleEngine.scheduleOptionsFor(RakeCategory.MEMU_BHEL))
     assertEquals(emuMemuExpected, RakeScheduleEngine.scheduleOptionsFor(RakeCategory.SPARE_UNIT))
+    assertFalse(RakeScheduleType.POH in emuMemuExpected)
 
     val vbOptions = RakeScheduleEngine.scheduleOptionsFor(RakeCategory.VANDE_BHARAT)
     assertEquals(
@@ -48,6 +49,7 @@ class RakeScheduleEngineTest {
       vbOptions
     )
     assertFalse(RakeScheduleType.TRIP in vbOptions)
+    assertFalse(RakeScheduleType.BRAKE_SCHEDULE in vbOptions)
     assertFalse(RakeScheduleType.POH in vbOptions)
     assertFalse(RakeScheduleType.APOH in vbOptions)
     assertFalse(RakeScheduleType.SPECIAL_ATTENTION in vbOptions)
@@ -58,6 +60,9 @@ class RakeScheduleEngineTest {
     assertEquals("IC", RakeScheduleType.IC.code)
     assertEquals("IC₂", RakeScheduleType.IC2.boardLabel)
     assertEquals("IC₂", RakeScheduleType.IC2.code)
+    assertEquals("BRAKE SCHEDULE", RakeScheduleType.BRAKE_SCHEDULE.boardLabel)
+    assertEquals("BRAKE SCHEDULE", RakeScheduleType.BRAKE_SCHEDULE.code)
+    assertEquals("BRAKE SCHEDULE", RakeScheduleType.BRAKE_SCHEDULE.shareSheetLabel)
     assertEquals("POH", RakeScheduleType.POH.boardLabel)
     assertEquals("POH", RakeScheduleType.POH.code)
     assertEquals("A/POH", RakeScheduleType.APOH.boardLabel)
@@ -71,6 +76,8 @@ class RakeScheduleEngineTest {
     assertEquals(RakeScheduleType.IC, RakeScheduleType.fromRaw("Ic"))
     assertEquals(RakeScheduleType.IC2, RakeScheduleType.fromRaw("IC2"))
     assertEquals(RakeScheduleType.IC2, RakeScheduleType.fromRaw("IC₂"))
+    assertEquals(RakeScheduleType.BRAKE_SCHEDULE, RakeScheduleType.fromRaw("BRAKE SCHEDULE"))
+    assertEquals(RakeScheduleType.BRAKE_SCHEDULE, RakeScheduleType.fromRaw("BRAKE_SCHEDULE"))
     assertEquals(RakeScheduleType.POH, RakeScheduleType.fromRaw("poh"))
     assertEquals(RakeScheduleType.APOH, RakeScheduleType.fromRaw("A/POH"))
     assertEquals(RakeScheduleType.APOH, RakeScheduleType.fromRaw("apoh"))

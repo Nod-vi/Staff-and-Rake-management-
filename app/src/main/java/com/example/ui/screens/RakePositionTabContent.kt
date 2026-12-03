@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.Edit
@@ -198,25 +197,6 @@ fun RakePositionTabContent(
   val savedRecord = remember(rakePositions, activeDocId, activeDate, activeSession) {
     rakePositions.firstOrNull {
       it.id == activeDocId || (it.date == activeDate.toString() && it.sessionEnum == activeSession)
-    }
-  }
-
-  val (prevDate, prevSession) = remember(activeDate, activeSession) {
-    RakePositionEngine.previousSession(activeDate, activeSession)
-  }
-  val prevDocId = remember(prevDate, prevSession) {
-    RakePositionEngine.documentId(prevDate, prevSession)
-  }
-  val previousRecord = remember(rakePositions, prevDocId, prevDate, prevSession) {
-    rakePositions.firstOrNull {
-      it.id == prevDocId || (it.date == prevDate.toString() && it.sessionEnum == prevSession)
-    }
-  }
-  val prevMorningDate = remember(activeDate) { activeDate.minusDays(1) }
-  val prevMorningRecord = remember(rakePositions, prevMorningDate) {
-    val id = RakePositionEngine.documentId(prevMorningDate, RakePositionSession.MORNING)
-    rakePositions.firstOrNull {
-      it.id == id || (it.date == prevMorningDate.toString() && it.sessionEnum == RakePositionSession.MORNING)
     }
   }
 
@@ -643,67 +623,6 @@ fun RakePositionTabContent(
                 )
               }
 
-              val copyLabel = if (activeSession == RakePositionSession.EVENING) {
-                stringResource(R.string.rake_position_copy_prev_morning)
-              } else {
-                stringResource(R.string.rake_position_copy_prev_evening)
-              }
-              val canCopyPrev = if (isMorningSession) {
-                (previousRecord != null && previousRecord.positions.isNotEmpty()) ||
-                  (prevMorningRecord != null && prevMorningRecord.positions.isNotEmpty())
-              } else {
-                previousRecord != null && previousRecord.positions.keys.any { it in allowedSessionKeys }
-              }
-              OutlinedButton(
-                onClick = {
-                  val mergedRaw = LinkedHashMap<String, String>()
-                  val mergedLabels = LinkedHashMap<String, String>()
-                  val mergedTrains = LinkedHashMap<String, String>()
-                  val mergedTmrs = LinkedHashMap<String, String>()
-                  if (isMorningSession) {
-                    // Carry over yesterday's Morning MEMU links first, then overlay yesterday's Evening R1–R12
-                    prevMorningRecord?.let { pm ->
-                      pm.positions.forEach { (k, v) -> mergedRaw[k] = v }
-                      pm.positionLabels.forEach { (k, v) -> mergedLabels[k] = v }
-                      pm.trainNumbers.forEach { (k, v) -> mergedTrains[k] = v }
-                      pm.tmrNumbers.forEach { (k, v) -> mergedTmrs[k] = v }
-                    }
-                    previousRecord?.let { pe ->
-                      pe.positions.forEach { (k, v) -> mergedRaw[k] = v }
-                      pe.positionLabels.forEach { (k, v) -> mergedLabels[k] = v }
-                    }
-                  } else {
-                    previousRecord?.let { morning ->
-                      morning.positions.forEach { (k, v) -> mergedRaw[k] = v }
-                      morning.positionLabels.forEach { (k, v) -> mergedLabels[k] = v }
-                    }
-                  }
-                  val (sanitized, _) = RakePositionEngine.sanitizeAndDeduplicate(
-                    rawSelections = mergedRaw,
-                    allRakes = rakes,
-                    existingLabels = mergedLabels,
-                    session = activeSession
-                  )
-                  draftSelections = sanitized
-                  if (isMorningSession) {
-                    draftTrainNumbers = mergedTrains.filterKeys { it in allowedSessionKeys }
-                    draftTmrNumbers = mergedTmrs.filterKeys { it in allowedSessionKeys }
-                  }
-                },
-                enabled = !isBusy && canCopyPrev,
-                modifier = Modifier
-                  .heightIn(min = 48.dp)
-                  .testTag("rake_pos_copy_prev_button")
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.ContentCopy,
-                  contentDescription = null,
-                  modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(text = copyLabel)
-              }
-
               OutlinedButton(
                 onClick = { showClearConfirm = true },
                 enabled = !isBusy && (
@@ -782,7 +701,7 @@ fun RakePositionTabContent(
           session = activeSession,
           tags = RakePositionTag.memuTags,
           assignedCount = memuAssignedCount,
-          tagBadgeWidth = 96.dp,
+          tagBadgeWidth = 128.dp,
           accentColor = DepotTeal,
           accentContainer = DepotTealContainer,
           accentOnContainer = DepotTealOnContainer,
@@ -825,7 +744,7 @@ fun RakePositionTabContent(
               modifier = Modifier.size(20.dp)
             )
             Text(
-              text = "67785, 17694, 67776, SC MEMU, DKJ MEMU & BPQ MEMU are updated in the Morning session only.",
+              text = "67785, 17693, 67776, 67764 (KZJ-SC), 67765 (KZJ-DKJ) & 17003 (Ramagiri MEMU) are updated in the Morning session only.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.weight(1f)
@@ -979,10 +898,20 @@ fun RakePositionTabContent(
   if (showClearConfirm) {
     AlertDialog(
       onDismissRequest = { showClearConfirm = false },
-      title = { Text("Clear ${activeSession.label} Position?") },
+      title = {
+        Text(
+          text = stringResource(R.string.rake_position_clear_confirm_title, activeSession.label),
+          fontWeight = FontWeight.Bold
+        )
+      },
       text = {
         Text(
-          "This will clear all selected rakes in the current draft for $activeDate (${activeSession.label}). Tap Save Position afterwards to publish the cleared board."
+          text = stringResource(
+            R.string.rake_position_clear_confirm_body,
+            draftSelections.count { it.value.isNotBlank() },
+            activeDate,
+            activeSession.label
+          )
         )
       },
       confirmButton = {
@@ -995,13 +924,18 @@ fun RakePositionTabContent(
             showClearConfirm = false
           },
           colors = ButtonDefaults.buttonColors(containerColor = SignalCrimson),
-          modifier = Modifier.testTag("rake_pos_clear_confirm_button")
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("rake_pos_clear_confirm_button")
         ) {
           Text("Clear All")
         }
       },
       dismissButton = {
-        TextButton(onClick = { showClearConfirm = false }) {
+        TextButton(
+          onClick = { showClearConfirm = false },
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
           Text("Cancel")
         }
       }
@@ -1172,7 +1106,11 @@ private fun RakePositionGroupCard(
           ) {
             Text(
               text = tag.label,
-              style = MaterialTheme.typography.labelLarge,
+              style = if (tag.label.length > 10) {
+                MaterialTheme.typography.labelMedium
+              } else {
+                MaterialTheme.typography.labelLarge
+              },
               fontWeight = FontWeight.ExtraBold,
               color = when {
                 isCancelled -> SignalCrimsonOnContainer
@@ -1180,7 +1118,7 @@ private fun RakePositionGroupCard(
                 else -> MaterialTheme.colorScheme.onSurface
               },
               textAlign = TextAlign.Center,
-              maxLines = 1,
+              maxLines = 2,
               overflow = TextOverflow.Ellipsis
             )
             if (effectiveTrainNo.isNotBlank()) {
@@ -1370,6 +1308,8 @@ private fun RakeTagPickerDialog(
     }
   }
 
+  var showPickerClearConfirm by remember { mutableStateOf(false) }
+
   val accent = if (tag.group == RakePositionGroup.EMU) RailwayCobalt else DepotTeal
   val selectedTint = if (tag.group == RakePositionGroup.EMU) RailwayCobaltContainer else DepotTealContainer
 
@@ -1467,7 +1407,7 @@ private fun RakeTagPickerDialog(
                 tintColor = SafetyAmberContainer.copy(alpha = 0.55f),
                 borderWidth = 1.dp
               )
-              .clickable { onSelectRake(null) }
+              .clickable { showPickerClearConfirm = true }
               .padding(horizontal = 12.dp, vertical = 10.dp)
               .testTag("rake_pos_picker_clear"),
             verticalAlignment = Alignment.CenterVertically,
@@ -1743,6 +1683,45 @@ private fun RakeTagPickerDialog(
       }
     }
   }
+
+  if (showPickerClearConfirm) {
+    AlertDialog(
+      onDismissRequest = { showPickerClearConfirm = false },
+      title = {
+        Text(
+          text = stringResource(R.string.rake_position_clear_row_confirm_title, tag.label),
+          fontWeight = FontWeight.Bold
+        )
+      },
+      text = {
+        Text(
+          text = stringResource(R.string.rake_position_clear_row_confirm_body, tag.label)
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showPickerClearConfirm = false
+            onSelectRake(null)
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = SignalCrimson),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("rake_pos_picker_clear_confirm_button")
+        ) {
+          Text("Clear")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showPickerClearConfirm = false },
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("Cancel")
+        }
+      }
+    )
+  }
 }
 
 @Composable
@@ -1953,8 +1932,8 @@ private fun RakePositionShareDialog(
                   text = tag.sheetLinkLabel,
                   style = MaterialTheme.typography.labelMedium,
                   fontWeight = FontWeight.Bold,
-                  modifier = Modifier.width(86.dp),
-                  maxLines = 1,
+                  modifier = Modifier.width(104.dp),
+                  maxLines = 2,
                   overflow = TextOverflow.Ellipsis
                 )
                 OutlinedTextField(

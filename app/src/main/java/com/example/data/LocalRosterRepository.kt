@@ -544,6 +544,7 @@ class LocalRosterRepository(
       resolvedByName = "",
       resolutionNotes = "",
       attendedScheduleDate = "",
+      photoBase64List = com.example.share.DefectPhotoCodec.sanitizePhotoBase64List(defect.photoBase64List),
       createdAt = now,
       updatedAt = now
     )
@@ -2123,6 +2124,13 @@ class LocalRosterRepository(
             resolvedByName = o.optString("resolvedByName", ""),
             resolutionNotes = o.optString("resolutionNotes", ""),
             attendedScheduleDate = o.optString("attendedScheduleDate", ""),
+            photoBase64List = run {
+              val arr = o.optJSONArray("photoBase64List")
+              if (arr == null) emptyList()
+              else (0 until arr.length()).mapNotNull { i ->
+                arr.optString(i, "").takeIf { it.isNotBlank() }
+              }.let { com.example.share.DefectPhotoCodec.sanitizePhotoBase64List(it) }
+            },
             createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
             updatedAt = if (updatedSec > 0L) Timestamp(updatedSec, 0) else null
           )
@@ -2666,6 +2674,9 @@ class LocalRosterRepository(
             put("resolvedByName", d.resolvedByName)
             put("resolutionNotes", d.resolutionNotes)
             put("attendedScheduleDate", d.attendedScheduleDate)
+            put("photoBase64List", JSONArray().apply {
+              d.photoBase64List.forEach { put(it) }
+            })
             put("createdSec", d.createdAt?.seconds ?: 0L)
             put("updatedSec", d.updatedAt?.seconds ?: 0L)
           }

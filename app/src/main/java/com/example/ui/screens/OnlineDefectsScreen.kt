@@ -1,10 +1,17 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +68,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,10 +94,18 @@ import com.example.model.RakeCoach
 import com.example.model.RakeFormation
 import com.example.model.ResolvedRoleAccess
 import com.example.model.StaffMember
+import com.example.share.DefectPhotoCodec
+import com.example.ui.components.DefectCardPhotoStrip
+import com.example.ui.components.DefectPhotoAttachmentSection
+import com.example.ui.components.DefectPhotoViewerDialog
 import com.example.ui.components.VoiceListeningBanner
 import com.example.ui.components.VoiceRemarkToggleButton
 import com.example.ui.components.VoiceTranscriptFormatter
 import com.example.ui.components.rememberVoiceDictationController
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
 import com.example.ui.theme.DepotTealOnContainer
@@ -137,12 +153,13 @@ fun OnlineDefectsScreen(
   linkedStaff: StaffMember?,
   currentActorUid: String,
   isBusy: Boolean,
-  onLogDefect: (RakeFormation, RakeCoach, String, DefectSeverity) -> Unit,
+  onLogDefect: (RakeFormation, RakeCoach, String, DefectSeverity, List<String>) -> Unit,
   onResolveOrReopenDefect: (OnlineDefectRecord, Boolean, String) -> Unit,
   onDeleteDefect: (OnlineDefectRecord) -> Unit,
   onNotifyMessage: (String) -> Unit
 ) {
   val context = LocalContext.current
+  val coroutineScope = rememberCoroutineScope()
   val canLogDefects = remember(roleAccess, linkedStaff) {
     OnlineDefectEngine.canLogOnlineDefects(roleAccess, linkedStaff)
   }
@@ -157,6 +174,86 @@ fun OnlineDefectsScreen(
   var selectedAttentionTagName by rememberSaveable { mutableStateOf<String?>(null) }
   val selectedAttentionTag = selectedAttentionTagName?.let { raw ->
     DefectSeverity.entries.firstOrNull { it.name == raw }
+  }
+  var attachedPhotos by remember { mutableStateOf<List<String>>(emptyList()) }
+  var isProcessingPhoto by remember { mutableStateOf(false) }
+  var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+  var previewPhotosState by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
+
+  val cameraDeniedMsg = stringResource(R.string.defect_camera_permission_denied)
+  val maxPhotosMsg = stringResource(R.string.defect_photo_max_reached, DefectPhotoCodec.MAX_DEFECT_PHOTOS)
+  val photoLoadFailedMsg = stringResource(R.string.defect_photo_load_failed)
+
+  fun attachImageUri(uri: Uri, deleteTempFile: File? = null) {
+    if (attachedPhotos.size >= DefectPhotoCodec.MAX_DEFECT_PHOTOS) {
+      deleteTempFile?.delete()
+      onNotifyMessage(maxPhotosMsg)
+      return
+    }
+    coroutineScope.launch {
+      isProcessingPhoto = true
+      val encoded = try {
+        withContext(Dispatchers.IO) {
+          DefectPhotoCodec.encodeUriToBase64Jpeg(context, uri)
+        }
+      } finally {
+        deleteTempFile?.delete()
+        isProcessingPhoto = false
+      }
+      if (encoded != null) {
+        if (attachedPhotos.size < DefectPhotoCodec.MAX_DEFECT_PHOTOS) {
+          attachedPhotos = attachedPhotos + encoded
+        }
+      } else {
+        onNotifyMessage(photoLoadFailedMsg)
+      }
+    }
+  }
+
+  val galleryPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia()
+  ) { uri ->
+    if (uri != null) {
+      attachImageUri(uri)
+    }
+  }
+
+  val cameraCaptureLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.TakePicture()
+  ) { captured ->
+    val path = pendingCameraFilePath
+    pendingCameraFilePath = null
+    val tempFile = path?.let { File(it) }
+    if (captured && tempFile != null && tempFile.exists()) {
+      attachImageUri(Uri.fromFile(tempFile), deleteTempFile = tempFile)
+    } else {
+      tempFile?.delete()
+    }
+  }
+
+  fun launchCameraCapture() {
+    if (attachedPhotos.size >= DefectPhotoCodec.MAX_DEFECT_PHOTOS) {
+      onNotifyMessage(maxPhotosMsg)
+      return
+    }
+    runCatching {
+      val (uri, file) = DefectPhotoCodec.createCameraCaptureUri(context)
+      pendingCameraFilePath = file.absolutePath
+      cameraCaptureLauncher.launch(uri)
+    }.onFailure {
+      pendingCameraFilePath = null
+      onNotifyMessage(photoLoadFailedMsg)
+    }
+  }
+
+  val cameraPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { granted ->
+    if (granted) {
+      launchCameraCapture()
+    } else {
+      onNotifyMessage(cameraDeniedMsg)
+    }
   }
 
   var showRakePickerDialog by remember { mutableStateOf(false) }
@@ -700,9 +797,11 @@ fun OnlineDefectsScreen(
                       if (isSelected) {
                         selectedCoachPosition = null
                         selectedAttentionTagName = null
+                        attachedPhotos = emptyList()
                       } else {
                         selectedCoachPosition = coach.position
                         selectedAttentionTagName = null
+                        attachedPhotos = emptyList()
                       }
                     }
                   )
@@ -759,6 +858,7 @@ fun OnlineDefectsScreen(
                             selectedCoachPosition = null
                             defectDescription = ""
                             selectedAttentionTagName = null
+                            attachedPhotos = emptyList()
                           },
                           modifier = Modifier
                             .size(48.dp)
@@ -912,6 +1012,37 @@ fun OnlineDefectsScreen(
                         }
                       }
 
+                      // Optional Photo Attachment (Camera or Android Photo Picker Gallery)
+                      DefectPhotoAttachmentSection(
+                        photos = attachedPhotos,
+                        isProcessing = isProcessingPhoto,
+                        enabled = !isBusy,
+                        onCaptureCamera = {
+                          if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                            launchCameraCapture()
+                          } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                          }
+                        },
+                        onPickGallery = {
+                          if (attachedPhotos.size >= DefectPhotoCodec.MAX_DEFECT_PHOTOS) {
+                            onNotifyMessage(maxPhotosMsg)
+                          } else {
+                            galleryPickerLauncher.launch(
+                              PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                          }
+                        },
+                        onRemovePhoto = { idx ->
+                          if (idx in attachedPhotos.indices) {
+                            attachedPhotos = attachedPhotos.filterIndexed { i, _ -> i != idx }
+                          }
+                        },
+                        onPreviewPhoto = { idx ->
+                          previewPhotosState = attachedPhotos to idx
+                        }
+                      )
+
                       // Submit Button (requires description + one of the 3 boxes selected)
                       Button(
                         onClick = {
@@ -919,12 +1050,13 @@ fun OnlineDefectsScreen(
                           val text = defectDescription.trim()
                           val chosenTag = selectedAttentionTag
                           if (text.length >= 2 && chosenTag != null) {
-                            onLogDefect(selectedRake, coach, text, chosenTag)
+                            onLogDefect(selectedRake, coach, text, chosenTag, attachedPhotos)
                             defectDescription = ""
                             selectedAttentionTagName = null
+                            attachedPhotos = emptyList()
                           }
                         },
-                        enabled = !isBusy && defectDescription.trim().length >= 2 && selectedAttentionTag != null,
+                        enabled = !isBusy && !isProcessingPhoto && defectDescription.trim().length >= 2 && selectedAttentionTag != null,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                           containerColor = RailwayCobalt,
@@ -1193,6 +1325,9 @@ fun OnlineDefectsScreen(
               },
               onDelete = {
                 deletingDefect = defect
+              },
+              onPreviewPhoto = { photoIdx ->
+                previewPhotosState = defect.photoBase64List to photoIdx
               }
             )
           }
@@ -1250,6 +1385,9 @@ fun OnlineDefectsScreen(
               },
               onDelete = {
                 deletingDefect = defect
+              },
+              onPreviewPhoto = { photoIdx ->
+                previewPhotosState = defect.photoBase64List to photoIdx
               }
             )
           }
@@ -1269,6 +1407,7 @@ fun OnlineDefectsScreen(
         selectedCoachPosition = null
         defectDescription = ""
         selectedAttentionTagName = null
+        attachedPhotos = emptyList()
         showRakePickerDialog = false
       },
       onDismiss = { showRakePickerDialog = false }
@@ -1390,6 +1529,15 @@ fun OnlineDefectsScreen(
           Text("Cancel")
         }
       }
+    )
+  }
+
+  // Full-Screen Photo Preview Dialog
+  previewPhotosState?.let { (photos, idx) ->
+    DefectPhotoViewerDialog(
+      photos = photos,
+      initialIndex = idx,
+      onDismiss = { previewPhotosState = null }
     )
   }
 }
@@ -1517,7 +1665,8 @@ private fun OnlineDefectCard(
   isBusy: Boolean,
   onResolve: () -> Unit,
   onReopen: () -> Unit,
-  onDelete: () -> Unit
+  onDelete: () -> Unit,
+  onPreviewPhoto: (Int) -> Unit
 ) {
   val (sevTint, sevInk, sevBorder) = severityBadgeStyle(defect.severityEnum)
   val isOpen = defect.isOpen
@@ -1617,6 +1766,13 @@ private fun OnlineDefectCard(
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurface
       )
+
+      if (defect.photoBase64List.isNotEmpty()) {
+        DefectCardPhotoStrip(
+          photos = defect.photoBase64List,
+          onPreviewPhoto = onPreviewPhoto
+        )
+      }
 
       Text(
         text = buildString {

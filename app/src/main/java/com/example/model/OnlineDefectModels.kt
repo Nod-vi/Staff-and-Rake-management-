@@ -115,6 +115,7 @@ data class OnlineDefectRecord(
   val resolvedByName: String = "",
   val resolutionNotes: String = "",
   val attendedScheduleDate: String = "",
+  val photoBase64List: List<String> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

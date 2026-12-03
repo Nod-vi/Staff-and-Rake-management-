@@ -1443,7 +1443,7 @@ class RosterViewModel(
           repository.updateShowKzjRakesInPositionShare(enabled, _actorUid.value)
         }
         _actionStatus.value = if (enabled) {
-          "KZJ rakes (SC, DKJ & BPQ MEMU) will be shown when sharing Rake Position."
+          "KZJ rakes (67764, 67765 & 17003) will be shown when sharing Rake Position."
         } else {
           "KZJ rakes hidden when sharing Rake Position (sharing up to 67776 only)."
         }
@@ -3115,7 +3115,8 @@ class RosterViewModel(
     rake: RakeFormation,
     coach: RakeCoach,
     description: String,
-    severity: DefectSeverity
+    severity: DefectSeverity,
+    photoBase64List: List<String> = emptyList()
   ) {
     val access = currentAccess()
     val linkedStaff = currentLinkedStaff()
@@ -3128,6 +3129,7 @@ class RosterViewModel(
       _actionStatus.value = "Please enter at least 2 characters describing the defect."
       return
     }
+    val cleanPhotos = com.example.share.DefectPhotoCodec.sanitizePhotoBase64List(photoBase64List)
     val todayStr = LocalDate.now().toString()
     val reporterName = _actorName.value.trim().ifBlank {
       linkedStaff?.name ?: _userRole.value.label
@@ -3152,7 +3154,8 @@ class RosterViewModel(
       status = DefectStatus.OPEN.name,
       reportedByUid = _actorUid.value,
       reportedByName = reporterName.take(100),
-      reportedByRole = reporterRole.take(40)
+      reportedByRole = reporterRole.take(40),
+      photoBase64List = cleanPhotos
     )
     viewModelScope.launch {
       _isBusy.value = true
@@ -3160,7 +3163,12 @@ class RosterViewModel(
         withContext(NonCancellable) {
           repository.addOnlineDefect(record)
         }
-        _actionStatus.value = "Logged ${severity.label.lowercase()} defect on ${rake.rakeName} · Coach ${coach.coachNumber}."
+        val photoNote = when (cleanPhotos.size) {
+          0 -> ""
+          1 -> " with 1 photo"
+          else -> " with ${cleanPhotos.size} photos"
+        }
+        _actionStatus.value = "Logged ${severity.label.lowercase()} defect on ${rake.rakeName} · Coach ${coach.coachNumber}$photoNote."
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
