@@ -1219,6 +1219,22 @@ test("SHUNTER designation and roleType are allowed for regular and General Shift
     })
   );
 
+  // Admin can create a staff member with ACT_APPRENTICE designation
+  await assertSucceeds(
+    adminDepot.collection("staff").doc("staff_apprentice_1").set({
+      userId: DEPOT_ID,
+      serialNo: 40,
+      name: "R. APPRENTICE TEST",
+      designation: "ACT_APPRENTICE",
+      competency: "NONE",
+      stationDuty: false,
+      shedDuty: true,
+      weeklyRestDay: "SUNDAY",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
   // Supervisor can assign Shunter in regular shift (slotIndex 6)
   await assertSucceeds(
     supDepot.collection("assignments").doc("2026-11-22_SHIFT_06_14_SHED_6").set({

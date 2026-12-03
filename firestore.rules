@@ -363,7 +363,7 @@ service cloud.firestore {
       return data.userId is string && data.userId == depotId &&
              data.serialNo is int && data.serialNo >= 1 && data.serialNo <= 9999 &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
-             data.designation in ['SSE', 'JE', 'SR_TECH', 'TECH_I', 'TECH_II', 'TECH_III', 'KHP', 'SHUNTER'] &&
+             data.designation in ['SSE', 'JE', 'SR_TECH', 'TECH_I', 'TECH_II', 'TECH_III', 'KHP', 'SHUNTER', 'ACT_APPRENTICE'] &&
              data.competency in ['NONE', 'POINTSMAN'] &&
              data.stationDuty is bool &&
              data.shedDuty is bool &&

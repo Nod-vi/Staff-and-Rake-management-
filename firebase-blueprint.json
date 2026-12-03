@@ -10,7 +10,7 @@
         "name": { "type": "string", "description": "Full staff name" },
         "designation": {
           "type": "string",
-          "enum": ["SSE", "JE", "SR_TECH", "TECH_I", "TECH_II", "TECH_III", "KHP", "SHUNTER"],
+          "enum": ["SSE", "JE", "SR_TECH", "TECH_I", "TECH_II", "TECH_III", "KHP", "SHUNTER", "ACT_APPRENTICE"],
           "description": "Railway depot designation"
         },
         "competency": {

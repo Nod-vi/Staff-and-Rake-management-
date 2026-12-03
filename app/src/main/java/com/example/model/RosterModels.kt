@@ -18,11 +18,15 @@ enum class Designation(val label: String) {
   TECH_II("TECH-II"),
   TECH_III("TECH-III"),
   KHP("KHP"),
-  SHUNTER("SHUNTER");
+  SHUNTER("SHUNTER"),
+  ACT_APPRENTICE("ACT APPRENTICE");
 
   companion object {
     fun fromRaw(value: String): Designation =
-      entries.firstOrNull { it.name == value } ?: KHP
+      entries.firstOrNull {
+        it.name.equals(value.trim(), ignoreCase = true) ||
+          it.label.equals(value.trim(), ignoreCase = true)
+      } ?: KHP
   }
 }
 
