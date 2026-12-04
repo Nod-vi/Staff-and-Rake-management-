@@ -11,7 +11,6 @@ import com.example.notifications.TechnicianDutyNotifier
 class PpioApplication : Application() {
   override fun onCreate() {
     super.onCreate()
-    FirestoreProvider.getInstance(this)
     TechnicianDutyNotifier.createNotificationChannels(this)
   }
 }

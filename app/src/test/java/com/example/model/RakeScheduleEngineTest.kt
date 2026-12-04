@@ -518,4 +518,88 @@ class RakeScheduleEngineTest {
     assertFalse(shareText.contains("IA:"))
     assertFalse(shareText.contains("POH:"))
   }
+
+  @Test
+  fun computeAllLastMaintenanceDates_matchesSingleRakeComputation_andHandlesMalformedDataSafely() {
+    val emuRake = RakeFormation(
+      id = "rake_emu_1",
+      rakeName = "188396-188397",
+      category = RakeCategory.EMU_3PHASE_12CAR.name,
+      lastIaDate = "2026-10-01",
+      lastPohDate = "2025-05-12"
+    )
+    val vbRake = RakeFormation(
+      id = "rake_vb_1",
+      rakeName = "20833-20834",
+      category = RakeCategory.VANDE_BHARAT.name,
+      lastMonthlyDate = "2026-10-10",
+      lastSs1Date = "2025-11-30"
+    )
+    val blankIdRake = RakeFormation(
+      id = "",
+      rakeName = "LEGACY-NAME-RAKE",
+      category = RakeCategory.MEMU_3PHASE_12CAR.name,
+      coaches = emptyList()
+    )
+
+    val schedules = listOf(
+      DailyRakeScheduleRecord(
+        id = "invalid-date-doc",
+        date = "not-a-date",
+        roads = mapOf(
+          "ROAD_1" to RoadScheduleEntry(
+            road = "ROAD_1",
+            rakeId = emuRake.id,
+            rakeName = emuRake.rakeName,
+            itemSchedules = mapOf("U_1" to "IA")
+          )
+        )
+      ),
+      DailyRakeScheduleRecord(
+        id = "2026-11-20",
+        date = "",
+        roads = mapOf(
+          "ROAD_1" to RoadScheduleEntry(
+            road = "ROAD_1",
+            rakeId = emuRake.id,
+            rakeName = emuRake.rakeName,
+            itemSchedules = mapOf("U_1" to "IA", "U_2" to "IC2", "U_3" to "BRAKE_SCHEDULE")
+          ),
+          "ROAD_2" to RoadScheduleEntry(
+            road = "ROAD_2",
+            rakeId = "",
+            rakeName = "legacy-name-rake",
+            itemSchedules = mapOf("U_1" to "IC")
+          ),
+          "ROAD_3" to RoadScheduleEntry(
+            road = "ROAD_3",
+            rakeId = vbRake.id,
+            rakeName = vbRake.rakeName,
+            itemSchedules = mapOf("U_1" to "MONTHLY", "U_2" to "QUARTERLY", "U_3" to "NINTH_MONTHLY")
+          )
+        )
+      )
+    )
+
+    val allRakes = listOf(emuRake, vbRake, blankIdRake)
+    val batchResult = RakeScheduleEngine.computeAllLastMaintenanceDates(allRakes, schedules)
+
+    allRakes.forEach { rake ->
+      val key = rake.id.ifBlank { rake.rakeName }
+      assertEquals(
+        RakeScheduleEngine.computeLastMaintenanceDates(rake, schedules),
+        batchResult[key]
+      )
+    }
+
+    assertEquals("2026-11-20", batchResult[emuRake.id]?.lastIaDate)
+    assertEquals("2026-11-20", batchResult[emuRake.id]?.lastIcDate)
+    assertEquals("2025-05-12", batchResult[emuRake.id]?.lastPohDate)
+    assertEquals("2026-11-20", batchResult[vbRake.id]?.lastMonthlyDate)
+    assertEquals("2026-11-20", batchResult[vbRake.id]?.lastQuarterlyDate)
+    assertEquals("2026-11-20", batchResult[vbRake.id]?.lastNinthMonthlyDate)
+    assertEquals("2025-11-30", batchResult[vbRake.id]?.lastSs1Date)
+    assertEquals("2026-11-20", batchResult[blankIdRake.rakeName]?.lastIcDate)
+  }
 }
+

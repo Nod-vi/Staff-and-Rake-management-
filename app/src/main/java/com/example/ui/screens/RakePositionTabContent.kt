@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -1627,7 +1628,10 @@ private fun RakeTagPickerDialog(
               )
             }
 
-            items(filteredRakes, key = { it.id }) { rake ->
+            itemsIndexed(
+              items = filteredRakes,
+              key = { index, rake -> "${rake.id.ifBlank { rake.rakeName }}_$index" }
+            ) { _, rake ->
               val isSelected = rake.id.trim() == currentSelectedId
               val tint = if (isSelected) selectedTint else Color.Transparent
 

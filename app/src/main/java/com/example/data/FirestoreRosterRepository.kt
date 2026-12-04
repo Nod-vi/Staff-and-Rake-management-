@@ -14,6 +14,7 @@ import com.example.model.EmergencyOverrideLog
 import com.example.model.IMPORTANT_DEPOT_CONTACTS
 import com.example.model.ImportantContact
 import com.example.domain.RakeFormationEngine
+import com.example.model.CoachRole
 import com.example.model.DefectSeverity
 import com.example.model.DefectStatus
 import com.example.model.DailyRakeScheduleRecord
@@ -22,10 +23,15 @@ import com.example.model.LeaveStatus
 import com.example.model.LeaveType
 import com.example.model.MaintenanceRoad
 import com.example.model.OnlineDefectRecord
+import com.example.model.RakeCategory
+import com.example.model.RakeCoach
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
+import com.example.model.RakePositionSession
+import com.example.model.RoadScheduleEntry
 import com.example.model.RoleAccessPolicy
 import com.example.model.RoleInvite
+import com.example.model.ScheduleGranularity
 import com.example.model.ShiftHandoverRecord
 import com.example.model.ShiftNotePriority
 import com.example.model.ShiftSlotAssignment
@@ -1055,10 +1061,11 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     emitAll(
       col.snapshots()
         .map { snapshot ->
-          snapshot.toObjects(
-            RakeFormation::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-          ).sortedWith(compareBy<RakeFormation>({ it.sortOrder }, { it.rakeName.uppercase() }))
+          snapshot.documents.mapNotNull { doc ->
+            runCatching { doc.toSafeRakeFormation() }
+              .onFailure { android.util.Log.w("FirestoreRosterRepo", "Skipping malformed rake doc ${doc.id}", it) }
+              .getOrNull()
+          }.sortedWith(compareBy<RakeFormation>({ it.sortOrder }, { it.rakeName.uppercase() }))
         }
         .catch { error ->
           logStreamError(error, OperationType.LIST, col.path)
@@ -1092,10 +1099,9 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
         } ?: return false
         val batch = db.batch()
         var migratedAny = false
-        existingSnap.toObjects(
-          RakeFormation::class.java,
-          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-        ).forEach { rake ->
+        existingSnap.documents.mapNotNull { doc ->
+          runCatching { doc.toSafeRakeFormation() }.getOrNull()
+        }.forEach { rake ->
           val migrated = RakeFormationEngine.migrateLegacyCoachRolesIfNeeded(rake)
           if (migrated != null && rake.id.isNotBlank()) {
             migratedAny = true
@@ -1309,10 +1315,11 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     emitAll(
       col.snapshots()
         .map { snapshot ->
-          snapshot.toObjects(
-            RakePositionRecord::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-          ).sortedWith(
+          snapshot.documents.mapNotNull { doc ->
+            runCatching { doc.toSafeRakePositionRecord() }
+              .onFailure { android.util.Log.w("FirestoreRosterRepo", "Skipping malformed rakePosition doc ${doc.id}", it) }
+              .getOrNull()
+          }.sortedWith(
             compareByDescending<RakePositionRecord> { it.date }
               .thenByDescending { it.sessionEnum.ordinal }
           )
@@ -1350,38 +1357,69 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       .filter { it.key.isNotBlank() && it.value.isNotBlank() }
       .associate { it.key.trim() to it.value.trim().take(32) }
     val cleanRemarks = record.remarks.trim().take(300)
+    val updateFields = mapOf(
+      "userId" to depotId,
+      "date" to cleanDate,
+      "session" to session.name,
+      "positions" to cleanPositions,
+      "positionLabels" to cleanLabels,
+      "trainNumbers" to cleanTrainNumbers,
+      "tmrNumbers" to cleanTmrNumbers,
+      "remarks" to cleanRemarks,
+      "updatedByUid" to actorUid,
+      "updatedByName" to actorName,
+      "updatedAt" to FieldValue.serverTimestamp()
+    )
+    val createFields = updateFields + ("createdAt" to FieldValue.serverTimestamp())
     try {
-      val exists = existingDocPresent || docRef.existsOfflineAware()
-      if (exists) {
-        docRef.update(
-          mapOf(
-            "positions" to cleanPositions,
-            "positionLabels" to cleanLabels,
-            "trainNumbers" to cleanTrainNumbers,
-            "tmrNumbers" to cleanTmrNumbers,
-            "remarks" to cleanRemarks,
-            "updatedByUid" to actorUid,
-            "updatedByName" to actorName,
-            "updatedAt" to FieldValue.serverTimestamp()
-          )
-        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
-      } else {
-        docRef.set(
-          mapOf(
-            "userId" to depotId,
-            "date" to cleanDate,
-            "session" to session.name,
-            "positions" to cleanPositions,
-            "positionLabels" to cleanLabels,
-            "trainNumbers" to cleanTrainNumbers,
-            "tmrNumbers" to cleanTmrNumbers,
-            "remarks" to cleanRemarks,
-            "updatedByUid" to actorUid,
-            "updatedByName" to actorName,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-          )
-        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      suspend fun executeWrite(forceServerCheck: Boolean = false) {
+        val serverExists = if (forceServerCheck) {
+          runCatching {
+            withTimeoutOrNull(2_500L) { docRef.get(Source.SERVER).await().exists() }
+          }.getOrNull()
+        } else {
+          null
+        }
+        val exists = serverExists ?: (existingDocPresent || docRef.existsOfflineAware())
+        if (exists) {
+          try {
+            docRef.update(updateFields).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+          } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+              docRef.set(createFields).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+            } else {
+              throw e
+            }
+          }
+        } else {
+          try {
+            docRef.set(createFields).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+          } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+              val existsOnServer = runCatching {
+                withTimeoutOrNull(2_500L) { docRef.get(Source.SERVER).await().exists() }
+              }.getOrNull() == true
+              if (existsOnServer) {
+                docRef.update(updateFields).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+              } else {
+                throw e
+              }
+            } else {
+              throw e
+            }
+          }
+        }
+      }
+
+      try {
+        executeWrite()
+      } catch (e: FirebaseFirestoreException) {
+        if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          runCatching { auth.currentUser?.getIdToken(true)?.await() }
+          executeWrite(forceServerCheck = true)
+        } else {
+          throw e
+        }
       }
       return docId
     } catch (e: CancellationException) {
@@ -1398,10 +1436,11 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     emitAll(
       col.snapshots()
         .map { snapshot ->
-          snapshot.toObjects(
-            DailyRakeScheduleRecord::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-          ).sortedByDescending { it.date }
+          snapshot.documents.mapNotNull { doc ->
+            runCatching { doc.toSafeDailyRakeScheduleRecord() }
+              .onFailure { android.util.Log.w("FirestoreRosterRepo", "Skipping malformed rakeSchedule doc ${doc.id}", it) }
+              .getOrNull()
+          }.sortedByDescending { it.date }
         }
         .catch { error ->
           logStreamError(error, OperationType.LIST, col.path)
@@ -1429,31 +1468,65 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       }
     }
     val cleanRemarks = record.remarks.trim().take(300)
+    val updateFields = mapOf(
+      "userId" to depotId,
+      "date" to cleanDate,
+      "roads" to serializedRoads,
+      "remarks" to cleanRemarks,
+      "updatedByUid" to actorUid,
+      "updatedByName" to actorName,
+      "updatedAt" to FieldValue.serverTimestamp()
+    )
+    val createFields = updateFields + ("createdAt" to FieldValue.serverTimestamp())
     try {
-      val exists = existingDocPresent || docRef.existsOfflineAware()
-      if (exists) {
-        docRef.update(
-          mapOf(
-            "roads" to serializedRoads,
-            "remarks" to cleanRemarks,
-            "updatedByUid" to actorUid,
-            "updatedByName" to actorName,
-            "updatedAt" to FieldValue.serverTimestamp()
-          )
-        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
-      } else {
-        docRef.set(
-          mapOf(
-            "userId" to depotId,
-            "date" to cleanDate,
-            "roads" to serializedRoads,
-            "remarks" to cleanRemarks,
-            "updatedByUid" to actorUid,
-            "updatedByName" to actorName,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-          )
-        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      suspend fun executeWrite(forceServerCheck: Boolean = false) {
+        val serverExists = if (forceServerCheck) {
+          runCatching {
+            withTimeoutOrNull(2_500L) { docRef.get(Source.SERVER).await().exists() }
+          }.getOrNull()
+        } else {
+          null
+        }
+        val exists = serverExists ?: (existingDocPresent || docRef.existsOfflineAware())
+        if (exists) {
+          try {
+            docRef.update(updateFields).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+          } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+              docRef.set(createFields).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+            } else {
+              throw e
+            }
+          }
+        } else {
+          try {
+            docRef.set(createFields).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+          } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+              val existsOnServer = runCatching {
+                withTimeoutOrNull(2_500L) { docRef.get(Source.SERVER).await().exists() }
+              }.getOrNull() == true
+              if (existsOnServer) {
+                docRef.update(updateFields).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+              } else {
+                throw e
+              }
+            } else {
+              throw e
+            }
+          }
+        }
+      }
+
+      try {
+        executeWrite()
+      } catch (e: FirebaseFirestoreException) {
+        if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          runCatching { auth.currentUser?.getIdToken(true)?.await() }
+          executeWrite(forceServerCheck = true)
+        } else {
+          throw e
+        }
       }
       return cleanDate
     } catch (e: CancellationException) {
@@ -3119,6 +3192,132 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     if (auth.currentUser != null) {
       handleFirestoreError(exceptionToLog, operationType, path)
     }
+  }
+
+  private fun Any?.asSafeString(default: String = ""): String = when (this) {
+    is String -> this
+    is Number -> this.toString()
+    is Boolean -> this.toString()
+    else -> default
+  }
+
+  private fun Any?.asSafeLong(default: Long = 0L): Long = when (this) {
+    is Number -> this.toLong()
+    is String -> this.trim().toLongOrNull() ?: default
+    else -> default
+  }
+
+  private fun Any?.asSafeBoolean(default: Boolean = false): Boolean = when (this) {
+    is Boolean -> this
+    is String -> this.equals("true", ignoreCase = true)
+    is Number -> this.toLong() != 0L
+    else -> default
+  }
+
+  private fun Any?.asSafeStringMap(): Map<String, String> {
+    val raw = this as? Map<*, *> ?: return emptyMap()
+    val result = LinkedHashMap<String, String>(raw.size)
+    raw.forEach { (k, v) ->
+      val key = k.asSafeString().trim()
+      val value = v.asSafeString()
+      if (key.isNotBlank() && value.isNotBlank()) {
+        result[key] = value
+      }
+    }
+    return result
+  }
+
+  private fun DocumentSnapshot.toSafeRakeFormation(): RakeFormation {
+    val data = getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+    val rawCoaches = data["coaches"] as? List<*>
+    val safeCoaches = rawCoaches.orEmpty().mapIndexedNotNull { idx, item ->
+      val map = item as? Map<*, *> ?: return@mapIndexedNotNull null
+      RakeCoach(
+        position = map["position"].asSafeLong((idx + 1).toLong()),
+        coachNumber = map["coachNumber"].asSafeString(),
+        coachType = map["coachType"].asSafeString(CoachRole.TC.name),
+        altNumber = map["altNumber"].asSafeString(),
+        endTag = map["endTag"].asSafeString()
+      )
+    }
+    return RakeFormation(
+      id = id,
+      userId = data["userId"].asSafeString(),
+      rakeName = data["rakeName"].asSafeString(),
+      category = data["category"].asSafeString(RakeCategory.EMU_3PHASE_12CAR.name),
+      make = data["make"].asSafeString(),
+      tcasFitted = data["tcasFitted"].asSafeBoolean(false),
+      startEnd = data["startEnd"].asSafeString(),
+      finishEnd = data["finishEnd"].asSafeString(),
+      remarks = data["remarks"].asSafeString(),
+      sortOrder = data["sortOrder"].asSafeLong(0L),
+      coaches = safeCoaches,
+      lastIaDate = data["lastIaDate"].asSafeString(),
+      lastIcDate = data["lastIcDate"].asSafeString(),
+      lastPohDate = data["lastPohDate"].asSafeString(),
+      lastMonthlyDate = data["lastMonthlyDate"].asSafeString(),
+      lastQuarterlyDate = data["lastQuarterlyDate"].asSafeString(),
+      lastNinthMonthlyDate = data["lastNinthMonthlyDate"].asSafeString(),
+      lastSs1Date = data["lastSs1Date"].asSafeString(),
+      updatedByUid = data["updatedByUid"].asSafeString(),
+      updatedByName = data["updatedByName"].asSafeString(),
+      createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
+      updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
+    )
+  }
+
+  private fun DocumentSnapshot.toSafeRakePositionRecord(): RakePositionRecord {
+    val data = getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+    return RakePositionRecord(
+      id = id,
+      userId = data["userId"].asSafeString(),
+      date = data["date"].asSafeString(),
+      session = data["session"].asSafeString(RakePositionSession.MORNING.name),
+      positions = data["positions"].asSafeStringMap(),
+      positionLabels = data["positionLabels"].asSafeStringMap(),
+      trainNumbers = data["trainNumbers"].asSafeStringMap(),
+      tmrNumbers = data["tmrNumbers"].asSafeStringMap(),
+      remarks = data["remarks"].asSafeString(),
+      updatedByUid = data["updatedByUid"].asSafeString(),
+      updatedByName = data["updatedByName"].asSafeString(),
+      createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
+      updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
+    )
+  }
+
+  private fun DocumentSnapshot.toSafeDailyRakeScheduleRecord(): DailyRakeScheduleRecord {
+    val data = getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+    val rawRoads = data["roads"] as? Map<*, *>
+    val safeRoads = LinkedHashMap<String, RoadScheduleEntry>()
+    rawRoads?.forEach { (k, v) ->
+      val roadKey = k.asSafeString().trim()
+      val roadMap = v as? Map<*, *> ?: return@forEach
+      if (roadKey.isBlank()) return@forEach
+      safeRoads[roadKey] = RoadScheduleEntry(
+        road = roadMap["road"].asSafeString(roadKey),
+        rakeId = roadMap["rakeId"].asSafeString(),
+        rakeName = roadMap["rakeName"].asSafeString(),
+        rakeCategory = roadMap["rakeCategory"].asSafeString(RakeCategory.EMU_3PHASE_12CAR.name),
+        coachCount = roadMap["coachCount"].asSafeLong(0L),
+        granularity = roadMap["granularity"].asSafeString(ScheduleGranularity.BASIC_UNIT_WISE.name),
+        itemSchedules = roadMap["itemSchedules"].asSafeStringMap(),
+        itemLabels = roadMap["itemLabels"].asSafeStringMap(),
+        remarks = roadMap["remarks"].asSafeString(),
+        startEnd = roadMap["startEnd"].asSafeString(),
+        finishEnd = roadMap["finishEnd"].asSafeString()
+      )
+    }
+    return DailyRakeScheduleRecord(
+      id = id,
+      userId = data["userId"].asSafeString(),
+      date = data["date"].asSafeString(id),
+      roads = safeRoads,
+      remarks = data["remarks"].asSafeString(),
+      updatedByUid = data["updatedByUid"].asSafeString(),
+      updatedByName = data["updatedByName"].asSafeString(),
+      createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
+      updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
+    )
   }
 
   companion object {

@@ -472,17 +472,22 @@ fun AppNavigation(
           Text(
             text = state.message,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error
+            color = MaterialTheme.colorScheme.error,
+            textAlign = TextAlign.Center
           )
           Button(
             onClick = { gateRetrySignal += 1 },
-            modifier = Modifier.testTag("retry_account_check_button")
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("retry_account_check_button")
           ) {
             Text("Retry")
           }
           TextButton(
             onClick = { isSigningOut = true },
-            modifier = Modifier.testTag("back_to_login_from_error_button")
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("back_to_login_from_error_button")
           ) {
             Text("Back to Login")
           }

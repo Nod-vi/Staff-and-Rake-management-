@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -230,8 +231,8 @@ fun RakeScheduleTabContent(
 
   LazyColumn(
     modifier = modifier
-      .fillMaxSize()
       .widthIn(max = 760.dp)
+      .fillMaxSize()
       .testTag("rake_schedule_list"),
     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -911,23 +912,24 @@ private fun MaintenanceRoadCard(
     MaintenanceRoad.ROAD_3 -> Triple(SignalEmerald, SignalEmeraldContainer.copy(alpha = 0.82f), SignalEmeraldOnContainer)
   }
 
-  val isAssigned = entry != null && entry.rakeId.isNotBlank()
-  val displayRakeName = liveRake?.rakeName?.takeIf { it.isNotBlank() } ?: entry?.rakeName.orEmpty()
-  val category = liveRake?.categoryEnum ?: entry?.categoryEnum ?: RakeCategory.EMU_3PHASE_12CAR
+  val assignedEntry = entry?.takeIf { it.rakeId.isNotBlank() }
+  val isAssigned = assignedEntry != null
+  val displayRakeName = liveRake?.rakeName?.takeIf { it.isNotBlank() } ?: assignedEntry?.rakeName.orEmpty()
+  val category = liveRake?.categoryEnum ?: assignedEntry?.categoryEnum ?: RakeCategory.EMU_3PHASE_12CAR
   val granularity = RakeScheduleEngine.granularityFor(category)
-  val coachCount = if (!isAssigned) 0 else (liveRake?.carCount ?: entry?.coachCount?.toInt() ?: 0)
+  val coachCount = if (!isAssigned) 0 else (liveRake?.carCount ?: assignedEntry?.coachCount?.toInt() ?: 0)
   val capacityFraction = (coachCount.toFloat() / road.standardPitCoaches.toFloat()).coerceIn(0f, 1f)
   val scheduleOptions = remember(category) { RakeScheduleEngine.scheduleOptionsFor(category) }
 
-  val targets: List<ScheduleTargetItem> = remember(liveRake, entry, isAssigned) {
-    if (!isAssigned) {
+  val targets: List<ScheduleTargetItem> = remember(liveRake, assignedEntry) {
+    if (assignedEntry == null) {
       emptyList()
     } else if (liveRake != null) {
       RakeScheduleEngine.buildTargets(liveRake)
     } else {
-      val keys = (entry!!.itemLabels.keys + entry.itemSchedules.keys).distinct()
+      val keys = (assignedEntry.itemLabels.keys + assignedEntry.itemSchedules.keys).distinct()
       keys.map { key ->
-        val lbl = entry.itemLabels[key]?.ifBlank { key } ?: key
+        val lbl = assignedEntry.itemLabels[key]?.ifBlank { key } ?: key
         ScheduleTargetItem(
           key = key,
           title = lbl,
@@ -981,8 +983,8 @@ private fun MaintenanceRoadCard(
             borderColor = if (coachCount > 0) roadAccent else MaterialTheme.colorScheme.outlineVariant
           )
         }
-        if (isAssigned) {
-          val scheduledCount = entry!!.scheduledItemCount
+        if (assignedEntry != null) {
+          val scheduledCount = assignedEntry.scheduledItemCount
           GlassPillBadge(
             text = "$scheduledCount/${targets.size} SET",
             tintColor = if (scheduledCount > 0) SignalEmeraldContainer.copy(alpha = 0.85f) else SafetyAmberContainer.copy(alpha = 0.72f),
@@ -1191,6 +1193,7 @@ private fun MaintenanceRoadCard(
             if (canEdit) {
               val allTargetKeys = remember(targets) { targets.map { it.key } }
               FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
               ) {
@@ -1235,7 +1238,7 @@ private fun MaintenanceRoadCard(
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           targets.forEach { target ->
-            val currentType = RakeScheduleType.fromRaw(entry!!.itemSchedules[target.key])
+            val currentType = RakeScheduleType.fromRaw(assignedEntry?.itemSchedules?.get(target.key))
             ScheduleTargetRow(
               road = road,
               target = target,
@@ -1252,9 +1255,10 @@ private fun MaintenanceRoadCard(
         }
 
         // Per-Road Remarks
+        val roadRemarks = assignedEntry?.remarks.orEmpty()
         if (canEdit) {
           OutlinedTextField(
-            value = entry!!.remarks,
+            value = roadRemarks,
             onValueChange = onRoadRemarksChange,
             label = { Text("${road.label} Note (Optional)") },
             placeholder = { Text("e.g. Pit inspection, wheel turning, pantograph check") },
@@ -1264,9 +1268,9 @@ private fun MaintenanceRoadCard(
               .fillMaxWidth()
               .testTag("rake_schedule_road_remarks_${road.name.lowercase()}")
           )
-        } else if (entry!!.remarks.isNotBlank()) {
+        } else if (roadRemarks.isNotBlank()) {
           Text(
-            text = "${road.label} Note: ${entry.remarks}",
+            text = "${road.label} Note: $roadRemarks",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
@@ -1358,6 +1362,7 @@ private fun ScheduleTargetRow(
       }
       if (granularity == ScheduleGranularity.BASIC_UNIT_WISE && target.coaches.isNotEmpty()) {
         FlowRow(
+          modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -1523,10 +1528,8 @@ private fun RoadRakePickerDialog(
       catMatch && queryMatch
     }
   }
-  val maintenanceByRakeId = remember(availableRakes, rakeSchedules) {
-    availableRakes.associate { rake ->
-      rake.id to RakeScheduleEngine.computeLastMaintenanceDates(rake, rakeSchedules)
-    }
+  val maintenanceByRakeKey = remember(availableRakes, rakeSchedules) {
+    RakeScheduleEngine.computeAllLastMaintenanceDates(availableRakes, rakeSchedules)
   }
 
   Dialog(
@@ -1664,7 +1667,10 @@ private fun RoadRakePickerDialog(
             modifier = Modifier.weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            items(filtered, key = { it.id }) { rake ->
+            itemsIndexed(
+              items = filtered,
+              key = { index, rake -> "${rake.id.ifBlank { rake.rakeName }}_$index" }
+            ) { _, rake ->
               val isCurrent = rake.id.trim() == selectedRakeId
               val granularity = RakeScheduleEngine.granularityFor(rake.categoryEnum)
               Surface(
@@ -1709,6 +1715,7 @@ private fun RoadRakePickerDialog(
                     }
                   }
                   FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                   ) {
@@ -1739,7 +1746,7 @@ private fun RoadRakePickerDialog(
                       borderColor = if (granularity == ScheduleGranularity.COACH_WISE) SafetyAmber else SignalEmerald
                     )
                   }
-                  val maint = maintenanceByRakeId[rake.id]
+                  val maint = maintenanceByRakeKey[rake.id.ifBlank { rake.rakeName }]
                   if (rake.categoryEnum == RakeCategory.VANDE_BHARAT) {
                     val monthlyText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastMonthlyDate.orEmpty()).ifBlank { "—" }
                     val quarterlyText = RakeScheduleEngine.formatMaintenanceDate(maint?.lastQuarterlyDate.orEmpty()).ifBlank { "—" }

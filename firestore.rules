@@ -118,7 +118,13 @@ service cloud.firestore {
     function hasFullRakePositionAccess() {
       let role = callerRole();
       return role in ['ADMIN', 'SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE'] ||
-             hasEditOrFullControl('RAKES');
+             (role != '' && resolvedRoleMenuLevel(role, 'RAKES') in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']);
+    }
+
+    function canUpdateRakeScheduleDoc() {
+      let role = callerRole();
+      return role in ['SHIFT_INCHARGE', 'SSE', 'ADMIN'] ||
+             (role != '' && resolvedRoleMenuLevel(role, 'RAKES') in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']);
     }
 
     function isStaffAssignedToSlot(slotId, staffId) {
@@ -621,29 +627,52 @@ service cloud.firestore {
         ? ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12']
         : ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12',
            'TRAIN_67785', 'TRAIN_17694', 'TRAIN_67776', 'SC_MEMU', 'DKJ_MEMU', 'BPQ_MEMU'];
-      return data.userId is string && data.userId == depotId &&
+      let positions = data.positions;
+      let labels = data.positionLabels;
+      let maxLen = allowedKeys.size();
+      return data.userId == depotId &&
              isValidDateString(data.date) &&
              data.session in ['MORNING', 'EVENING'] &&
              positionId == data.date + '_' + data.session &&
-             data.positions is map &&
-             data.positions.size() <= allowedKeys.size() &&
-             data.positions.keys().hasOnly(allowedKeys) &&
-             data.positionLabels is map &&
-             data.positionLabels.size() <= allowedKeys.size() &&
-             data.positionLabels.keys().hasOnly(allowedKeys) &&
+             positions is map &&
+             positions.size() <= maxLen &&
+             positions.keys().hasOnly(allowedKeys) &&
+             labels is map &&
+             labels.size() <= maxLen &&
+             labels.keys().hasOnly(allowedKeys) &&
              (!('trainNumbers' in data) || (
                data.trainNumbers is map &&
-               data.trainNumbers.size() <= allowedKeys.size() &&
+               data.trainNumbers.size() <= maxLen &&
                data.trainNumbers.keys().hasOnly(allowedKeys)
              )) &&
              (!('tmrNumbers' in data) || (
                data.tmrNumbers is map &&
-               data.tmrNumbers.size() <= allowedKeys.size() &&
+               data.tmrNumbers.size() <= maxLen &&
                data.tmrNumbers.keys().hasOnly(allowedKeys)
              )) &&
              data.remarks is string && data.remarks.size() <= 300 &&
              data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
              data.updatedByName is string && data.updatedByName.size() <= 100;
+    }
+
+    function isValidRakePositionUpdate(inc, ext, depotId, positionId) {
+      let expectedDate = positionId[0:10];
+      let expectedSession = positionId.matches('.*_MORNING$') ? 'MORNING' : 'EVENING';
+      let hasValidExtCreatedAt = ('createdAt' in ext) &&
+                                 (ext.createdAt is timestamp) &&
+                                 ext.createdAt <= request.time;
+      return isValidRakePosition(inc, depotId, positionId) &&
+             (!('userId' in ext) || ext.userId != depotId || inc.userId == ext.userId) &&
+             (!('date' in ext) || ext.date != expectedDate || inc.date == ext.date) &&
+             (!('session' in ext) || ext.session != expectedSession || inc.session == ext.session) &&
+             (hasValidExtCreatedAt
+               ? inc.createdAt == ext.createdAt
+               : (!('createdAt' in inc) ||
+                  inc.createdAt == null ||
+                  (('createdAt' in ext) && inc.createdAt == ext.createdAt) ||
+                  (inc.createdAt is timestamp && inc.createdAt <= request.time))) &&
+             inc.updatedAt is timestamp && inc.updatedAt <= request.time &&
+             inc.diff(ext).affectedKeys().hasOnly(['userId', 'date', 'session', 'positions', 'positionLabels', 'trainNumbers', 'tmrNumbers', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']);
     }
 
     function isValidOnlineDefect(data, depotId) {
@@ -703,18 +732,29 @@ service cloud.firestore {
     }
 
     function isValidDailyRakeSchedule(data, depotId, scheduleDate) {
-      return data.userId is string && data.userId == depotId &&
+      let roads = data.roads;
+      return data.userId == depotId &&
              isValidDateString(data.date) &&
              data.date == scheduleDate &&
-             data.roads is map &&
-             data.roads.size() <= 3 &&
-             data.roads.keys().hasOnly(['ROAD_1', 'ROAD_2', 'ROAD_3']) &&
-             (!('ROAD_1' in data.roads) || isValidRoadScheduleEntry(data.roads['ROAD_1'], 'ROAD_1')) &&
-             (!('ROAD_2' in data.roads) || isValidRoadScheduleEntry(data.roads['ROAD_2'], 'ROAD_2')) &&
-             (!('ROAD_3' in data.roads) || isValidRoadScheduleEntry(data.roads['ROAD_3'], 'ROAD_3')) &&
+             roads is map &&
+             roads.size() <= 3 &&
+             roads.keys().hasOnly(['ROAD_1', 'ROAD_2', 'ROAD_3']) &&
+             (!('ROAD_1' in roads) || isValidRoadScheduleEntry(roads['ROAD_1'], 'ROAD_1')) &&
+             (!('ROAD_2' in roads) || isValidRoadScheduleEntry(roads['ROAD_2'], 'ROAD_2')) &&
+             (!('ROAD_3' in roads) || isValidRoadScheduleEntry(roads['ROAD_3'], 'ROAD_3')) &&
              data.remarks is string && data.remarks.size() <= 300 &&
              data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
              data.updatedByName is string && data.updatedByName.size() <= 100;
+    }
+
+    function isValidRakeScheduleUpdate(inc, ext, depotId, scheduleDate) {
+      return isValidDailyRakeSchedule(inc, depotId, scheduleDate) &&
+             (!('userId' in ext) || ext.userId != depotId || inc.userId == ext.userId) &&
+             (!('date' in ext) || inc.date == ext.date) &&
+             (!('createdAt' in ext) || ext.createdAt == null || inc.createdAt == ext.createdAt) &&
+             (!('createdAt' in inc) || inc.createdAt == null || (inc.createdAt is timestamp && inc.createdAt <= request.time)) &&
+             inc.updatedAt is timestamp && inc.updatedAt <= request.time &&
+             inc.diff(ext).affectedKeys().hasOnly(['userId', 'date', 'roads', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']);
     }
 
     function isShiftHandoverAndShuntingEnabled() {
@@ -904,7 +944,7 @@ service cloud.firestore {
 
       match /userRoles/{targetUid} {
         // Strict PII Isolation: email and phone numbers are inside userRoles, so only owner, Admin, or Admin-authorized Users-menu roles may read
-        allow get: if isSignedIn() && isSharedDepot(depotId) && isValidId(targetUid) && (request.auth.uid == targetUid || hasAnyAccess('USERS'));
+        allow get: if isSignedIn() && isSharedDepot(depotId) && (request.auth.uid == targetUid || (isValidId(targetUid) && hasAnyAccess('USERS')));
         allow list: if isSignedIn() && isSharedDepot(depotId) && hasAnyAccess('USERS');
         allow delete: if isSharedDepot(depotId) && isValidId(targetUid) && targetUid != request.auth.uid &&
                          canManageTargetUserRole(existing().role == 'ADMIN', false);
@@ -971,7 +1011,7 @@ service cloud.firestore {
       match /userCredentials/{targetUid} {
         // Strict owner-only isolation for salted PBKDF2 password hashes (even Admin cannot read or alter another user's password hash)
         allow list: if false;
-        allow get: if isSignedIn() && isSharedDepot(depotId) && isValidId(targetUid) && request.auth.uid == targetUid;
+        allow get: if isSignedIn() && isSharedDepot(depotId) && request.auth.uid == targetUid;
         allow create: if isSignedIn() &&
                          isSharedDepot(depotId) &&
                          isValidId(targetUid) &&
@@ -1168,7 +1208,7 @@ service cloud.firestore {
                          isSharedDepot(depotId) &&
                          isValidRakePositionId(positionId) &&
                          incoming().keys().hasAll(['userId', 'date', 'session', 'positions', 'positionLabels', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'date', 'session', 'positions', 'positionLabels', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'date', 'session', 'positions', 'positionLabels', 'trainNumbers', 'tmrNumbers', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidRakePosition(incoming(), depotId, positionId) &&
@@ -1176,14 +1216,8 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isSharedDepot(depotId) &&
                          isValidRakePositionId(positionId) &&
-                         isValidRakePosition(incoming(), depotId, positionId) &&
-                         incoming().userId == existing().userId &&
-                         incoming().date == existing().date &&
-                         incoming().session == existing().session &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['positions', 'positionLabels', 'remarks', 'updatedByUid', 'updatedByName', 'updatedAt']) &&
-                         canEditRakePosition(existing().date, existing().session);
+                         canEditRakePosition(positionId[0:10], positionId.matches('.*_MORNING$') ? 'MORNING' : 'EVENING') &&
+                         isValidRakePositionUpdate(incoming(), existing(), depotId, positionId);
       }
 
       match /onlineDefects/{defectId} {
@@ -1225,15 +1259,10 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidDailyRakeSchedule(incoming(), depotId, scheduleDate);
-        allow update: if (hasEditOrFullControl('RAKES') || callerRole() in ['SHIFT_INCHARGE', 'SSE', 'ADMIN']) &&
-                         isSharedDepot(depotId) &&
+        allow update: if isSharedDepot(depotId) &&
                          isValidDateString(scheduleDate) &&
-                         isValidDailyRakeSchedule(incoming(), depotId, scheduleDate) &&
-                         incoming().userId == existing().userId &&
-                         incoming().date == existing().date &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['roads', 'remarks', 'updatedByUid', 'updatedByName', 'updatedAt']);
+                         canUpdateRakeScheduleDoc() &&
+                         isValidRakeScheduleUpdate(incoming(), existing(), depotId, scheduleDate);
       }
 
       match /shiftHandovers/{handoverId} {

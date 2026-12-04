@@ -18,9 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.filled.Add
@@ -160,10 +159,7 @@ fun RakeManagerScreen(
     }
   }
   val maintenanceDatesByRakeKey = remember(rakes, rakeSchedules) {
-    rakes.associate { rake ->
-      val key = rake.id.ifBlank { rake.rakeName }
-      key to RakeScheduleEngine.computeLastMaintenanceDates(rake, rakeSchedules)
-    }
+    RakeScheduleEngine.computeAllLastMaintenanceDates(rakes, rakeSchedules)
   }
 
   Column(
@@ -189,12 +185,12 @@ fun RakeManagerScreen(
       ) {
         val formationsSelected = activeSubTab == RakeManagerSubTab.FORMATIONS
         Surface(
+          onClick = { activeSubTabName = RakeManagerSubTab.FORMATIONS.name },
           shape = RoundedCornerShape(14.dp),
           color = if (formationsSelected) RailwayCobalt else Color.Transparent,
           modifier = Modifier
             .weight(1f)
             .heightIn(min = 48.dp)
-            .clickable { activeSubTabName = RakeManagerSubTab.FORMATIONS.name }
             .testTag("rake_subtab_formations")
         ) {
           Row(
@@ -223,12 +219,12 @@ fun RakeManagerScreen(
 
         val scheduleSelected = activeSubTab == RakeManagerSubTab.SCHEDULE
         Surface(
+          onClick = { activeSubTabName = RakeManagerSubTab.SCHEDULE.name },
           shape = RoundedCornerShape(14.dp),
           color = if (scheduleSelected) DepotTeal else Color.Transparent,
           modifier = Modifier
             .weight(1f)
             .heightIn(min = 48.dp)
-            .clickable { activeSubTabName = RakeManagerSubTab.SCHEDULE.name }
             .testTag("rake_subtab_schedule")
         ) {
           Row(
@@ -282,8 +278,8 @@ fun RakeManagerScreen(
       ) {
         LazyColumn(
           modifier = Modifier
-            .fillMaxSize()
             .widthIn(max = 760.dp)
+            .fillMaxSize()
             .testTag("rake_manager_list"),
           contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -446,6 +442,7 @@ fun RakeManagerScreen(
             )
 
             FlowRow(
+              modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -514,7 +511,10 @@ fun RakeManagerScreen(
           }
         }
       } else {
-        items(filteredRakes, key = { it.id.ifBlank { it.rakeName } }) { rake ->
+        itemsIndexed(
+          items = filteredRakes,
+          key = { index, rake -> "${rake.id.ifBlank { rake.rakeName }}_$index" }
+        ) { _, rake ->
           val rakeKey = rake.id.ifBlank { rake.rakeName }
           val matchedPositions = remember(rake, searchQuery) {
             RakeFormationEngine.matchingCoachPositions(rake, searchQuery)
@@ -662,6 +662,7 @@ private fun RakeFormationCard(
           maxLines = 2
         )
         FlowRow(
+          modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {

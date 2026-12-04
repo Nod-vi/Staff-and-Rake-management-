@@ -119,16 +119,44 @@ class OnlineAccountService(
     return cachedSnap to servedFromCache
   }
 
+  private suspend fun getOwnAccountDocWithAuthRetry(
+    user: FirebaseUser,
+    docRef: DocumentReference,
+    serverTimeoutMs: Long = 4_000L
+  ): Pair<DocumentSnapshot?, Boolean> {
+    return try {
+      getDocumentOfflineAware(docRef, serverTimeoutMs = serverTimeoutMs)
+    } catch (e: FirebaseFirestoreException) {
+      if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+      // Force-refresh Firebase Auth ID token in case sign-in token hasn't propagated yet or expired
+      try {
+        user.getIdToken(true).await()
+      } catch (tokenErr: CancellationException) {
+        throw tokenErr
+      } catch (tokenErr: Exception) {
+        throw IllegalStateException(
+          "Your sign-in session needs re-verification (${tokenErr.localizedMessage ?: "Auth token expired"}). Tap Back to Login and sign in again."
+        )
+      }
+      getDocumentOfflineAware(docRef, serverTimeoutMs = serverTimeoutMs)
+    }
+  }
+
   suspend fun checkRegistrationStatus(user: FirebaseUser): AccountRegistrationStatus {
     val uid = user.uid
     val email = extractGmailEmail(user)
     val displayName = extractGmailDisplayName(user)
 
-    val (roleSnap, roleFromCache) = getDocumentOfflineAware(
-      depotDoc().collection("userRoles").document(uid)
+    // Ensure Firebase Auth token is loaded before querying protected userRoles/userCredentials docs
+    runCatching { user.getIdToken(false).await() }
+
+    val (roleSnap, roleFromCache) = getOwnAccountDocWithAuthRetry(
+      user = user,
+      docRef = depotDoc().collection("userRoles").document(uid)
     )
-    val (credSnap, _) = getDocumentOfflineAware(
-      depotDoc().collection("userCredentials").document(uid),
+    val (credSnap, _) = getOwnAccountDocWithAuthRetry(
+      user = user,
+      docRef = depotDoc().collection("userCredentials").document(uid),
       serverTimeoutMs = 3_000L
     )
 

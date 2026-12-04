@@ -266,6 +266,116 @@ object RakeScheduleEngine {
     return runCatching { LocalDate.parse(clean).format(maintenanceDateFormatter) }.getOrDefault(clean)
   }
 
+  private class MutableMaintenanceDates(
+    var ia: String = "",
+    var ic: String = "",
+    var poh: String = "",
+    var monthly: String = "",
+    var quarterly: String = "",
+    var ninthMonthly: String = ""
+  ) {
+    fun mergeType(type: RakeScheduleType, normalizedDate: String) {
+      if (normalizedDate.isBlank()) return
+      when (type) {
+        RakeScheduleType.IA -> if (ia.isBlank() || normalizedDate > ia) ia = normalizedDate
+        RakeScheduleType.IC, RakeScheduleType.IC2 -> if (ic.isBlank() || normalizedDate > ic) ic = normalizedDate
+        RakeScheduleType.POH -> if (poh.isBlank() || normalizedDate > poh) poh = normalizedDate
+        RakeScheduleType.MONTHLY -> if (monthly.isBlank() || normalizedDate > monthly) monthly = normalizedDate
+        RakeScheduleType.QUARTERLY -> if (quarterly.isBlank() || normalizedDate > quarterly) quarterly = normalizedDate
+        RakeScheduleType.NINTH_MONTHLY -> if (ninthMonthly.isBlank() || normalizedDate > ninthMonthly) ninthMonthly = normalizedDate
+        else -> Unit
+      }
+    }
+  }
+
+  private fun maxNormalizedIso(first: String, second: String): String = when {
+    first.isBlank() -> second
+    second.isBlank() -> first
+    second > first -> second
+    else -> first
+  }
+
+  /**
+   * Single-pass O(schedules + rakes) computation of latest maintenance done dates for all [rakes].
+   * Parses each schedule document date once and safely ignores any malformed schedule record.
+   * Keyed by `rake.id.ifBlank { rake.rakeName }`.
+   */
+  fun computeAllLastMaintenanceDates(
+    rakes: List<RakeFormation>,
+    schedules: List<DailyRakeScheduleRecord>
+  ): Map<String, RakeLastMaintenanceDates> {
+    if (rakes.isEmpty()) return emptyMap()
+    val byId = HashMap<String, MutableMaintenanceDates>()
+    val byNameLower = HashMap<String, MutableMaintenanceDates>()
+
+    schedules.forEach { record ->
+      runCatching {
+        val schedDate = normalizeIsoDate(record.date.ifBlank { record.id })
+        if (schedDate.isBlank()) return@runCatching
+        record.roads.values.forEach { entry ->
+          val entryId = entry.rakeId.trim()
+          val entryNameLower = entry.rakeName.trim().lowercase()
+          if (entryId.isBlank() && entryNameLower.isBlank()) return@forEach
+          val idAcc = if (entryId.isNotBlank()) byId.getOrPut(entryId) { MutableMaintenanceDates() } else null
+          val nameAcc = if (entryNameLower.isNotBlank()) byNameLower.getOrPut(entryNameLower) { MutableMaintenanceDates() } else null
+          entry.itemSchedules.values.forEach { rawType ->
+            val parsedType = RakeScheduleType.fromRaw(rawType)
+            if (parsedType != RakeScheduleType.NONE) {
+              idAcc?.mergeType(parsedType, schedDate)
+              nameAcc?.mergeType(parsedType, schedDate)
+            }
+          }
+        }
+      }
+    }
+
+    val result = LinkedHashMap<String, RakeLastMaintenanceDates>(rakes.size)
+    rakes.forEach { rake ->
+      val key = rake.id.ifBlank { rake.rakeName }
+      val targetId = rake.id.trim()
+      val targetNameLower = rake.rakeName.trim().lowercase()
+      val idAcc = if (targetId.isNotBlank()) byId[targetId] else null
+      val nameAcc = if (targetNameLower.isNotBlank()) byNameLower[targetNameLower] else null
+
+      val bestIa = maxNormalizedIso(
+        normalizeIsoDate(rake.lastIaDate),
+        maxNormalizedIso(idAcc?.ia.orEmpty(), nameAcc?.ia.orEmpty())
+      )
+      val bestIc = maxNormalizedIso(
+        normalizeIsoDate(rake.lastIcDate),
+        maxNormalizedIso(idAcc?.ic.orEmpty(), nameAcc?.ic.orEmpty())
+      )
+      val bestPoh = maxNormalizedIso(
+        normalizeIsoDate(rake.lastPohDate),
+        maxNormalizedIso(idAcc?.poh.orEmpty(), nameAcc?.poh.orEmpty())
+      )
+      val bestMonthly = maxNormalizedIso(
+        normalizeIsoDate(rake.lastMonthlyDate),
+        maxNormalizedIso(idAcc?.monthly.orEmpty(), nameAcc?.monthly.orEmpty())
+      )
+      val bestQuarterly = maxNormalizedIso(
+        normalizeIsoDate(rake.lastQuarterlyDate),
+        maxNormalizedIso(idAcc?.quarterly.orEmpty(), nameAcc?.quarterly.orEmpty())
+      )
+      val bestNinthMonthly = maxNormalizedIso(
+        normalizeIsoDate(rake.lastNinthMonthlyDate),
+        maxNormalizedIso(idAcc?.ninthMonthly.orEmpty(), nameAcc?.ninthMonthly.orEmpty())
+      )
+      val bestSs1 = normalizeIsoDate(rake.lastSs1Date)
+
+      result[key] = RakeLastMaintenanceDates(
+        lastIaDate = bestIa,
+        lastIcDate = bestIc,
+        lastPohDate = bestPoh,
+        lastMonthlyDate = bestMonthly,
+        lastQuarterlyDate = bestQuarterly,
+        lastNinthMonthlyDate = bestNinthMonthly,
+        lastSs1Date = bestSs1
+      )
+    }
+    return result
+  }
+
   /**
    * Computes the latest maintenance done dates for [rake] by combining all saved daily rake
    * maintenance schedule records with any baseline/manual dates saved on [rake]:
@@ -276,49 +386,9 @@ object RakeScheduleEngine {
     rake: RakeFormation,
     schedules: List<DailyRakeScheduleRecord>
   ): RakeLastMaintenanceDates {
-    var bestIa = normalizeIsoDate(rake.lastIaDate)
-    var bestIc = normalizeIsoDate(rake.lastIcDate)
-    var bestPoh = normalizeIsoDate(rake.lastPohDate)
-    var bestMonthly = normalizeIsoDate(rake.lastMonthlyDate)
-    var bestQuarterly = normalizeIsoDate(rake.lastQuarterlyDate)
-    var bestNinthMonthly = normalizeIsoDate(rake.lastNinthMonthlyDate)
-    val bestSs1 = normalizeIsoDate(rake.lastSs1Date)
-
-    val targetId = rake.id.trim()
-    val targetName = rake.rakeName.trim()
-
-    schedules.forEach { record ->
-      val schedDate = normalizeIsoDate(record.date.ifBlank { record.id })
-      if (schedDate.isBlank()) return@forEach
-      record.roads.values.forEach { entry ->
-        val matchesById = targetId.isNotBlank() && entry.rakeId.trim() == targetId
-        val matchesByName = targetName.isNotBlank() &&
-          entry.rakeName.trim().equals(targetName, ignoreCase = true)
-        if (!matchesById && !matchesByName) return@forEach
-
-        entry.itemSchedules.values.forEach { rawType ->
-          when (RakeScheduleType.fromRaw(rawType)) {
-            RakeScheduleType.IA -> bestIa = maxIsoDate(bestIa, schedDate)
-            RakeScheduleType.IC, RakeScheduleType.IC2 -> bestIc = maxIsoDate(bestIc, schedDate)
-            RakeScheduleType.POH -> bestPoh = maxIsoDate(bestPoh, schedDate)
-            RakeScheduleType.MONTHLY -> bestMonthly = maxIsoDate(bestMonthly, schedDate)
-            RakeScheduleType.QUARTERLY -> bestQuarterly = maxIsoDate(bestQuarterly, schedDate)
-            RakeScheduleType.NINTH_MONTHLY -> bestNinthMonthly = maxIsoDate(bestNinthMonthly, schedDate)
-            else -> Unit
-          }
-        }
-      }
-    }
-
-    return RakeLastMaintenanceDates(
-      lastIaDate = bestIa,
-      lastIcDate = bestIc,
-      lastPohDate = bestPoh,
-      lastMonthlyDate = bestMonthly,
-      lastQuarterlyDate = bestQuarterly,
-      lastNinthMonthlyDate = bestNinthMonthly,
-      lastSs1Date = bestSs1
-    )
+    val key = rake.id.ifBlank { rake.rakeName }
+    return computeAllLastMaintenanceDates(listOf(rake), schedules)[key]
+      ?: RakeLastMaintenanceDates()
   }
 
   /**

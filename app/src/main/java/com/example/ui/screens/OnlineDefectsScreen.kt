@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -2033,7 +2034,10 @@ private fun DefectRakePickerDialog(
               .weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(6.dp)
           ) {
-            items(filteredRakes, key = { it.id }) { rake ->
+            itemsIndexed(
+              items = filteredRakes,
+              key = { index, rake -> "${rake.id.ifBlank { rake.rakeName }}_$index" }
+            ) { _, rake ->
               val isSelected = rake.id == selectedRakeId
               val openCount = OnlineDefectEngine.openDefectCountForRake(defects, rake.id)
               val (catTint, catInk, catBorder) = defectCategoryBadgeStyle(rake.categoryEnum)

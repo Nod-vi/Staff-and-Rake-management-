@@ -206,6 +206,19 @@ test("Unauthenticated access is denied across shared depot collections", async (
   await assertFails(depot.collection("leaves").get());
 });
 
+test("Brand-new signed-in user can read own non-existent userRoles and userCredentials docs during sign-in", async () => {
+  const freshUid = "freshUserUid1234567890abcd";
+  const freshDepot = testEnv.authenticatedContext(freshUid, {
+    email: "new.staff@gmail.com",
+    email_verified: true,
+  }).firestore().collection("depots").doc(DEPOT_ID);
+
+  await assertSucceeds(freshDepot.collection("userRoles").doc(freshUid).get());
+  await assertSucceeds(freshDepot.collection("userCredentials").doc(freshUid).get());
+  await assertFails(freshDepot.collection("userRoles").doc("someone_else").get());
+  await assertFails(freshDepot.collection("userCredentials").doc("someone_else").get());
+});
+
 test("User role registration defaults to TECHNICIAN, blocks self-escalation & email spoofing, allows Admin assignment", async () => {
   const depotAdmin = adminContext().firestore().collection("depots").doc(DEPOT_ID);
 
@@ -2187,8 +2200,14 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
     })
   );
 
-  // SSE (RAKES Full Control) can create Morning position
-  await assertSucceeds(sseDepot.collection("rakePositions").doc(docId).set(validPayload));
+  // SSE (RAKES Full Control) can create Morning position (including trainNumbers and tmrNumbers)
+  await assertSucceeds(
+    sseDepot.collection("rakePositions").doc(docId).set({
+      ...validPayload,
+      trainNumbers: { R1: "47101", TRAIN_67785: "67785" },
+      tmrNumbers: { R1: "9876543210" },
+    })
+  );
 
   // All signed-in roles (including Technician) can get & list; unauthenticated cannot
   await assertSucceeds(techDepot.collection("rakePositions").doc(docId).get());
@@ -2197,7 +2216,7 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
   await assertFails(unauthDepot.collection("rakePositions").doc(docId).get());
   await assertFails(unauthDepot.collection("rakePositions").get());
 
-  // JE (RAKES Full Control) can update positions; Technician cannot update or delete
+  // JE (RAKES Full Control) can update positions, trainNumbers, and tmrNumbers; Technician cannot update or delete
   await assertSucceeds(
     jeDepot.collection("rakePositions").doc(docId).update({
       positions: {
@@ -2208,6 +2227,8 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
         ...validPayload.positionLabels,
         BPQ_MEMU: "258061-258069-258070",
       },
+      trainNumbers: { R1: "47103", BPQ_MEMU: "17003" },
+      tmrNumbers: { R1: "9876543211", BPQ_MEMU: "9123456789" },
       remarks: "Updated BPQ MEMU link",
       updatedByUid: JE_UID,
       updatedByName: "JE Position",
@@ -2230,8 +2251,24 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
     })
   );
 
-  // Evening session allows R1-R12 only; MEMU tags are strictly Morning-only even for Admin
+  // Evening session allows R1-R12 only (even with empty maps and trainNumbers/tmrNumbers); MEMU tags are strictly Morning-only even for Admin
   const eveningDocId = "2026-11-28_EVENING";
+  await assertSucceeds(
+    adminDepot.collection("rakePositions").doc("2026-12-03_EVENING").set({
+      userId: DEPOT_ID,
+      date: "2026-12-03",
+      session: "EVENING",
+      positions: {},
+      positionLabels: {},
+      trainNumbers: {},
+      tmrNumbers: {},
+      remarks: "",
+      updatedByUid: ADMIN_UID,
+      updatedByName: "Admin",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
   await assertSucceeds(
     sseDepot.collection("rakePositions").doc(eveningDocId).set({
       userId: DEPOT_ID,
@@ -2239,6 +2276,8 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
       session: "EVENING",
       positions: { R1: "rake_emu3p_1", R12: "rake_emuconv_1" },
       positionLabels: { R1: "188396-188397", R12: "109049B-61B(4B)-52B" },
+      trainNumbers: { R1: "47101" },
+      tmrNumbers: {},
       remarks: "Evening EMU links updated",
       updatedByUid: SSE_UID,
       updatedByName: "SSE Position",
@@ -3753,6 +3792,108 @@ test("ShiftIncharge, SSE, and Admin can reassign daily rakeSchedule road numbers
   // Cleanup
   await assertSucceeds(adminDepot.collection("rakeSchedules").doc(scheduleDate).delete());
 });
+
+test("Rake Position & Schedule updates mirror Kotlin full updateFields and safely heal legacy docs lacking createdAt/userId", async () => {
+  await seedSharedDepotBase();
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  const legacyPosId = "2026-12-04_EVENING";
+  const legacySchedId = "2026-12-04";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const depot = ctx.firestore().collection("depots").doc(DEPOT_ID);
+    await depot.collection("rakePositions").doc(legacyPosId).set({
+      userId: "legacy_uid_123",
+      date: "",
+      session: "Evening",
+      positions: { R1: "rake_emu3p_1" },
+      positionLabels: { R1: "188396-188397" },
+      remarks: "",
+      updatedByUid: ADMIN_UID,
+      updatedByName: "Vinod Chinthawar",
+      createdAt: 1733300000000,
+      updatedAt: new Date(Date.now() - 60000),
+    });
+    await depot.collection("rakeSchedules").doc(legacySchedId).set({
+      date: legacySchedId,
+      roads: {},
+      remarks: "",
+      updatedByUid: ADMIN_UID,
+      updatedByName: "Vinod Chinthawar",
+    });
+  });
+
+  // Kotlin saveRakePosition updateFields (with userId, date, session, trainNumbers, tmrNumbers) succeeds and heals legacy fields
+  await assertSucceeds(
+    adminDepot.collection("rakePositions").doc(legacyPosId).update({
+      userId: DEPOT_ID,
+      date: "2026-12-04",
+      session: "EVENING",
+      positions: { R1: "rake_emu3p_1", R2: "rake_emu3p_2" },
+      positionLabels: { R1: "188396-188397", R2: "188398-188399" },
+      trainNumbers: {},
+      tmrNumbers: {},
+      remarks: "Updated evening links",
+      updatedByUid: ADMIN_UID,
+      updatedByName: "Vinod Chinthawar",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Subsequent update continues to succeed cleanly while immutable date/session/userId remain protected
+  await assertSucceeds(
+    adminDepot.collection("rakePositions").doc(legacyPosId).update({
+      userId: DEPOT_ID,
+      date: "2026-12-04",
+      session: "EVENING",
+      positions: { R1: "rake_emu3p_1" },
+      positionLabels: { R1: "188396-188397" },
+      trainNumbers: { R1: "47101" },
+      tmrNumbers: {},
+      remarks: "Re-saved evening link",
+      updatedByUid: ADMIN_UID,
+      updatedByName: "Vinod Chinthawar",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    adminDepot.collection("rakePositions").doc(legacyPosId).update({
+      userId: "other_depot",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    techDepot.collection("rakePositions").doc(legacyPosId).update({
+      remarks: "Unauthorized tech update",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Kotlin saveDailyRakeSchedule updateFields heals legacy schedule lacking userId/createdAt
+  await assertSucceeds(
+    adminDepot.collection("rakeSchedules").doc(legacySchedId).update({
+      userId: DEPOT_ID,
+      date: legacySchedId,
+      roads: {},
+      remarks: "Healed daily schedule",
+      updatedByUid: ADMIN_UID,
+      updatedByName: "Vinod Chinthawar",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    techDepot.collection("rakeSchedules").doc(legacySchedId).update({
+      remarks: "Unauthorized schedule edit",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Cleanup
+  await assertSucceeds(adminDepot.collection("rakePositions").doc(legacyPosId).delete());
+  await assertSucceeds(adminDepot.collection("rakeSchedules").doc(legacySchedId).delete());
+});
+
 
 
 
