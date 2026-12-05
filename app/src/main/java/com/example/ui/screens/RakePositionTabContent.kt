@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
@@ -166,6 +167,8 @@ fun RakePositionTabContent(
     RakePositionSession.fromRaw(activeSessionName)
   }
 
+  val isPastDate = remember(activeDate, today) { activeDate.isBefore(today) }
+  val isPastDateLockedForUser = isPastDate && !isAdmin
   val hasFullAccess = remember(roleAccess) {
     RakePositionEngine.hasFullRakePositionAccess(roleAccess)
   }
@@ -190,7 +193,7 @@ fun RakePositionTabContent(
       assignments = assignments
     )
   }
-  val canEdit = hasFullAccess || isAssignedStationForActiveSession
+  val canEdit = !isPastDateLockedForUser && (hasFullAccess || isAssignedStationForActiveSession)
 
   val activeDocId = remember(activeDate, activeSession) {
     RakePositionEngine.documentId(activeDate, activeSession)
@@ -513,7 +516,14 @@ fun RakePositionTabContent(
                 textColor = DepotTealOnContainer
               )
             }
-            if (!canEdit) {
+            if (isPastDateLockedForUser) {
+              GlassPillBadge(
+                text = stringResource(R.string.past_date_locked_badge),
+                tintColor = SignalCrimsonContainer,
+                textColor = SignalCrimsonOnContainer,
+                borderColor = SignalCrimson
+              )
+            } else if (!canEdit) {
               GlassPillBadge(
                 text = stringResource(R.string.rake_position_view_only),
                 tintColor = GlassSurfaceSoft,
@@ -544,7 +554,41 @@ fun RakePositionTabContent(
             }
           }
 
-          if (!canEdit) {
+          if (isPastDateLockedForUser) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = SignalCrimsonContainer.copy(alpha = 0.55f),
+              border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.35f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rake_pos_past_date_locked_notice")
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Lock,
+                  contentDescription = null,
+                  tint = SignalCrimson,
+                  modifier = Modifier.size(18.dp)
+                )
+                Text(
+                  text = stringResource(
+                    R.string.rake_position_past_date_locked_notice,
+                    activeDate.format(RakePosDateFormatter)
+                  ),
+                  style = MaterialTheme.typography.bodySmall,
+                  fontWeight = FontWeight.Medium,
+                  color = SignalCrimsonOnContainer,
+                  modifier = Modifier.weight(1f)
+                )
+              }
+            }
+          } else if (!canEdit) {
             val requiredShiftCode = RakePositionEngine.requiredStationShiftForSession(activeSession).code
             val otherShiftCode = RakePositionEngine.requiredStationShiftForSession(otherSession).code
             Surface(

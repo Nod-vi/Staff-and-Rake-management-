@@ -65,6 +65,9 @@ import com.example.ui.theme.SafetyAmberOnContainer
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
+import com.example.ui.theme.SignalIndigo
+import com.example.ui.theme.SignalIndigoContainer
+import com.example.ui.theme.SignalIndigoOnContainer
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -93,11 +96,24 @@ internal fun ChangeScheduleRoadsDialog(
     }
   }
 
+  val originalRoadLabelByRakeId = remember(initialRoads) {
+    buildMap<String, String> {
+      MaintenanceRoad.entries.forEach { road ->
+        val entry = initialRoads[road]
+        val id = entry?.rakeId?.trim().orEmpty()
+        if (id.isNotBlank() && entry != null) put(id, entry.displayShortLabel(road))
+      }
+    }
+  }
+
   var workingRoads by remember(initialRoads) { mutableStateOf(initialRoads) }
 
   val hasChanges = remember(workingRoads, initialRoads) {
     MaintenanceRoad.entries.any { road ->
-      workingRoads[road]?.rakeId?.trim().orEmpty() != initialRoads[road]?.rakeId?.trim().orEmpty()
+      val w = workingRoads[road]
+      val i = initialRoads[road]
+      w?.rakeId?.trim().orEmpty() != i?.rakeId?.trim().orEmpty() ||
+        w?.extensionOf?.trim().orEmpty() != i?.extensionOf?.trim().orEmpty()
     }
   }
 
@@ -185,7 +201,13 @@ internal fun ChangeScheduleRoadsDialog(
             val category = liveRake?.categoryEnum ?: entry?.categoryEnum
             val coachCount = liveRake?.carCount ?: entry?.coachCount?.toInt() ?: 0
             val originalRoad = entry?.rakeId?.trim()?.let { originalRoadByRakeId[it] }
+            val originalRoadLabel = entry?.rakeId?.trim()?.let { originalRoadLabelByRakeId[it] }
             val movedFromAnotherRoad = originalRoad != null && originalRoad != road
+            val rowBadgeText = when {
+              entry != null -> entry.displayLabel(road).uppercase()
+              road.isExtension -> "ROAD EXTENSION"
+              else -> road.label.uppercase()
+            }
 
             Surface(
               shape = RoundedCornerShape(16.dp),
@@ -214,14 +236,14 @@ internal fun ChangeScheduleRoadsDialog(
                   horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                   GlassPillBadge(
-                    text = road.label.uppercase(),
+                    text = rowBadgeText,
                     tintColor = roadTint,
                     textColor = roadInk,
                     borderColor = roadAccent
                   )
                   if (movedFromAnotherRoad) {
                     GlassPillBadge(
-                      text = "FROM ${originalRoad.shortLabel}",
+                      text = "FROM ${originalRoadLabel ?: originalRoad.shortLabel}",
                       tintColor = SafetyAmberContainer.copy(alpha = 0.90f),
                       textColor = SafetyAmberOnContainer,
                       borderColor = SafetyAmber
@@ -270,15 +292,70 @@ internal fun ChangeScheduleRoadsDialog(
                     }
                   }
 
-                  // Quick R1 / R2 / R3 segmented switcher
+                  if (road.isExtension) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                      Text(
+                        text = stringResource(R.string.rake_schedule_extension_of_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                      )
+                      MaintenanceRoad.primaryRoads.forEach { parent ->
+                        val isParentSelected = entry.extensionOfRoad == parent
+                        val (pAccent, pTint, pInk) = roadPalette(parent)
+                        Surface(
+                          shape = RoundedCornerShape(9.dp),
+                          color = if (isParentSelected) pAccent else pTint.copy(alpha = 0.40f),
+                          border = BorderStroke(
+                            width = if (isParentSelected) 1.5.dp else 1.dp,
+                            color = if (isParentSelected) pAccent else pAccent.copy(alpha = 0.45f)
+                          ),
+                          modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(enabled = !isBusy) {
+                              workingRoads = workingRoads + (road to entry.copy(extensionOf = parent.name))
+                            }
+                            .testTag("change_roads_ext_parent_${parent.name.lowercase()}")
+                        ) {
+                          Box(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                          ) {
+                            Text(
+                              text = "${parent.shortLabel} Ext",
+                              style = MaterialTheme.typography.labelSmall,
+                              fontWeight = FontWeight.ExtraBold,
+                              color = if (isParentSelected) Color.White else pInk,
+                              maxLines = 1,
+                              softWrap = false
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
+
+                  // Quick R1 / R2 / R3 / Ext segmented switcher
                   Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                   ) {
                     MaintenanceRoad.entries.forEach { targetRoad ->
                       val isCurrent = targetRoad == road
-                      val targetOccupied = workingRoads[targetRoad]?.rakeId?.isNotBlank() == true
+                      val targetEntry = workingRoads[targetRoad]?.takeIf { it.rakeId.isNotBlank() }
+                      val targetOccupied = targetEntry != null
                       val (tAccent, tTint, tInk) = roadPalette(targetRoad)
+                      val targetLabel = if (targetRoad.isExtension) {
+                        targetEntry?.displayShortLabel(targetRoad) ?: "Ext"
+                      } else {
+                        targetRoad.shortLabel
+                      }
                       Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = if (isCurrent) tAccent else tTint.copy(alpha = 0.45f),
@@ -300,15 +377,17 @@ internal fun ChangeScheduleRoadsDialog(
                           .testTag("change_roads_${road.name.lowercase()}_to_${targetRoad.name.lowercase()}")
                       ) {
                         Box(
-                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                          modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                           contentAlignment = Alignment.Center
                         ) {
                           Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                              text = targetRoad.shortLabel,
-                              style = MaterialTheme.typography.labelMedium,
+                              text = targetLabel,
+                              style = MaterialTheme.typography.labelSmall,
                               fontWeight = FontWeight.ExtraBold,
-                              color = if (isCurrent) Color.White else tInk
+                              color = if (isCurrent) Color.White else tInk,
+                              maxLines = 1,
+                              softWrap = false
                             )
                             Text(
                               text = when {
@@ -317,7 +396,9 @@ internal fun ChangeScheduleRoadsDialog(
                                 else -> "Move"
                               },
                               style = MaterialTheme.typography.labelSmall,
-                              color = if (isCurrent) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant
+                              color = if (isCurrent) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                              maxLines = 1,
+                              softWrap = false
                             )
                           }
                         }
@@ -381,4 +462,5 @@ private fun roadPalette(road: MaintenanceRoad): Triple<Color, Color, Color> = wh
   MaintenanceRoad.ROAD_1 -> Triple(RailwayCobalt, RailwayCobaltContainer.copy(alpha = 0.78f), RailwayCobaltOnContainer)
   MaintenanceRoad.ROAD_2 -> Triple(DepotTeal, DepotTealContainer.copy(alpha = 0.78f), DepotTealOnContainer)
   MaintenanceRoad.ROAD_3 -> Triple(SignalEmerald, SignalEmeraldContainer.copy(alpha = 0.82f), SignalEmeraldOnContainer)
+  MaintenanceRoad.ROAD_4 -> Triple(SignalIndigo, SignalIndigoContainer.copy(alpha = 0.80f), SignalIndigoOnContainer)
 }

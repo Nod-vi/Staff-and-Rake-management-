@@ -3290,11 +3290,36 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     val rawRoads = data["roads"] as? Map<*, *>
     val safeRoads = LinkedHashMap<String, RoadScheduleEntry>()
     rawRoads?.forEach { (k, v) ->
-      val roadKey = k.asSafeString().trim()
+      val rawKey = k.asSafeString().trim()
       val roadMap = v as? Map<*, *> ?: return@forEach
-      if (roadKey.isBlank()) return@forEach
-      safeRoads[roadKey] = RoadScheduleEntry(
-        road = roadMap["road"].asSafeString(roadKey),
+      if (rawKey.isBlank()) return@forEach
+      val resolvedRoad = MaintenanceRoad.fromKey(rawKey)
+      val canonicalKey = resolvedRoad?.name ?: rawKey
+      // Never let a legacy extension alias overwrite an already-parsed canonical ROAD_4 entry
+      if (resolvedRoad == MaintenanceRoad.ROAD_4 &&
+        !rawKey.equals(MaintenanceRoad.ROAD_4.name, ignoreCase = true) &&
+        safeRoads.containsKey(MaintenanceRoad.ROAD_4.name)
+      ) {
+        return@forEach
+      }
+      val rawExtensionOf = sequenceOf(
+        roadMap["extensionOf"].asSafeString(),
+        roadMap["parentRoad"].asSafeString(),
+        roadMap["extendedFrom"].asSafeString(),
+        roadMap["extendedRoad"].asSafeString(),
+        roadMap["extensionRoad"].asSafeString(),
+        roadMap["baseRoad"].asSafeString()
+      ).firstOrNull { it.isNotBlank() }
+        ?: MaintenanceRoad.inferExtensionTargetFromKey(rawKey)?.name
+        ?: MaintenanceRoad.inferExtensionTargetFromKey(roadMap["road"].asSafeString())?.name
+        ?: ""
+      val normalizedExtensionOf = if (resolvedRoad?.isExtension == true) {
+        MaintenanceRoad.normalizeExtensionTarget(rawExtensionOf).name
+      } else {
+        ""
+      }
+      safeRoads[canonicalKey] = RoadScheduleEntry(
+        road = canonicalKey,
         rakeId = roadMap["rakeId"].asSafeString(),
         rakeName = roadMap["rakeName"].asSafeString(),
         rakeCategory = roadMap["rakeCategory"].asSafeString(RakeCategory.EMU_3PHASE_12CAR.name),
@@ -3304,7 +3329,8 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
         itemLabels = roadMap["itemLabels"].asSafeStringMap(),
         remarks = roadMap["remarks"].asSafeString(),
         startEnd = roadMap["startEnd"].asSafeString(),
-        finishEnd = roadMap["finishEnd"].asSafeString()
+        finishEnd = roadMap["finishEnd"].asSafeString(),
+        extensionOf = normalizedExtensionOf
       )
     }
     return DailyRakeScheduleRecord(

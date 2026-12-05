@@ -232,7 +232,7 @@
     <string name="rake_schedule_saved_badge">SAVED</string>
     <string name="rake_schedule_change_roads_button">Change Roads</string>
     <string name="rake_schedule_change_roads_title">Change Road Numbers</string>
-    <string name="rake_schedule_change_roads_subtitle">Tap R1, R2, or R3 to move a rake to an open road or swap road numbers. All unit/coach schedules stay intact.</string>
+    <string name="rake_schedule_change_roads_subtitle">Tap R1, R2, R3, or Ext to move a rake to an open road or swap road numbers. All unit/coach schedules stay intact.</string>
     <string name="rake_schedule_save_roads_button">Save Road Numbers</string>
     <string name="rake_schedule_move_road_label">Move / Swap Road</string>
     <string name="rake_schedule_road_open_label">Open Road (No rake placed)</string>
@@ -278,4 +278,9 @@
     <string name="defect_camera_permission_denied">Camera permission is required to capture a defect photo.</string>
     <string name="defect_photo_max_reached">Maximum of %1$d photos can be attached per defect.</string>
     <string name="defect_photo_load_failed">Could not attach photo. Please try another image.</string>
+    <string name="past_date_locked_badge">Locked · Admin Only</string>
+    <string name="rake_position_past_date_locked_notice">Past date Rake Position (%1$s) is locked. Only Admin can edit or clear past records.</string>
+    <string name="rake_schedule_past_date_locked_notice">Past date Schedule (%1$s) is locked. Only Admin can edit, change roads, or clear past records.</string>
+    <string name="rake_schedule_extension_of_label">Extension of</string>
+    <string name="rake_schedule_extension_hint">Optional 4th road · Shown on Dashboard as %1$s (never Road 4)</string>
 </resources>

@@ -83,7 +83,8 @@ internal data class ScheduledRakeDialogTarget(
   val road: MaintenanceRoad,
   val rakeId: String,
   val rakeName: String,
-  val categoryShortLabel: String
+  val categoryShortLabel: String,
+  val roadDisplayShortLabel: String = road.shortLabel
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -161,7 +162,7 @@ internal fun ScheduledRakeDefectsDialog(
               horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
               GlassPillBadge(
-                text = "${target.road.shortLabel} / ${target.categoryShortLabel}",
+                text = "${target.roadDisplayShortLabel} / ${target.categoryShortLabel}",
                 tintColor = SignalCrimsonContainer.copy(alpha = 0.78f),
                 textColor = SignalCrimsonOnContainer,
                 borderColor = SignalCrimson

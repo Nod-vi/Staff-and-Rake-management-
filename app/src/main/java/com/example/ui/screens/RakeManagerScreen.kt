@@ -263,6 +263,7 @@ fun RakeManagerScreen(
         rakeSchedules = rakeSchedules,
         canEdit = canEdit,
         canChangeRoadNumbers = canChangeScheduleRoads,
+        isAdmin = userRole == UserRole.ADMIN,
         isBusy = isBusy,
         onSaveSchedule = onSaveRakeSchedule,
         onReassignScheduleRoads = onReassignRakeScheduleRoads,

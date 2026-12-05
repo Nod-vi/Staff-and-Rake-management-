@@ -12,19 +12,62 @@ import java.time.format.DateTimeFormatter
 enum class MaintenanceRoad(
   val label: String,
   val shortLabel: String,
+  val isExtension: Boolean = false,
   val standardPitCoaches: Int = RakeScheduleEngine.STANDARD_PIT_COACHES_PER_ROAD
 ) {
   ROAD_1("Road 1", "R1"),
   ROAD_2("Road 2", "R2"),
-  ROAD_3("Road 3", "R3");
+  ROAD_3("Road 3", "R3"),
+  ROAD_4("Road Ext", "Ext", isExtension = true);
 
   companion object {
-    fun fromKey(raw: String?): MaintenanceRoad? =
-      entries.firstOrNull {
-        it.name.equals(raw?.trim(), ignoreCase = true) ||
-          it.label.equals(raw?.trim(), ignoreCase = true) ||
-          it.shortLabel.equals(raw?.trim(), ignoreCase = true)
+    val primaryRoads: List<MaintenanceRoad> = listOf(ROAD_1, ROAD_2, ROAD_3)
+
+    fun fromKey(raw: String?): MaintenanceRoad? {
+      val clean = raw?.trim().orEmpty()
+      if (clean.isEmpty()) return null
+      val upper = clean.uppercase()
+      if (upper in setOf("ROAD_EXT", "ROAD_1_EXT", "ROAD_2_EXT", "ROAD_3_EXT", "EXT_1", "EXT_2", "EXT_3", "EXTENSION", "EXT", "ROAD 4", "R4")) {
+        return ROAD_4
       }
+      return entries.firstOrNull {
+        it.name.equals(clean, ignoreCase = true) ||
+          it.label.equals(clean, ignoreCase = true) ||
+          it.shortLabel.equals(clean, ignoreCase = true)
+      }
+    }
+
+    fun inferExtensionTargetFromKey(rawKey: String?): MaintenanceRoad? = when (rawKey?.trim()?.uppercase()) {
+      "ROAD_1_EXT", "EXT_1", "R1_EXT", "R1 EXT", "ROAD 1 EXT" -> ROAD_1
+      "ROAD_2_EXT", "EXT_2", "R2_EXT", "R2 EXT", "ROAD 2 EXT" -> ROAD_2
+      "ROAD_3_EXT", "EXT_3", "R3_EXT", "R3 EXT", "ROAD 3 EXT" -> ROAD_3
+      else -> null
+    }
+
+    fun normalizeExtensionTarget(raw: String?): MaintenanceRoad {
+      val parsed = fromKey(raw) ?: inferExtensionTargetFromKey(raw)
+      return if (parsed != null && !parsed.isExtension) parsed else ROAD_1
+    }
+
+    /**
+     * Orders roads in shed display sequence so an assigned extension road appears
+     * immediately after the primary road (Road 1, Road 2, or Road 3) it extends.
+     */
+    fun orderedForDisplay(roads: Map<MaintenanceRoad, RoadScheduleEntry>): List<MaintenanceRoad> {
+      val extEntry = roads[ROAD_4]?.takeIf { it.rakeId.isNotBlank() }
+      val extParent = extEntry?.extensionOfRoad
+      return buildList {
+        primaryRoads.forEach { primary ->
+          add(primary)
+          if (extEntry != null && extParent == primary) {
+            add(ROAD_4)
+          }
+        }
+        if (extEntry == null) {
+          add(ROAD_4)
+        }
+      }
+    }
   }
 }
 
@@ -141,10 +184,15 @@ data class RoadScheduleEntry(
   val itemLabels: Map<String, String> = emptyMap(),
   val remarks: String = "",
   val startEnd: String = "",
-  val finishEnd: String = ""
+  val finishEnd: String = "",
+  val extensionOf: String = ""
 ) {
   @get:Exclude
   val roadEnum: MaintenanceRoad get() = MaintenanceRoad.fromKey(road) ?: MaintenanceRoad.ROAD_1
+
+  @get:Exclude
+  val extensionOfRoad: MaintenanceRoad
+    get() = MaintenanceRoad.normalizeExtensionTarget(extensionOf)
 
   @get:Exclude
   val categoryEnum: RakeCategory get() = RakeCategory.fromRaw(rakeCategory)
@@ -168,6 +216,12 @@ data class RoadScheduleEntry(
         else -> ""
       }
     }
+
+  fun displayLabel(roadKey: MaintenanceRoad = roadEnum): String =
+    if (roadKey.isExtension) "${extensionOfRoad.label} Ext" else roadKey.label
+
+  fun displayShortLabel(roadKey: MaintenanceRoad = roadEnum): String =
+    if (roadKey.isExtension) "${extensionOfRoad.shortLabel} Ext" else roadKey.shortLabel
 
   fun toFirestoreMap(roadKey: MaintenanceRoad): Map<String, Any> {
     val cleanSchedules = itemSchedules.entries
@@ -196,6 +250,9 @@ data class RoadScheduleEntry(
       val cleanFinish = finishEnd.trim().take(20)
       if (cleanStart.isNotEmpty()) put("startEnd", cleanStart)
       if (cleanFinish.isNotEmpty()) put("finishEnd", cleanFinish)
+      if (roadKey.isExtension) {
+        put("extensionOf", extensionOfRoad.name)
+      }
     }
   }
 }
@@ -218,6 +275,20 @@ data class DailyRakeScheduleRecord(
     get() = MaintenanceRoad.entries.count { road ->
       roads[road.name]?.rakeId?.isNotBlank() == true
     }
+
+  @get:Exclude
+  val assignedPrimaryRoadCount: Int
+    get() = MaintenanceRoad.primaryRoads.count { road ->
+      roads[road.name]?.rakeId?.isNotBlank() == true
+    }
+
+  @get:Exclude
+  val hasExtensionRoad: Boolean
+    get() = roads[MaintenanceRoad.ROAD_4.name]?.rakeId?.isNotBlank() == true
+
+  @get:Exclude
+  val roadCountSummary: String
+    get() = if (hasExtensionRoad) "$assignedPrimaryRoadCount/3+Ext" else "$assignedPrimaryRoadCount/3"
 
   @get:Exclude
   val totalCoachesOccupied: Int
@@ -420,16 +491,39 @@ object RakeScheduleEngine {
   }
 
   /**
+   * Past dates (before [today]) are strictly locked so no user other than Admin
+   * can edit, clear, reassign roads, or delete saved Today's Schedule data.
+   */
+  fun isPastDateLocked(
+    date: LocalDate,
+    role: UserRole,
+    today: LocalDate = LocalDate.now()
+  ): Boolean = date.isBefore(today) && role != UserRole.ADMIN
+
+  fun canEditScheduleForDate(
+    date: LocalDate,
+    roleAccess: ResolvedRoleAccess,
+    today: LocalDate = LocalDate.now()
+  ): Boolean = roleAccess.canEditRakes && !isPastDateLocked(date, roleAccess.role, today)
+
+  /**
    * ShiftIncharge, SSE, and Admin can reassign or swap road numbers of already-scheduled rakes
    * when morning pit placement changes from the previous day's plan.
    */
   fun canChangeScheduleRoads(role: UserRole): Boolean =
     role == UserRole.SHIFT_INCHARGE || role == UserRole.SSE || role == UserRole.ADMIN
 
+  fun canChangeScheduleRoadsForDate(
+    date: LocalDate,
+    role: UserRole,
+    today: LocalDate = LocalDate.now()
+  ): Boolean = canChangeScheduleRoads(role) && !isPastDateLocked(date, role, today)
+
   /**
    * Moves the scheduled rake from [fromRoad] to [toRoad].
    * If [toRoad] already has a scheduled rake, the two rakes swap road numbers while preserving
    * all unit/coach schedules, labels, and road remarks intact.
+   * Extension road assignment (`extensionOf`) is normalized cleanly when moving into or out of [MaintenanceRoad.ROAD_4].
    */
   fun moveOrSwapRoad(
     roads: Map<MaintenanceRoad, RoadScheduleEntry>,
@@ -440,9 +534,26 @@ object RakeScheduleEngine {
     val source = roads[fromRoad]?.takeIf { it.rakeId.isNotBlank() } ?: return roads
     val target = roads[toRoad]?.takeIf { it.rakeId.isNotBlank() }
     val updated = LinkedHashMap<MaintenanceRoad, RoadScheduleEntry>(roads)
-    updated[toRoad] = source.copy(road = toRoad.name)
+
+    val toExtensionOf = if (toRoad.isExtension) {
+      when {
+        target != null -> target.extensionOfRoad.name
+        source.extensionOf.isNotBlank() -> source.extensionOfRoad.name
+        !fromRoad.isExtension -> fromRoad.name
+        else -> MaintenanceRoad.ROAD_1.name
+      }
+    } else {
+      ""
+    }
+    updated[toRoad] = source.copy(road = toRoad.name, extensionOf = toExtensionOf)
+
     if (target != null) {
-      updated[fromRoad] = target.copy(road = fromRoad.name)
+      val fromExtensionOf = if (fromRoad.isExtension) {
+        source.extensionOfRoad.name
+      } else {
+        ""
+      }
+      updated[fromRoad] = target.copy(road = fromRoad.name, extensionOf = fromExtensionOf)
     } else {
       updated.remove(fromRoad)
     }
@@ -559,7 +670,8 @@ object RakeScheduleEngine {
     existingSchedules: Map<String, String> = emptyMap(),
     remarks: String = "",
     startEnd: String = rake.startEnd,
-    finishEnd: String = rake.finishEnd
+    finishEnd: String = rake.finishEnd,
+    extensionOf: String = ""
   ): RoadScheduleEntry {
     val targets = buildTargets(rake)
     val allowedKeys = targets.map { it.key }.toSet()
@@ -572,6 +684,11 @@ object RakeScheduleEngine {
       .associate { (k, v) -> k to RakeScheduleType.fromRaw(v).name }
     val labels = targets.associate { it.key to it.boardExpression.take(80) }
     val category = rake.categoryEnum
+    val cleanExtensionOf = if (road.isExtension) {
+      MaintenanceRoad.normalizeExtensionTarget(extensionOf).name
+    } else {
+      ""
+    }
     return RoadScheduleEntry(
       road = road.name,
       rakeId = rake.id.trim(),
@@ -583,12 +700,13 @@ object RakeScheduleEngine {
       itemLabels = labels,
       remarks = remarks.trim().take(200),
       startEnd = startEnd.trim().take(20),
-      finishEnd = finishEnd.trim().take(20)
+      finishEnd = finishEnd.trim().take(20),
+      extensionOf = cleanExtensionOf
     )
   }
 
   /**
-   * Validates, deduplicates complete rakes across Road 1 / Road 2 / Road 3,
+   * Validates, deduplicates complete rakes across Road 1 / Road 2 / Road 3 / Road Extension,
    * and guarantees Basic-Unit-Wise vs Coach-Wise granularity parity before persistence.
    */
   fun sanitizeAndDeduplicate(
@@ -605,6 +723,12 @@ object RakeScheduleEngine {
       if (rakeId.isBlank()) return@forEach
       if (!usedRakeIds.add(rakeId)) return@forEach
 
+      val normalizedExtensionOf = if (road.isExtension) {
+        MaintenanceRoad.normalizeExtensionTarget(raw.extensionOf).name
+      } else {
+        ""
+      }
+
       val liveRake = rakesById[rakeId]
       if (liveRake != null) {
         if (!isEligibleForRoad(liveRake)) return@forEach
@@ -614,7 +738,8 @@ object RakeScheduleEngine {
           existingSchedules = raw.itemSchedules,
           remarks = raw.remarks,
           startEnd = raw.startEnd,
-          finishEnd = raw.finishEnd
+          finishEnd = raw.finishEnd,
+          extensionOf = normalizedExtensionOf
         )
       } else {
         val coachCount = raw.coachCount.toInt()
@@ -646,7 +771,8 @@ object RakeScheduleEngine {
           itemLabels = cleanLabels,
           remarks = raw.remarks.trim().take(200),
           startEnd = raw.startEnd.trim().take(20),
-          finishEnd = raw.finishEnd.trim().take(20)
+          finishEnd = raw.finishEnd.trim().take(20),
+          extensionOf = normalizedExtensionOf
         )
       }
     }
@@ -661,40 +787,45 @@ object RakeScheduleEngine {
     dayRemarks: String = ""
   ): String {
     val rakesById = allRakes.associateBy { it.id.trim() }
+    val displayOrder = MaintenanceRoad.orderedForDisplay(roads)
     return buildString {
       appendLine("TODAY'S SCHEDULE")
       appendLine("Date: ${date.format(shareDateFormatter)}")
       appendLine()
-      MaintenanceRoad.entries.forEach { road ->
+      displayOrder.forEach { road ->
         val entry = roads[road]
         if (entry == null || entry.rakeId.isBlank()) {
-          appendLine("${road.shortLabel} (${road.label}): — Open —")
+          if (!road.isExtension) {
+            appendLine("${road.shortLabel} (${road.label}): — Open —")
+            appendLine()
+          }
+          return@forEach
+        }
+        val liveRake = rakesById[entry.rakeId.trim()]
+        val rakeName = liveRake?.rakeName?.takeIf { it.isNotBlank() } ?: entry.rakeName
+        val category = liveRake?.categoryEnum ?: entry.categoryEnum
+        val granularity = granularityFor(category)
+        val coachCount = liveRake?.carCount ?: entry.coachCount.toInt()
+        val dir = entry.directionLabel.ifBlank { liveRake?.directionLabel.orEmpty() }
+        val dirSuffix = if (dir.isNotBlank()) " · Dir: $dir" else ""
+        val roadDisplay = entry.displayShortLabel(road)
+        appendLine("$roadDisplay / ${category.shortLabel} → $rakeName ($coachCount-Car · ${granularity.label}$dirSuffix)")
+        if (liveRake != null) {
+          val targets = buildTargets(liveRake)
+          targets.forEach { target ->
+            val type = RakeScheduleType.fromRaw(entry.itemSchedules[target.key])
+            appendLine("  • ${target.boardExpression}  ⇒  ${type.boardLabel}")
+          }
         } else {
-          val liveRake = rakesById[entry.rakeId.trim()]
-          val rakeName = liveRake?.rakeName?.takeIf { it.isNotBlank() } ?: entry.rakeName
-          val category = liveRake?.categoryEnum ?: entry.categoryEnum
-          val granularity = granularityFor(category)
-          val coachCount = liveRake?.carCount ?: entry.coachCount.toInt()
-          val dir = entry.directionLabel.ifBlank { liveRake?.directionLabel.orEmpty() }
-          val dirSuffix = if (dir.isNotBlank()) " · Dir: $dir" else ""
-          appendLine("${road.shortLabel} / ${category.shortLabel} → $rakeName ($coachCount-Car · ${granularity.label}$dirSuffix)")
-          if (liveRake != null) {
-            val targets = buildTargets(liveRake)
-            targets.forEach { target ->
-              val type = RakeScheduleType.fromRaw(entry.itemSchedules[target.key])
-              appendLine("  • ${target.boardExpression}  ⇒  ${type.boardLabel}")
-            }
-          } else {
-            val keys = (entry.itemLabels.keys + entry.itemSchedules.keys).distinct()
-            keys.forEach { key ->
-              val type = RakeScheduleType.fromRaw(entry.itemSchedules[key])
-              val lbl = entry.itemLabels[key]?.ifBlank { key } ?: key
-              appendLine("  • $lbl  ⇒  ${type.boardLabel}")
-            }
+          val keys = (entry.itemLabels.keys + entry.itemSchedules.keys).distinct()
+          keys.forEach { key ->
+            val type = RakeScheduleType.fromRaw(entry.itemSchedules[key])
+            val lbl = entry.itemLabels[key]?.ifBlank { key } ?: key
+            appendLine("  • $lbl  ⇒  ${type.boardLabel}")
           }
-          if (entry.remarks.isNotBlank()) {
-            appendLine("  Note: ${entry.remarks.trim()}")
-          }
+        }
+        if (entry.remarks.isNotBlank()) {
+          appendLine("  Note: ${entry.remarks.trim()}")
         }
         appendLine()
       }

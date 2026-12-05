@@ -2840,10 +2840,15 @@ class RosterViewModel(
   ) {
     val linkedStaffId = currentUserProfile.value?.staffId?.trim().orEmpty()
     val currentAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
+    val access = currentAccess()
+    if (RakePositionEngine.isPastDateLocked(date, access.role)) {
+      _actionStatus.value = "Past date rake positions are locked. Only Admin can edit or clear past dates."
+      return
+    }
     val canEdit = RakePositionEngine.canEditRakePosition(
       date = date,
       session = session,
-      roleAccess = currentAccess(),
+      roleAccess = access,
       linkedStaffId = linkedStaffId,
       assignments = currentAssignments
     )
@@ -2905,7 +2910,12 @@ class RosterViewModel(
     roads: Map<MaintenanceRoad, RoadScheduleEntry>,
     remarks: String
   ) {
-    if (!currentAccess().canEditRakes) {
+    val access = currentAccess()
+    if (RakeScheduleEngine.isPastDateLocked(date, access.role)) {
+      _actionStatus.value = "Past date schedules are locked. Only Admin can edit or clear past dates."
+      return
+    }
+    if (!access.canEditRakes) {
       _actionStatus.value = "Edit or Full Control on Rake Manager is required to update Today's Schedule."
       return
     }
@@ -3033,9 +3043,15 @@ class RosterViewModel(
             }
           }
         }
-        val assignedCount = cleanRoads.size
+        val primaryCount = MaintenanceRoad.primaryRoads.count { cleanRoads.containsKey(it.name) }
+        val extEntry = cleanRoads[MaintenanceRoad.ROAD_4.name]
+        val roadsLabel = if (extEntry != null) {
+          "$primaryCount/3 + ${extEntry.displayShortLabel(MaintenanceRoad.ROAD_4)}"
+        } else {
+          "$primaryCount/3 roads"
+        }
         val scheduledItems = cleanRoads.values.sumOf { it.scheduledItemCount }
-        _actionStatus.value = "Saved Rake Schedule for $dateStr ($assignedCount/3 roads · $scheduledItems scheduled)."
+        _actionStatus.value = "Saved Rake Schedule for $dateStr ($roadsLabel · $scheduledItems scheduled)."
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -3057,6 +3073,10 @@ class RosterViewModel(
     remarksOverride: String? = null
   ) {
     val activeRole = currentAccess().role
+    if (RakeScheduleEngine.isPastDateLocked(date, activeRole)) {
+      _actionStatus.value = "Past date schedules are locked. Only Admin can modify past dates."
+      return
+    }
     if (!RakeScheduleEngine.canChangeScheduleRoads(activeRole)) {
       _actionStatus.value = "Only ShiftIncharge, SSE, or Admin can change road numbers of scheduled rakes."
       return
@@ -3088,9 +3108,14 @@ class RosterViewModel(
             updatedByName = _actorName.value
           )
         }
-        val summary = MaintenanceRoad.entries.mapNotNull { road ->
+        val cleanRoadsByEnum = buildMap<MaintenanceRoad, RoadScheduleEntry> {
+          MaintenanceRoad.entries.forEach { road ->
+            cleanRoads[road.name]?.let { put(road, it) }
+          }
+        }
+        val summary = MaintenanceRoad.orderedForDisplay(cleanRoadsByEnum).mapNotNull { road ->
           cleanRoads[road.name]?.takeIf { it.rakeName.isNotBlank() }?.let { entry ->
-            "${road.shortLabel}: ${entry.rakeName}"
+            "${entry.displayShortLabel(road)}: ${entry.rakeName}"
           }
         }.joinToString(" · ").ifBlank { "No roads assigned" }
         _actionStatus.value = "Updated road numbers for $dateStr ($summary)."

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -128,6 +129,9 @@ import com.example.ui.theme.SignalCrimsonOnContainer
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
+import com.example.ui.theme.SignalIndigo
+import com.example.ui.theme.SignalIndigoContainer
+import com.example.ui.theme.SignalIndigoOnContainer
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.time.Instant
@@ -147,6 +151,7 @@ fun RakeScheduleTabContent(
   rakeSchedules: List<DailyRakeScheduleRecord>,
   canEdit: Boolean,
   canChangeRoadNumbers: Boolean = false,
+  isAdmin: Boolean = false,
   isBusy: Boolean,
   onSaveSchedule: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit,
   onReassignScheduleRoads: ((LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String?) -> Unit)? = null,
@@ -159,6 +164,10 @@ fun RakeScheduleTabContent(
   val activeDate = remember(activeDateIso) {
     runCatching { LocalDate.parse(activeDateIso) }.getOrDefault(today)
   }
+  val isPastDate = remember(activeDate, today) { activeDate.isBefore(today) }
+  val isPastDateLockedForUser = isPastDate && !isAdmin
+  val effectiveCanEdit = canEdit && !isPastDateLockedForUser
+  val effectiveCanChangeRoadNumbers = canChangeRoadNumbers && !isPastDateLockedForUser
 
   val activeDocId = remember(activeDate) { RakeScheduleEngine.documentId(activeDate) }
   val savedRecord = remember(rakeSchedules, activeDocId) {
@@ -168,6 +177,7 @@ fun RakeScheduleTabContent(
 
   var draftRoads by remember { mutableStateOf<Map<MaintenanceRoad, RoadScheduleEntry>>(emptyMap()) }
   var draftRemarks by remember { mutableStateOf("") }
+  var pendingExtensionParent by remember { mutableStateOf(MaintenanceRoad.ROAD_1) }
   var pickingRoad by remember { mutableStateOf<MaintenanceRoad?>(null) }
   var showClearConfirm by remember { mutableStateOf(false) }
   var showDatePicker by remember { mutableStateOf(false) }
@@ -179,7 +189,7 @@ fun RakeScheduleTabContent(
       .filter { it.assignedRoadCount > 0 || it.remarks.isNotBlank() }
       .mapNotNull { rec ->
         val iso = RakeScheduleEngine.normalizeIsoDate(rec.date.ifBlank { rec.id })
-        if (iso.isBlank()) null else iso to rec.assignedRoadCount
+        if (iso.isBlank()) null else iso to rec.roadCountSummary
       }
       .distinctBy { it.first }
       .sortedByDescending { it.first }
@@ -199,6 +209,7 @@ fun RakeScheduleTabContent(
   LaunchedEffect(activeDocId, savedRecord?.updatedAt?.seconds, savedRoadsMap, savedRecord?.remarks) {
     draftRoads = savedRoadsMap
     draftRemarks = savedRecord?.remarks.orEmpty()
+    pendingExtensionParent = savedRoadsMap[MaintenanceRoad.ROAD_4]?.extensionOfRoad ?: MaintenanceRoad.ROAD_1
   }
 
   val hasUnsavedChanges = remember(draftRoads, draftRemarks, savedRoadsMap, savedRecord) {
@@ -211,12 +222,19 @@ fun RakeScheduleTabContent(
         d?.itemSchedules != s?.itemSchedules ||
         d?.startEnd?.trim().orEmpty() != s?.startEnd?.trim().orEmpty() ||
         d?.finishEnd?.trim().orEmpty() != s?.finishEnd?.trim().orEmpty() ||
-        d?.remarks?.trim().orEmpty() != s?.remarks?.trim().orEmpty()
+        d?.remarks?.trim().orEmpty() != s?.remarks?.trim().orEmpty() ||
+        d?.extensionOf?.trim().orEmpty() != s?.extensionOf?.trim().orEmpty()
     }
   }
 
   val occupiedRoadsCount = remember(draftRoads) {
     MaintenanceRoad.entries.count { draftRoads[it]?.rakeId?.isNotBlank() == true }
+  }
+  val occupiedPrimaryRoadsCount = remember(draftRoads) {
+    MaintenanceRoad.primaryRoads.count { draftRoads[it]?.rakeId?.isNotBlank() == true }
+  }
+  val assignedExtensionEntry = remember(draftRoads) {
+    draftRoads[MaintenanceRoad.ROAD_4]?.takeIf { it.rakeId.isNotBlank() }
   }
   val totalCoachesOnRoads = remember(draftRoads, rakesById) {
     MaintenanceRoad.entries.sumOf { road ->
@@ -399,12 +417,12 @@ fun RakeScheduleTabContent(
                   .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
               ) {
-                savedScheduleDates.take(15).forEach { (iso, roadCount) ->
+                savedScheduleDates.take(15).forEach { (iso, roadSummary) ->
                   val parsedDate = runCatching { LocalDate.parse(iso) }.getOrNull()
                   val label = if (parsedDate != null) {
-                    "${parsedDate.format(RakeSchedChipDateFormatter)} ($roadCount/3)"
+                    "${parsedDate.format(RakeSchedChipDateFormatter)} ($roadSummary)"
                   } else {
-                    "$iso ($roadCount/3)"
+                    "$iso ($roadSummary)"
                   }
                   FilterChip(
                     selected = iso == activeDocId,
@@ -426,7 +444,11 @@ fun RakeScheduleTabContent(
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             GlassPillBadge(
-              text = "$occupiedRoadsCount / 3 ROADS",
+              text = if (assignedExtensionEntry != null) {
+                "$occupiedPrimaryRoadsCount/3 + ${assignedExtensionEntry.displayShortLabel(MaintenanceRoad.ROAD_4).uppercase()}"
+              } else {
+                "$occupiedPrimaryRoadsCount / 3 ROADS"
+              },
               tintColor = RailwayCobaltContainer.copy(alpha = 0.78f),
               textColor = RailwayCobaltOnContainer,
               borderColor = RailwayCobalt
@@ -443,7 +465,14 @@ fun RakeScheduleTabContent(
               textColor = SignalEmeraldOnContainer,
               borderColor = SignalEmerald
             )
-            if (!canEdit) {
+            if (isPastDateLockedForUser) {
+              GlassPillBadge(
+                text = stringResource(R.string.past_date_locked_badge).uppercase(),
+                tintColor = SignalCrimsonContainer.copy(alpha = 0.90f),
+                textColor = SignalCrimsonOnContainer,
+                borderColor = SignalCrimson
+              )
+            } else if (!effectiveCanEdit) {
               GlassPillBadge(
                 text = stringResource(R.string.rake_read_only_badge).uppercase(),
                 tintColor = SafetyAmberContainer.copy(alpha = 0.85f),
@@ -467,13 +496,49 @@ fun RakeScheduleTabContent(
             }
           }
 
+          if (isPastDateLockedForUser) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = SignalCrimsonContainer.copy(alpha = 0.55f),
+              border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.35f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rake_schedule_past_date_locked_notice")
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Lock,
+                  contentDescription = null,
+                  tint = SignalCrimson,
+                  modifier = Modifier.size(18.dp)
+                )
+                Text(
+                  text = stringResource(
+                    R.string.rake_schedule_past_date_locked_notice,
+                    activeDate.format(RakeSchedDateFormatter)
+                  ),
+                  style = MaterialTheme.typography.bodySmall,
+                  fontWeight = FontWeight.Medium,
+                  color = SignalCrimsonOnContainer,
+                  modifier = Modifier.weight(1f)
+                )
+              }
+            }
+          }
+
           // Action Row
           FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            if (canEdit) {
+            if (effectiveCanEdit) {
               Button(
                 onClick = { onSaveSchedule(activeDate, draftRoads, draftRemarks) },
                 enabled = !isBusy,
@@ -493,7 +558,7 @@ fun RakeScheduleTabContent(
                   fontWeight = FontWeight.Bold
                 )
               }
-            } else if (canChangeRoadNumbers && hasUnsavedChanges) {
+            } else if (effectiveCanChangeRoadNumbers && hasUnsavedChanges) {
               Button(
                 onClick = {
                   onReassignScheduleRoads?.invoke(activeDate, draftRoads, draftRemarks)
@@ -518,7 +583,7 @@ fun RakeScheduleTabContent(
               }
             }
 
-            if (canChangeRoadNumbers && occupiedRoadsCount > 0) {
+            if (effectiveCanChangeRoadNumbers && occupiedRoadsCount > 0) {
               OutlinedButton(
                 onClick = { showChangeRoadsDialog = true },
                 enabled = !isBusy,
@@ -558,7 +623,7 @@ fun RakeScheduleTabContent(
               Text(stringResource(R.string.rake_schedule_share_button))
             }
 
-            if (canEdit && (draftRoads.isNotEmpty() || draftRemarks.isNotBlank())) {
+            if (effectiveCanEdit && (draftRoads.isNotEmpty() || draftRemarks.isNotBlank())) {
               OutlinedButton(
                 onClick = { showClearConfirm = true },
                 enabled = !isBusy,
@@ -595,19 +660,36 @@ fun RakeScheduleTabContent(
       }
     }
 
-    // Three Road Cards (Road 1, Road 2, Road 3 — Complete Rakes on 12-Coach Standard Shed Pits)
+    // Four Road Cards (Road 1, Road 2, Road 3, plus optional Road Extension of Road 1/2/3)
     MaintenanceRoad.entries.forEach { road ->
       item(key = "maintenance_road_${road.name}") {
         val entry = draftRoads[road]
         val liveRake = entry?.rakeId?.trim()?.let { rakesById[it] }
+        val activeExtensionParent = if (road.isExtension) {
+          entry?.extensionOfRoad ?: pendingExtensionParent
+        } else {
+          null
+        }
         MaintenanceRoadCard(
           road = road,
           entry = entry,
           liveRake = liveRake,
           allDraftRoads = draftRoads,
-          canEdit = canEdit,
-          canChangeRoadNumbers = canChangeRoadNumbers,
+          extensionParent = activeExtensionParent,
+          canEdit = effectiveCanEdit,
+          canChangeRoadNumbers = effectiveCanChangeRoadNumbers,
           isBusy = isBusy,
+          onSelectExtensionParent = { chosenParent ->
+            pendingExtensionParent = chosenParent
+            val current = draftRoads[road]
+            if (current != null && current.rakeId.isNotBlank()) {
+              val updated = draftRoads + (road to current.copy(extensionOf = chosenParent.name))
+              draftRoads = updated
+              if (!effectiveCanEdit && effectiveCanChangeRoadNumbers) {
+                onReassignScheduleRoads?.invoke(activeDate, updated, draftRemarks)
+              }
+            }
+          },
           onOpenRakePicker = { pickingRoad = road },
           onClearRoad = {
             draftRoads = draftRoads - road
@@ -615,14 +697,19 @@ fun RakeScheduleTabContent(
           onMoveOrSwapRoad = { targetRoad ->
             val updated = RakeScheduleEngine.moveOrSwapRoad(draftRoads, road, targetRoad)
             draftRoads = updated
-            if (!canEdit) {
+            updated[MaintenanceRoad.ROAD_4]?.takeIf { it.rakeId.isNotBlank() }?.let { ext ->
+              pendingExtensionParent = ext.extensionOfRoad
+            }
+            if (!effectiveCanEdit) {
               onReassignScheduleRoads?.invoke(activeDate, updated, draftRemarks)
             } else {
-              val swapped = draftRoads[road]?.rakeId?.isNotBlank() == true
+              val swapped = updated[road]?.rakeId?.isNotBlank() == true
+              val fromLabel = entry?.displayLabel(road) ?: road.label
+              val toLabel = updated[targetRoad]?.displayLabel(targetRoad) ?: targetRoad.label
               val msg = if (swapped) {
-                "Swapped ${road.label} ↔ ${targetRoad.label}. Tap Save Schedule to publish."
+                "Swapped $fromLabel ↔ $toLabel. Tap Save Schedule to publish."
               } else {
-                "Moved rake to ${targetRoad.label}. Tap Save Schedule to publish."
+                "Moved rake to $toLabel. Tap Save Schedule to publish."
               }
               onNotifyMessage(msg)
             }
@@ -680,7 +767,7 @@ fun RakeScheduleTabContent(
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold
           )
-          if (canEdit) {
+          if (effectiveCanEdit) {
             OutlinedTextField(
               value = draftRemarks,
               onValueChange = { draftRemarks = it.take(300) },
@@ -730,9 +817,16 @@ fun RakeScheduleTabContent(
     val availableRakes = remember(road, rakes, draftRoads) {
       RakeScheduleEngine.availableRakesForRoad(road, rakes, draftRoads)
     }
-    val currentlySelectedId = draftRoads[road]?.rakeId?.trim().orEmpty()
+    val existingRoadEntry = draftRoads[road]
+    val currentlySelectedId = existingRoadEntry?.rakeId?.trim().orEmpty()
+    val pickerRoadLabel = if (road.isExtension) {
+      "${(existingRoadEntry?.extensionOfRoad ?: pendingExtensionParent).label} Ext"
+    } else {
+      road.label
+    }
     RoadRakePickerDialog(
       road = road,
+      roadDisplayLabel = pickerRoadLabel,
       availableRakes = availableRakes,
       rakeSchedules = rakeSchedules,
       selectedRakeId = currentlySelectedId,
@@ -758,13 +852,19 @@ fun RakeScheduleTabContent(
         } else {
           chosenRake.finishEnd
         }
+        val preservedExtensionOf = if (road.isExtension) {
+          existingEntry?.extensionOf?.takeIf { it.isNotBlank() } ?: pendingExtensionParent.name
+        } else {
+          ""
+        }
         val newEntry = RakeScheduleEngine.createEntryForRake(
           road = road,
           rake = chosenRake,
           existingSchedules = preservedSchedules,
           remarks = preservedRemarks,
           startEnd = preservedStartEnd,
-          finishEnd = preservedFinishEnd
+          finishEnd = preservedFinishEnd,
+          extensionOf = preservedExtensionOf
         )
         draftRoads = draftRoads + (road to newEntry)
         pickingRoad = null
@@ -789,7 +889,7 @@ fun RakeScheduleTabContent(
       },
       text = {
         Text(
-          text = "This clears Road 1, Road 2, and Road 3 selections from your current draft. Tap Save Schedule afterwards to update the shared depot board.",
+          text = "This clears all scheduled roads (including any road extension) from your current draft. Tap Save Schedule afterwards to update the shared depot board.",
           style = MaterialTheme.typography.bodyMedium
         )
       },
@@ -850,7 +950,7 @@ fun RakeScheduleTabContent(
     }
   }
 
-  if (showChangeRoadsDialog && canChangeRoadNumbers && occupiedRoadsCount > 0) {
+  if (showChangeRoadsDialog && effectiveCanChangeRoadNumbers && occupiedRoadsCount > 0) {
     ChangeScheduleRoadsDialog(
       date = activeDate,
       initialRoads = draftRoads,
@@ -872,7 +972,7 @@ fun RakeScheduleTabContent(
       draftRoads = draftRoads,
       rakes = rakes,
       draftRemarks = draftRemarks,
-      canEdit = canEdit,
+      canEdit = effectiveCanEdit,
       onUpdateRoadDirection = { road, newStart, newFinish ->
         val current = draftRoads[road] ?: return@RakeScheduleShareDialog
         draftRoads = draftRoads + (
@@ -895,9 +995,11 @@ private fun MaintenanceRoadCard(
   entry: RoadScheduleEntry?,
   liveRake: RakeFormation?,
   allDraftRoads: Map<MaintenanceRoad, RoadScheduleEntry>,
+  extensionParent: MaintenanceRoad?,
   canEdit: Boolean,
   canChangeRoadNumbers: Boolean,
   isBusy: Boolean,
+  onSelectExtensionParent: (MaintenanceRoad) -> Unit,
   onOpenRakePicker: () -> Unit,
   onClearRoad: () -> Unit,
   onMoveOrSwapRoad: (MaintenanceRoad) -> Unit,
@@ -910,10 +1012,14 @@ private fun MaintenanceRoadCard(
     MaintenanceRoad.ROAD_1 -> Triple(RailwayCobalt, RailwayCobaltContainer.copy(alpha = 0.78f), RailwayCobaltOnContainer)
     MaintenanceRoad.ROAD_2 -> Triple(DepotTeal, DepotTealContainer.copy(alpha = 0.78f), DepotTealOnContainer)
     MaintenanceRoad.ROAD_3 -> Triple(SignalEmerald, SignalEmeraldContainer.copy(alpha = 0.82f), SignalEmeraldOnContainer)
+    MaintenanceRoad.ROAD_4 -> Triple(SignalIndigo, SignalIndigoContainer.copy(alpha = 0.80f), SignalIndigoOnContainer)
   }
 
   val assignedEntry = entry?.takeIf { it.rakeId.isNotBlank() }
   val isAssigned = assignedEntry != null
+  val resolvedExtensionParent = extensionParent ?: assignedEntry?.extensionOfRoad ?: MaintenanceRoad.ROAD_1
+  val effectiveRoadLabel = if (road.isExtension) "${resolvedExtensionParent.label} Ext" else road.label
+  val effectiveRoadShortLabel = if (road.isExtension) "${resolvedExtensionParent.shortLabel} Ext" else road.shortLabel
   val displayRakeName = liveRake?.rakeName?.takeIf { it.isNotBlank() } ?: assignedEntry?.rakeName.orEmpty()
   val category = liveRake?.categoryEnum ?: assignedEntry?.categoryEnum ?: RakeCategory.EMU_3PHASE_12CAR
   val granularity = RakeScheduleEngine.granularityFor(category)
@@ -967,7 +1073,7 @@ private fun MaintenanceRoadCard(
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           GlassPillBadge(
-            text = road.label.uppercase(),
+            text = effectiveRoadLabel.uppercase(),
             tintColor = roadTint,
             textColor = roadInk,
             borderColor = roadAccent
@@ -1004,6 +1110,74 @@ private fun MaintenanceRoadCard(
           .clip(RoundedCornerShape(999.dp))
       )
 
+      if (road.isExtension) {
+        val canSwitchExtensionParent = (canEdit || canChangeRoadNumbers) && !isBusy
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = roadTint.copy(alpha = 0.30f),
+          border = BorderStroke(1.dp, roadAccent.copy(alpha = 0.38f)),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              Text(
+                text = stringResource(R.string.rake_schedule_extension_of_label),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = roadInk
+              )
+              MaintenanceRoad.primaryRoads.forEach { parent ->
+                val selected = resolvedExtensionParent == parent
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = if (selected) roadAccent else GlassSurfaceBright,
+                  border = BorderStroke(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) roadAccent else roadAccent.copy(alpha = 0.45f)
+                  ),
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = canSwitchExtensionParent) {
+                      onSelectExtensionParent(parent)
+                    }
+                    .testTag("rake_schedule_ext_parent_${parent.name.lowercase()}")
+                ) {
+                  Box(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    Text(
+                      text = "${parent.shortLabel} Ext",
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.ExtraBold,
+                      color = if (selected) Color.White else roadInk,
+                      maxLines = 1,
+                      softWrap = false
+                    )
+                  }
+                }
+              }
+            }
+            Text(
+              text = stringResource(R.string.rake_schedule_extension_hint, effectiveRoadShortLabel),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+      }
+
       // Rake Picker Dropdown Field
       Surface(
         shape = RoundedCornerShape(14.dp),
@@ -1033,7 +1207,7 @@ private fun MaintenanceRoadCard(
           )
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = if (isAssigned) displayRakeName else stringResource(R.string.rake_schedule_select_rake_placeholder, road.label),
+              text = if (isAssigned) displayRakeName else stringResource(R.string.rake_schedule_select_rake_placeholder, effectiveRoadLabel),
               style = MaterialTheme.typography.titleSmall,
               fontWeight = if (isAssigned) FontWeight.Bold else FontWeight.Medium,
               color = if (isAssigned) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1067,7 +1241,7 @@ private fun MaintenanceRoadCard(
               ) {
                 Icon(
                   imageVector = Icons.Default.Clear,
-                  contentDescription = stringResource(R.string.rake_schedule_clear_road_cd, road.label),
+                  contentDescription = stringResource(R.string.rake_schedule_clear_road_cd, effectiveRoadLabel),
                   tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
               }
@@ -1083,54 +1257,69 @@ private fun MaintenanceRoadCard(
       }
 
       if (isAssigned && canChangeRoadNumbers) {
-        Row(
+        Column(
           modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
+          verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-          Icon(
-            imageVector = Icons.Default.SwapHoriz,
-            contentDescription = null,
-            tint = DepotTeal,
-            modifier = Modifier.size(16.dp)
-          )
-          Text(
-            text = stringResource(R.string.rake_schedule_move_road_label),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-          )
-          MaintenanceRoad.entries.forEach { targetRoad ->
-            val isCurrent = targetRoad == road
-            val isTargetOccupied = allDraftRoads[targetRoad]?.rakeId?.isNotBlank() == true
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = if (isCurrent) roadAccent else GlassSurfaceSoft,
-              border = BorderStroke(
-                width = if (isCurrent) 1.5.dp else 1.dp,
-                color = if (isCurrent) roadAccent else DepotTeal.copy(alpha = 0.50f)
-              ),
-              modifier = Modifier
-                .heightIn(min = 40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(enabled = !isCurrent && !isBusy) { onMoveOrSwapRoad(targetRoad) }
-                .testTag("rake_schedule_quick_move_${road.name.lowercase()}_to_${targetRoad.name.lowercase()}")
-            ) {
-              Box(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Default.SwapHoriz,
+              contentDescription = null,
+              tint = DepotTeal,
+              modifier = Modifier.size(16.dp)
+            )
+            Text(
+              text = stringResource(R.string.rake_schedule_move_road_label),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            MaintenanceRoad.entries.forEach { targetRoad ->
+              val isCurrent = targetRoad == road
+              val targetEntry = allDraftRoads[targetRoad]?.takeIf { it.rakeId.isNotBlank() }
+              val isTargetOccupied = targetEntry != null
+              val targetShort = if (targetRoad.isExtension) {
+                targetEntry?.displayShortLabel(targetRoad) ?: effectiveRoadShortLabel.takeIf { road.isExtension } ?: "Ext"
+              } else {
+                targetRoad.shortLabel
+              }
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isCurrent) roadAccent else GlassSurfaceSoft,
+                border = BorderStroke(
+                  width = if (isCurrent) 1.5.dp else 1.dp,
+                  color = if (isCurrent) roadAccent else DepotTeal.copy(alpha = 0.50f)
+                ),
+                modifier = Modifier
+                  .heightIn(min = 40.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .clickable(enabled = !isCurrent && !isBusy) { onMoveOrSwapRoad(targetRoad) }
+                  .testTag("rake_schedule_quick_move_${road.name.lowercase()}_to_${targetRoad.name.lowercase()}")
               ) {
-                Text(
-                  text = when {
-                    isCurrent -> targetRoad.shortLabel
-                    isTargetOccupied -> "⇄ ${targetRoad.shortLabel}"
-                    else -> "→ ${targetRoad.shortLabel}"
-                  },
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = if (isCurrent) Color.White else DepotTealOnContainer
-                )
+                Box(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  contentAlignment = Alignment.Center
+                ) {
+                  Text(
+                    text = when {
+                      isCurrent -> targetShort
+                      isTargetOccupied -> "⇄ $targetShort"
+                      else -> "→ $targetShort"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isCurrent) Color.White else DepotTealOnContainer
+                  )
+                }
               }
             }
           }
@@ -1512,6 +1701,7 @@ private fun QuickApplyScheduleChip(
 @Composable
 private fun RoadRakePickerDialog(
   road: MaintenanceRoad,
+  roadDisplayLabel: String,
   availableRakes: List<RakeFormation>,
   rakeSchedules: List<DailyRakeScheduleRecord>,
   selectedRakeId: String,
@@ -1558,7 +1748,7 @@ private fun RoadRakePickerDialog(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Select Rake for ${road.label}",
+              text = "Select Rake for $roadDisplayLabel",
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold
             )

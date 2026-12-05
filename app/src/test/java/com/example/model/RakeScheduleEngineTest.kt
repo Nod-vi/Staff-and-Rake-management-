@@ -356,6 +356,30 @@ class RakeScheduleEngineTest {
     assertFalse(RakeScheduleEngine.canChangeScheduleRoads(UserRole.STOREMATE))
     assertFalse(RakeScheduleEngine.canChangeScheduleRoads(UserRole.TECHNICIAN))
 
+    val today = LocalDate.of(2026, 12, 4)
+    val yesterday = today.minusDays(1)
+    val tomorrow = today.plusDays(1)
+
+    // Current & future dates follow RAKES edit/full control and road reassignment role rules; past dates lock ALL non-Admins
+    UserRole.entries.forEach { role ->
+      val access = RoleAccessPolicy.resolve(role)
+      if (role == UserRole.ADMIN) {
+        assertFalse(RakeScheduleEngine.isPastDateLocked(yesterday, role, today = today))
+        assertTrue(RakeScheduleEngine.canEditScheduleForDate(yesterday, access, today = today))
+        assertTrue(RakeScheduleEngine.canChangeScheduleRoadsForDate(yesterday, role, today = today))
+      } else {
+        assertTrue("$role should be locked on past schedule", RakeScheduleEngine.isPastDateLocked(yesterday, role, today = today))
+        assertFalse("$role cannot edit past schedule", RakeScheduleEngine.canEditScheduleForDate(yesterday, access, today = today))
+        assertFalse("$role cannot change roads on past schedule", RakeScheduleEngine.canChangeScheduleRoadsForDate(yesterday, role, today = today))
+      }
+    }
+    assertTrue(RakeScheduleEngine.canEditScheduleForDate(today, RoleAccessPolicy.resolve(UserRole.SUPERVISOR), today = today))
+    assertTrue(RakeScheduleEngine.canEditScheduleForDate(tomorrow, RoleAccessPolicy.resolve(UserRole.SHIFT_INCHARGE), today = today))
+    assertFalse(RakeScheduleEngine.canEditScheduleForDate(today, RoleAccessPolicy.resolve(UserRole.TECHNICIAN), today = today))
+    assertTrue(RakeScheduleEngine.canChangeScheduleRoadsForDate(today, UserRole.SHIFT_INCHARGE, today = today))
+    assertTrue(RakeScheduleEngine.canChangeScheduleRoadsForDate(tomorrow, UserRole.SSE, today = today))
+    assertFalse(RakeScheduleEngine.canChangeScheduleRoadsForDate(today, UserRole.SUPERVISOR, today = today))
+
     val emu3p = DefaultRakeFormations.all.first { it.categoryEnum == RakeCategory.EMU_3PHASE_12CAR }
     val convEmu = DefaultRakeFormations.all.first { it.categoryEnum == RakeCategory.EMU_CONV_9CAR }
 
@@ -601,5 +625,84 @@ class RakeScheduleEngineTest {
     assertEquals("2025-11-30", batchResult[vbRake.id]?.lastSs1Date)
     assertEquals("2026-11-20", batchResult[blankIdRake.rakeName]?.lastIcDate)
   }
+
+  @Test
+  fun extensionRoad_ordersUnderParentRoad_neverDisplaysRoad4_andDeduplicatesAcross4Roads() {
+    val r1 = RakeFormation(
+      id = "r1",
+      rakeName = "188396-188397",
+      category = RakeCategory.EMU_3PHASE_12CAR.name,
+      coaches = RakeFormationEngine.buildTemplateCoaches(RakeCategory.EMU_3PHASE_12CAR, 12)
+    )
+    val r2 = RakeFormation(
+      id = "r2",
+      rakeName = "109049B-109050B",
+      category = RakeCategory.EMU_CONV_9CAR.name,
+      coaches = RakeFormationEngine.buildTemplateCoaches(RakeCategory.EMU_CONV_9CAR, 9)
+    )
+    val r3 = RakeFormation(
+      id = "r3",
+      rakeName = "218091-218092",
+      category = RakeCategory.MEMU_3PHASE_12CAR.name,
+      coaches = RakeFormationEngine.buildTemplateCoaches(RakeCategory.MEMU_3PHASE_12CAR, 12)
+    )
+    val r4 = RakeFormation(
+      id = "r4",
+      rakeName = "218095-218096",
+      category = RakeCategory.MEMU_3PHASE_12CAR.name,
+      coaches = RakeFormationEngine.buildTemplateCoaches(RakeCategory.MEMU_3PHASE_12CAR, 12)
+    )
+    val allRakes = listOf(r1, r2, r3, r4)
+
+    val rawRoads = mapOf(
+      MaintenanceRoad.ROAD_1 to RakeScheduleEngine.createEntryForRake(
+        road = MaintenanceRoad.ROAD_1,
+        rake = r1,
+        existingSchedules = mapOf("U_1" to "IA")
+      ),
+      MaintenanceRoad.ROAD_2 to RakeScheduleEngine.createEntryForRake(
+        road = MaintenanceRoad.ROAD_2,
+        rake = r2,
+        existingSchedules = mapOf("C_1" to "IC")
+      ),
+      MaintenanceRoad.ROAD_3 to RakeScheduleEngine.createEntryForRake(
+        road = MaintenanceRoad.ROAD_3,
+        rake = r3,
+        existingSchedules = mapOf("U_1" to "TRIP")
+      ),
+      MaintenanceRoad.ROAD_4 to RakeScheduleEngine.createEntryForRake(
+        road = MaintenanceRoad.ROAD_4,
+        rake = r4,
+        existingSchedules = mapOf("U_1" to "APOH"),
+        extensionOf = MaintenanceRoad.ROAD_2.name
+      )
+    )
+
+    val cleaned = RakeScheduleEngine.sanitizeAndDeduplicate(rawRoads, allRakes)
+    assertEquals(setOf("ROAD_1", "ROAD_2", "ROAD_3", "ROAD_4"), cleaned.keys)
+    assertEquals("", cleaned["ROAD_1"]?.extensionOf)
+    assertEquals("ROAD_2", cleaned["ROAD_4"]?.extensionOf)
+    assertEquals("Road 2 Ext", cleaned["ROAD_4"]?.displayLabel(MaintenanceRoad.ROAD_4))
+    assertEquals("R2 Ext", cleaned["ROAD_4"]?.displayShortLabel(MaintenanceRoad.ROAD_4))
+
+    val ordered = MaintenanceRoad.orderedForDisplay(rawRoads)
+    assertEquals(
+      listOf(MaintenanceRoad.ROAD_1, MaintenanceRoad.ROAD_2, MaintenanceRoad.ROAD_4, MaintenanceRoad.ROAD_3),
+      ordered
+    )
+
+    val shareText = RakeScheduleEngine.formatShareText(LocalDate.of(2026, 12, 5), rawRoads, allRakes)
+    assertTrue(shareText.contains("R2 Ext /"))
+    assertFalse(shareText.contains("Road 4"))
+    assertFalse(shareText.contains("R4"))
+
+    // Moving ROAD_4 -> ROAD_1 clears extensionOf on ROAD_1 and sets extensionOf on swapped ROAD_4
+    val swapped = RakeScheduleEngine.moveOrSwapRoad(rawRoads, MaintenanceRoad.ROAD_4, MaintenanceRoad.ROAD_1)
+    assertEquals(r4.id, swapped[MaintenanceRoad.ROAD_1]?.rakeId)
+    assertEquals("", swapped[MaintenanceRoad.ROAD_1]?.extensionOf)
+    assertEquals(r1.id, swapped[MaintenanceRoad.ROAD_4]?.rakeId)
+    assertEquals("ROAD_2", swapped[MaintenanceRoad.ROAD_4]?.extensionOf)
+  }
 }
+
 

@@ -117,7 +117,7 @@ object RakeScheduleExporter {
     unitPitNotes: Map<String, String> = emptyMap()
   ): RakeScheduleSheetData {
     val rakesById = allRakes.associateBy { it.id.trim() }
-    val sections = MaintenanceRoad.entries.mapNotNull { road ->
+    val sections = MaintenanceRoad.orderedForDisplay(roads).mapNotNull { road ->
       val entry = roads[road] ?: return@mapNotNull null
       if (entry.rakeId.isBlank()) return@mapNotNull null
 

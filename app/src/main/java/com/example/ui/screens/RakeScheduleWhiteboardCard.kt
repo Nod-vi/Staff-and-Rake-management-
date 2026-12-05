@@ -392,12 +392,12 @@ internal fun TodayScheduleWhiteboardCard(
   modifier: Modifier = Modifier
 ) {
   val assignedRoads = remember(roads) {
-    MaintenanceRoad.entries.filter { road ->
+    MaintenanceRoad.orderedForDisplay(roads).filter { road ->
       roads[road]?.rakeId?.isNotBlank() == true
     }
   }
   val openRoads = remember(roads) {
-    MaintenanceRoad.entries.filter { road ->
+    MaintenanceRoad.primaryRoads.filter { road ->
       roads[road]?.rakeId.isNullOrBlank()
     }
   }
@@ -475,6 +475,8 @@ internal fun TodayScheduleWhiteboardCard(
 
         val isInteractive = onClickScheduledRake != null
 
+        val roadDisplayShort = entry.displayShortLabel(road)
+
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = if (isInteractive) {
@@ -506,7 +508,8 @@ internal fun TodayScheduleWhiteboardCard(
                         road = road,
                         rakeId = entry.rakeId.trim(),
                         rakeName = rakeName,
-                        categoryShortLabel = roadBoardTag
+                        categoryShortLabel = roadBoardTag,
+                        roadDisplayShortLabel = roadDisplayShort
                       )
                     )
                   }
@@ -534,7 +537,7 @@ internal fun TodayScheduleWhiteboardCard(
                 border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.55f))
               ) {
                 Text(
-                  text = "${road.shortLabel} / $roadBoardTag →",
+                  text = "$roadDisplayShort / $roadBoardTag →",
                   style = MaterialTheme.typography.labelMedium,
                   fontWeight = FontWeight.ExtraBold,
                   color = SignalCrimsonOnContainer,

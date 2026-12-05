@@ -2074,7 +2074,12 @@ class LocalRosterRepository(
                 itemLabels = itemLabels,
                 remarks = rObj.optString("remarks", ""),
                 startEnd = rObj.optString("startEnd", ""),
-                finishEnd = rObj.optString("finishEnd", "")
+                finishEnd = rObj.optString("finishEnd", ""),
+                extensionOf = if (road.isExtension) {
+                  MaintenanceRoad.normalizeExtensionTarget(rObj.optString("extensionOf", "")).name
+                } else {
+                  ""
+                }
               )
             }
           }
@@ -2634,6 +2639,9 @@ class LocalRosterRepository(
               put("remarks", entry.remarks)
               put("startEnd", entry.startEnd)
               put("finishEnd", entry.finishEnd)
+              if (entry.extensionOf.isNotBlank()) {
+                put("extensionOf", entry.extensionOf)
+              }
             }
           )
         }

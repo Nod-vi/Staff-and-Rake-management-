@@ -426,12 +426,12 @@
     },
     "DailyRakeScheduleRecord": {
       "title": "DailyRakeScheduleRecord",
-      "description": "Daily depot maintenance road schedule for Road 1, Road 2, and Road 3 (12-coach shed pit standard; full complete rake support up to 24 coaches) with basic-unit-wise schedules for 3-phase EMU/MEMU/BHEL/Vande Bharat and coach-wise schedules for Conventional EMU",
+      "description": "Daily depot maintenance road schedule for Road 1, Road 2, Road 3, and an optional 4th extension road (ROAD_4 with extensionOf pointing to ROAD_1, ROAD_2, or ROAD_3) with basic-unit-wise schedules for 3-phase EMU/MEMU/BHEL/Vande Bharat and coach-wise schedules for Conventional EMU",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Depot workspace ID (ppio_main)" },
         "date": { "type": "string", "description": "ISO local date YYYY-MM-DD matching document ID" },
-        "roads": { "type": "object", "description": "Map of ROAD_1, ROAD_2, ROAD_3 to road maintenance schedule entries (1..24 coaches, optional startEnd/finishEnd directions like SC/KZJ)" },
+        "roads": { "type": "object", "description": "Map of ROAD_1, ROAD_2, ROAD_3, and optional ROAD_4 (extension of ROAD_1/ROAD_2/ROAD_3 via extensionOf) to road maintenance schedule entries (1..24 coaches, optional startEnd/finishEnd directions like SC/KZJ)" },
         "remarks": { "type": "string", "description": "Optional overall maintenance day remarks" },
         "updatedByUid": { "type": "string", "description": "UID of last editor" },
         "updatedByName": { "type": "string", "description": "Display name of last editor" },

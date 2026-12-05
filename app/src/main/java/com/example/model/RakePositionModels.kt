@@ -289,6 +289,16 @@ object RakePositionEngine {
   }
 
   /**
+   * Past dates (before [today]) are strictly locked so no user other than Admin
+   * can edit, clear, or delete saved Rake Position data.
+   */
+  fun isPastDateLocked(
+    date: LocalDate,
+    role: UserRole,
+    today: LocalDate = LocalDate.now()
+  ): Boolean = date.isBefore(today) && role != UserRole.ADMIN
+
+  /**
    * Evaluates whether the current user can create or update the Rake Position for [date] and [session].
    */
   fun canEditRakePosition(
@@ -296,10 +306,13 @@ object RakePositionEngine {
     session: RakePositionSession,
     roleAccess: ResolvedRoleAccess,
     linkedStaffId: String,
-    assignments: List<ShiftSlotAssignment>
-  ): Boolean =
-    hasFullRakePositionAccess(roleAccess) ||
+    assignments: List<ShiftSlotAssignment>,
+    today: LocalDate = LocalDate.now()
+  ): Boolean {
+    if (isPastDateLocked(date, roleAccess.role, today)) return false
+    return hasFullRakePositionAccess(roleAccess) ||
       isAssignedStationStaffForSession(date, session, linkedStaffId, assignments)
+  }
 
   /**
    * EMU links (R1..R12) allow ONLY 3-Phase EMU and Conventional EMU rakes.

@@ -2160,10 +2160,11 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
   const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
   const unauthDepot = testEnv.unauthenticatedContext().firestore().collection("depots").doc(DEPOT_ID);
 
-  const docId = "2026-11-28_MORNING";
+  const activeDate = istDateOffset(0);
+  const docId = `${activeDate}_MORNING`;
   const validPayload = {
     userId: DEPOT_ID,
-    date: "2026-11-28",
+    date: activeDate,
     session: "MORNING",
     positions: {
       R1: "rake_emu3p_1",
@@ -2191,7 +2192,7 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
   // Invalid doc ID, mismatched date/session, or unknown tag key are rejected even for Admin
   await assertFails(adminDepot.collection("rakePositions").doc("bad_id").set(validPayload));
   await assertFails(
-    adminDepot.collection("rakePositions").doc("2026-11-28_EVENING").set(validPayload)
+    adminDepot.collection("rakePositions").doc(`${activeDate}_EVENING`).set(validPayload)
   );
   await assertFails(
     adminDepot.collection("rakePositions").doc(docId).set({
@@ -2252,11 +2253,12 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
   );
 
   // Evening session allows R1-R12 only (even with empty maps and trainNumbers/tmrNumbers); MEMU tags are strictly Morning-only even for Admin
-  const eveningDocId = "2026-11-28_EVENING";
+  const eveningDocId = `${activeDate}_EVENING`;
+  const pastDate = istDateOffset(-1);
   await assertSucceeds(
-    adminDepot.collection("rakePositions").doc("2026-12-03_EVENING").set({
+    adminDepot.collection("rakePositions").doc(`${pastDate}_EVENING`).set({
       userId: DEPOT_ID,
-      date: "2026-12-03",
+      date: pastDate,
       session: "EVENING",
       positions: {},
       positionLabels: {},
@@ -2272,7 +2274,7 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
   await assertSucceeds(
     sseDepot.collection("rakePositions").doc(eveningDocId).set({
       userId: DEPOT_ID,
-      date: "2026-11-28",
+      date: activeDate,
       session: "EVENING",
       positions: { R1: "rake_emu3p_1", R12: "rake_emuconv_1" },
       positionLabels: { R1: "188396-188397", R12: "109049B-61B(4B)-52B" },
@@ -2300,8 +2302,8 @@ test("Rake Position: 06/14 Station staff update Morning only, 14/22 Station staf
   const EVENING_STATION_UID = "station_1422_uid";
   const SHED_0614_UID = "shed_0614_uid";
   const NIGHT_STATION_UID = "station_2206_uid";
-  const targetDate = "2026-11-29";
-  const otherDate = "2026-11-30";
+  const targetDate = istDateOffset(0);
+  const otherDate = istDateOffset(1);
 
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const depot = ctx.firestore().collection("depots").doc(DEPOT_ID);
@@ -2904,7 +2906,8 @@ test("Daily rakeSchedules enforces 3 roads, 12-coach capacity, Basic-Unit vs Coa
   const supDepot = supervisorContext().firestore().collection("depots").doc(DEPOT_ID);
   const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
 
-  const scheduleDate = "2026-11-29";
+  const scheduleDate = istDateOffset(0);
+  const tomorrowScheduleDate = istDateOffset(1);
   const validPayload = {
     userId: DEPOT_ID,
     date: scheduleDate,
@@ -2982,9 +2985,9 @@ test("Daily rakeSchedules enforces 3 roads, 12-coach capacity, Basic-Unit vs Coa
 
   // Allow complete 16-car Vande Bharat rake with Basic-Unit-Wise Weekly/Quarterly schedules
   await assertSucceeds(
-    siDepot.collection("rakeSchedules").doc("2026-11-25").set({
+    siDepot.collection("rakeSchedules").doc(tomorrowScheduleDate).set({
       ...validPayload,
-      date: "2026-11-25",
+      date: tomorrowScheduleDate,
       roads: {
         ROAD_1: {
           road: "ROAD_1",
@@ -3032,29 +3035,59 @@ test("Daily rakeSchedules enforces 3 roads, 12-coach capacity, Basic-Unit vs Coa
     })
   );
 
-  // Reject 4th road key (only ROAD_1, ROAD_2, ROAD_3 allowed)
+  // Reject invalid 5th road key (ROAD_5 is not allowed)
   await assertFails(
     siDepot.collection("rakeSchedules").doc(scheduleDate).set({
       ...validPayload,
       roads: {
         ...validPayload.roads,
-        ROAD_4: { ...validPayload.roads.ROAD_1, road: "ROAD_4" },
+        ROAD_5: { ...validPayload.roads.ROAD_1, road: "ROAD_5" },
       },
     })
   );
 
-  // ShiftIncharge (RAKES FULL_CONTROL) CAN create valid 3-road schedule
-  await assertSucceeds(siDepot.collection("rakeSchedules").doc(scheduleDate).set(validPayload));
+  // Reject invalid extensionOf target (cannot extend ROAD_4)
+  await assertFails(
+    siDepot.collection("rakeSchedules").doc(scheduleDate).set({
+      ...validPayload,
+      roads: {
+        ...validPayload.roads,
+        ROAD_4: {
+          ...validPayload.roads.ROAD_1,
+          road: "ROAD_4",
+          rakeId: "rake_memu_ext",
+          rakeName: "67776 MEMU",
+          extensionOf: "ROAD_4",
+        },
+      },
+    })
+  );
+
+  // ShiftIncharge (RAKES FULL_CONTROL) CAN create valid 4-road schedule with ROAD_4 extending ROAD_2
+  const valid4RoadPayload = {
+    ...validPayload,
+    roads: {
+      ...validPayload.roads,
+      ROAD_4: {
+        ...validPayload.roads.ROAD_1,
+        road: "ROAD_4",
+        rakeId: "rake_memu_ext",
+        rakeName: "67776 MEMU",
+        extensionOf: "ROAD_2",
+      },
+    },
+  };
+  await assertSucceeds(siDepot.collection("rakeSchedules").doc(scheduleDate).set(valid4RoadPayload));
 
   // Technician CAN read/list rakeSchedules
   await assertSucceeds(techDepot.collection("rakeSchedules").get());
   await assertSucceeds(techDepot.collection("rakeSchedules").doc(scheduleDate).get());
 
-  // Supervisor CAN update schedule roads, directions (SC/KZJ), and A/POH + Special attention types
+  // Supervisor CAN update full 4-road schedule (including ROAD_4 extensionOf change) within Firestore expression limits
   await assertSucceeds(
     supDepot.collection("rakeSchedules").doc(scheduleDate).update({
       roads: {
-        ...validPayload.roads,
+        ...valid4RoadPayload.roads,
         ROAD_1: {
           ...validPayload.roads.ROAD_1,
           itemSchedules: { U_1: "APOH", U_2: "SPECIAL_ATTENTION", U_3: "IC", U_4: "TRIP" },
@@ -3066,10 +3099,56 @@ test("Daily rakeSchedules enforces 3 roads, 12-coach capacity, Basic-Unit vs Coa
           itemSchedules: { C_1: "IC", C_2: "IA", C_9: "TRIP" },
           startEnd: "SC",
         },
+        ROAD_4: {
+          ...valid4RoadPayload.roads.ROAD_4,
+          extensionOf: "ROAD_3",
+          startEnd: "KZJ",
+          finishEnd: "SC",
+        },
       },
-      remarks: "Updated Road 2 Conv EMU schedule",
+      remarks: "Updated 4-road schedule with Road 3 extension",
       updatedByUid: SUP_UID,
       updatedByName: "VENKATA KRISHNA",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Reject overlapping extension keys (cannot have both ROAD_4 and ROAD_EXT in the same document)
+  await assertFails(
+    siDepot.collection("rakeSchedules").doc(scheduleDate).update({
+      roads: {
+        ROAD_1: validPayload.roads.ROAD_1,
+        ROAD_2: validPayload.roads.ROAD_2,
+        ROAD_4: valid4RoadPayload.roads.ROAD_4,
+        ROAD_EXT: {
+          ...validPayload.roads.ROAD_1,
+          road: "ROAD_EXT",
+          rakeId: "rake_memu_ext_2",
+          rakeName: "67785 MEMU",
+          parentRoad: "ROAD_1",
+        },
+      },
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedByName: "K. SURESH",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // PWA compatibility: ROAD_EXT with parentRoad is also accepted without overlapping ROAD_1..ROAD_3
+  await assertSucceeds(
+    siDepot.collection("rakeSchedules").doc(scheduleDate).update({
+      roads: {
+        ...validPayload.roads,
+        ROAD_EXT: {
+          ...validPayload.roads.ROAD_1,
+          road: "ROAD_EXT",
+          rakeId: "rake_memu_ext",
+          rakeName: "67776 MEMU",
+          parentRoad: "ROAD_1",
+        },
+      },
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedByName: "K. SURESH",
       updatedAt: serverTs(),
     })
   );
@@ -3696,7 +3775,7 @@ test("ShiftIncharge, SSE, and Admin can reassign daily rakeSchedule road numbers
   const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
   const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
 
-  const scheduleDate = "2026-11-30";
+  const scheduleDate = istDateOffset(1);
   const initialRoads = {
     ROAD_1: {
       road: "ROAD_1",
@@ -3892,6 +3971,215 @@ test("Rake Position & Schedule updates mirror Kotlin full updateFields and safel
   // Cleanup
   await assertSucceeds(adminDepot.collection("rakePositions").doc(legacyPosId).delete());
   await assertSucceeds(adminDepot.collection("rakeSchedules").doc(legacySchedId).delete());
+});
+
+test("Past-date Rake Positions and Daily Rake Schedules are locked for ALL non-Admin roles; Admin retains full edit/clear/delete control, while current date allows authorized edits/clears", async () => {
+  await seedSharedDepotBase();
+  const JE_LOCK_UID = "je-past-lock-uid";
+  const SSE_LOCK_UID = "sse-past-lock-uid";
+  const STN_LOCK_UID = "stn-0614-past-lock-uid";
+  const todayDate = istDateOffset(0);
+  const pastDate = istDateOffset(-1);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const depot = ctx.firestore().collection("depots").doc(DEPOT_ID);
+    const seedRole = (uid, email, displayName, role, staffId) =>
+      depot.collection("userRoles").doc(uid).set({
+        uid,
+        email,
+        displayName,
+        role,
+        staffId,
+        updatedByUid: ADMIN_UID,
+        createdAt: serverTs(),
+        updatedAt: serverTs(),
+      });
+    await seedRole(JE_LOCK_UID, "je.lock@rail.in", "JE Officer", "JE", "staff_je_lock");
+    await seedRole(SSE_LOCK_UID, "sse.lock@rail.in", "SSE Officer", "SSE", "staff_sse_lock");
+    await seedRole(STN_LOCK_UID, "stn.lock@rail.in", "Station SC 0614", "TECHNICIAN", "staff_stn_lock");
+
+    // Assign station staff to BOTH pastDate and todayDate Morning 06_14 Station SC slot
+    for (const d of [pastDate, todayDate]) {
+      await depot.collection("assignments").doc(`${d}_SHIFT_06_14_STATION_SC_0`).set({
+        userId: DEPOT_ID,
+        date: d,
+        shiftType: "SHIFT_06_14",
+        dutyArea: "STATION_SC",
+        roleType: "GENERAL_DUTY",
+        slotIndex: 0,
+        staffId: "staff_stn_lock",
+        staffName: "Station SC 0614",
+        isEmergencyOverride: false,
+        overrideReason: "",
+        createdAt: serverTs(),
+        updatedAt: serverTs(),
+      });
+    }
+  });
+
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+  const supDepot = supervisorContext().firestore().collection("depots").doc(DEPOT_ID);
+  const sseDepot = testEnv.authenticatedContext(SSE_LOCK_UID, { email: "sse.lock@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const jeDepot = testEnv.authenticatedContext(JE_LOCK_UID, { email: "je.lock@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const siDepot = shiftInchargeContext().firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+  const stnDepot = testEnv.authenticatedContext(STN_LOCK_UID, { email: "stn.lock@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+
+  const pastPosId = `${pastDate}_MORNING`;
+  const todayPosId = `${todayDate}_MORNING`;
+  const newPastPosId = `${istDateOffset(-2)}_EVENING`;
+
+  const makePosPayload = (date, session, uid, name, positions, labels) => ({
+    userId: DEPOT_ID,
+    date,
+    session,
+    positions,
+    positionLabels: labels,
+    trainNumbers: {},
+    tmrNumbers: {},
+    remarks: `${session} remarks`,
+    updatedByUid: uid,
+    updatedByName: name,
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  });
+
+  const makeSchedPayload = (date, uid, name) => ({
+    userId: DEPOT_ID,
+    date,
+    roads: {
+      ROAD_1: {
+        road: "ROAD_1",
+        rakeId: "rake_emu3p_1",
+        rakeName: "188396-188397",
+        rakeCategory: "EMU_3PHASE_12CAR",
+        coachCount: 12,
+        granularity: "BASIC_UNIT_WISE",
+        itemSchedules: { U_1: "IA", U_2: "TRIP" },
+        itemLabels: { U_1: "Unit 1", U_2: "Unit 2" },
+        remarks: "Pit 1",
+      },
+    },
+    remarks: "Daily schedule",
+    updatedByUid: uid,
+    updatedByName: name,
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  });
+
+  // Seed saved past-date documents as Admin
+  await assertSucceeds(
+    adminDepot.collection("rakePositions").doc(pastPosId).set(
+      makePosPayload(pastDate, "MORNING", ADMIN_UID, "Admin", { R1: "rake_emu3p_1" }, { R1: "188396-188397" })
+    )
+  );
+  await assertSucceeds(
+    adminDepot.collection("rakeSchedules").doc(pastDate).set(
+      makeSchedPayload(pastDate, ADMIN_UID, "Admin")
+    )
+  );
+
+  // Authorized staff CAN create, edit, and clear on CURRENT date (todayDate)
+  await assertSucceeds(
+    stnDepot.collection("rakePositions").doc(todayPosId).set(
+      makePosPayload(todayDate, "MORNING", STN_LOCK_UID, "Station SC 0614", { R1: "rake_emu3p_1" }, { R1: "188396-188397" })
+    )
+  );
+  await assertSucceeds(
+    stnDepot.collection("rakePositions").doc(todayPosId).update({
+      positions: {},
+      positionLabels: {},
+      remarks: "Cleared on current date",
+      updatedByUid: STN_LOCK_UID,
+      updatedByName: "Station SC 0614",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    supDepot.collection("rakeSchedules").doc(todayDate).set(
+      makeSchedPayload(todayDate, SUP_UID, "Supervisor")
+    )
+  );
+  await assertSucceeds(
+    siDepot.collection("rakeSchedules").doc(todayDate).update({
+      roads: {},
+      remarks: "Cleared on current date",
+      updatedByUid: SHIFT_INCHARGE_UID,
+      updatedByName: "Shift Incharge",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // On PAST date: ALL non-Admin roles (Supervisor, SSE, JE, ShiftIncharge, Assigned Station Staff, Technician) are DENIED create, update, clear, road swap, and delete
+  for (const [label, depot, uid] of [
+    ["Supervisor", supDepot, SUP_UID],
+    ["SSE", sseDepot, SSE_LOCK_UID],
+    ["JE", jeDepot, JE_LOCK_UID],
+    ["ShiftIncharge", siDepot, SHIFT_INCHARGE_UID],
+    ["AssignedStation", stnDepot, STN_LOCK_UID],
+    ["Technician", techDepot, TECH_UID],
+  ]) {
+    await assertFails(
+      depot.collection("rakePositions").doc(newPastPosId).set(
+        makePosPayload(istDateOffset(-2), "EVENING", uid, label, { R1: "rake_emu3p_1" }, { R1: "188396-188397" })
+      )
+    );
+    await assertFails(
+      depot.collection("rakePositions").doc(pastPosId).update({
+        positions: {},
+        positionLabels: {},
+        remarks: `${label} attempted clear on past date`,
+        updatedByUid: uid,
+        updatedByName: label,
+        updatedAt: serverTs(),
+      })
+    );
+    await assertFails(depot.collection("rakePositions").doc(pastPosId).delete());
+
+    await assertFails(
+      depot.collection("rakeSchedules").doc(istDateOffset(-2)).set(
+        makeSchedPayload(istDateOffset(-2), uid, label)
+      )
+    );
+    await assertFails(
+      depot.collection("rakeSchedules").doc(pastDate).update({
+        roads: {},
+        remarks: `${label} attempted schedule clear on past date`,
+        updatedByUid: uid,
+        updatedByName: label,
+        updatedAt: serverTs(),
+      })
+    );
+    await assertFails(depot.collection("rakeSchedules").doc(pastDate).delete());
+  }
+
+  // On PAST date: Admin CAN edit, clear, and delete both rakePositions and rakeSchedules
+  await assertSucceeds(
+    adminDepot.collection("rakePositions").doc(pastPosId).update({
+      positions: {},
+      positionLabels: {},
+      remarks: "Cleared by Admin on past date",
+      updatedByUid: ADMIN_UID,
+      updatedByName: "Admin",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    adminDepot.collection("rakeSchedules").doc(pastDate).update({
+      roads: {},
+      remarks: "Cleared by Admin on past date",
+      updatedByUid: ADMIN_UID,
+      updatedByName: "Admin",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(adminDepot.collection("rakePositions").doc(pastPosId).delete());
+  await assertSucceeds(adminDepot.collection("rakeSchedules").doc(pastDate).delete());
+  await assertSucceeds(adminDepot.collection("rakePositions").doc(todayPosId).delete());
+  await assertSucceeds(adminDepot.collection("rakeSchedules").doc(todayDate).delete());
 });
 
 

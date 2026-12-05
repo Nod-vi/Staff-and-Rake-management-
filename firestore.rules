@@ -115,16 +115,76 @@ service cloud.firestore {
       return staffId != '' && exists(sp) && get(sp).data.get('stationDuty', false) == true;
     }
 
-    function hasFullRakePositionAccess() {
+    function canEditRakePosition(dateStr, session) {
       let role = callerRole();
-      return role in ['ADMIN', 'SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE'] ||
-             (role != '' && resolvedRoleMenuLevel(role, 'RAKES') in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']);
+      return role != '' && (
+        role == 'ADMIN' ||
+        (
+          !isPastDepotDate(dateStr) &&
+          (
+            role in ['SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE'] ||
+            resolvedRoleMenuLevel(role, 'RAKES') in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL'] ||
+            isAssignedStationStaffForRakePosition(dateStr, session)
+          )
+        )
+      );
     }
 
-    function canUpdateRakeScheduleDoc() {
+    function canDeleteRakePosition(dateStr) {
       let role = callerRole();
-      return role in ['SHIFT_INCHARGE', 'SSE', 'ADMIN'] ||
-             (role != '' && resolvedRoleMenuLevel(role, 'RAKES') in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']);
+      return role != '' && (
+        role == 'ADMIN' ||
+        (
+          !isPastDepotDate(dateStr) &&
+          (
+            role in ['SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE'] ||
+            resolvedRoleMenuLevel(role, 'RAKES') == 'FULL_CONTROL'
+          )
+        )
+      );
+    }
+
+    function rakesMenuLevel(role) {
+      let ov = settingsMenuOverride(role, 'RAKES');
+      return ov in ['NONE', 'READ_ONLY', 'EDIT_WITH_APPROVAL', 'FULL_CONTROL']
+        ? ov
+        : (role in ['SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE'] ? 'FULL_CONTROL' : 'READ_ONLY');
+    }
+
+    function canCreateRakeScheduleDoc(scheduleDate) {
+      let role = callerRole();
+      return role != '' && (
+        role == 'ADMIN' ||
+        (
+          !isPastDepotDate(scheduleDate) &&
+          rakesMenuLevel(role) in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']
+        )
+      );
+    }
+
+    function canUpdateRakeScheduleDoc(scheduleDate) {
+      let role = callerRole();
+      return role != '' && (
+        role == 'ADMIN' ||
+        (
+          !isPastDepotDate(scheduleDate) &&
+          (
+            role in ['SHIFT_INCHARGE', 'SSE'] ||
+            rakesMenuLevel(role) in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']
+          )
+        )
+      );
+    }
+
+    function canDeleteRakeScheduleDoc(scheduleDate) {
+      let role = callerRole();
+      return role != '' && (
+        role == 'ADMIN' ||
+        (
+          !isPastDepotDate(scheduleDate) &&
+          rakesMenuLevel(role) == 'FULL_CONTROL'
+        )
+      );
     }
 
     function isStaffAssignedToSlot(slotId, staffId) {
@@ -141,11 +201,6 @@ service cloud.firestore {
                isStaffAssignedToSlot(dateStr + '_' + shiftKey + '_STATION_SC_0', staffId) ||
                isStaffAssignedToSlot(dateStr + '_' + shiftKey + '_STATION_SC_1', staffId)
              );
-    }
-
-    function canEditRakePosition(dateStr, session) {
-      return isSignedIn() &&
-             (hasFullRakePositionAccess() || isAssignedStationStaffForRakePosition(dateStr, session));
     }
 
     function canLogOnlineDefects() {
@@ -224,7 +279,13 @@ service cloud.firestore {
     // Indian Railways depot date in IST (UTC+05:30) for back-date & upcoming leave checks
     function serverDateIso() {
       let t = request.time + duration.value(330, 'm');
-      return string(t.year()) + '-' + pad2(t.month()) + '-' + pad2(t.day());
+      let m = t.month();
+      let d = t.day();
+      return string(t.year()) + '-' + (m < 10 ? '0' : '') + string(m) + '-' + (d < 10 ? '0' : '') + string(d);
+    }
+
+    function isPastDepotDate(dateStr) {
+      return dateStr < serverDateIso();
     }
 
     function isOwnLeaveRecord(data) {
@@ -715,42 +776,41 @@ service cloud.firestore {
              (data.status != 'ATTENDED_IN_SHED' || ('attendedScheduleDate' in data && isValidDateString(data.attendedScheduleDate)));
     }
 
-    function isValidRoadScheduleEntry(entry, roadKey) {
-      return entry is map &&
-             entry.keys().hasOnly(['road', 'rakeId', 'rakeName', 'rakeCategory', 'coachCount', 'granularity', 'itemSchedules', 'itemLabels', 'remarks', 'startEnd', 'finishEnd']) &&
-             entry.road == roadKey &&
-             entry.rakeId is string && entry.rakeId.size() >= 1 && entry.rakeId.size() <= 128 &&
-             entry.rakeName is string && entry.rakeName.size() >= 1 && entry.rakeName.size() <= 80 &&
-             entry.rakeCategory in ['EMU_3PHASE_12CAR', 'EMU_CONV_9CAR', 'MEMU_3PHASE_12CAR', 'MEMU_BHEL', 'VANDE_BHARAT', 'SPARE_UNIT'] &&
-             entry.coachCount is int && entry.coachCount >= 1 && entry.coachCount <= 24 &&
-             entry.granularity == (entry.rakeCategory == 'EMU_CONV_9CAR' ? 'COACH_WISE' : 'BASIC_UNIT_WISE') &&
-             entry.itemSchedules is map && entry.itemSchedules.size() <= 24 &&
-             entry.itemLabels is map && entry.itemLabels.size() <= 24 &&
-             entry.remarks is string && entry.remarks.size() <= 200 &&
-             (!('startEnd' in entry) || (entry.startEnd is string && entry.startEnd.size() <= 20)) &&
-             (!('finishEnd' in entry) || (entry.finishEnd is string && entry.finishEnd.size() <= 20));
+    function isValidRoadScheduleEntry(e, k) {
+      return e is map &&
+             e.keys().size() <= 16 &&
+             e.road == k &&
+             e.rakeId is string && e.rakeId != '' &&
+             e.rakeName is string && e.rakeName != '' &&
+             e.coachCount is int && e.coachCount >= 1 && e.coachCount <= 24 &&
+             e.granularity == (e.rakeCategory == 'EMU_CONV_9CAR' ? 'COACH_WISE' : 'BASIC_UNIT_WISE') &&
+             e.itemSchedules is map && e.itemLabels is map && e.remarks is string;
+    }
+
+    function isValidExtRoadEntry(e, k) {
+      return isValidRoadScheduleEntry(e, k) &&
+             (!('extensionOf' in e) || e.extensionOf in ['', 'ROAD_1', 'ROAD_2', 'ROAD_3']) &&
+             (!('parentRoad' in e) || e.parentRoad in ['', 'ROAD_1', 'ROAD_2', 'ROAD_3']);
     }
 
     function isValidDailyRakeSchedule(data, depotId, scheduleDate) {
-      let roads = data.roads;
       return data.userId == depotId &&
-             isValidDateString(data.date) &&
              data.date == scheduleDate &&
-             roads is map &&
-             roads.size() <= 3 &&
-             roads.keys().hasOnly(['ROAD_1', 'ROAD_2', 'ROAD_3']) &&
-             (!('ROAD_1' in roads) || isValidRoadScheduleEntry(roads['ROAD_1'], 'ROAD_1')) &&
-             (!('ROAD_2' in roads) || isValidRoadScheduleEntry(roads['ROAD_2'], 'ROAD_2')) &&
-             (!('ROAD_3' in roads) || isValidRoadScheduleEntry(roads['ROAD_3'], 'ROAD_3')) &&
+             data.roads is map &&
+             data.roads.size() <= 4 &&
+             data.roads.keys().hasOnly(['ROAD_1', 'ROAD_2', 'ROAD_3', 'ROAD_4', 'ROAD_EXT']) &&
+             !('ROAD_4' in data.roads && 'ROAD_EXT' in data.roads) &&
+             (!('ROAD_1' in data.roads) || isValidRoadScheduleEntry(data.roads['ROAD_1'], 'ROAD_1')) &&
+             (!('ROAD_2' in data.roads) || isValidRoadScheduleEntry(data.roads['ROAD_2'], 'ROAD_2')) &&
+             (!('ROAD_3' in data.roads) || isValidRoadScheduleEntry(data.roads['ROAD_3'], 'ROAD_3')) &&
+             (!('ROAD_4' in data.roads) || isValidExtRoadEntry(data.roads['ROAD_4'], 'ROAD_4')) &&
+             (!('ROAD_EXT' in data.roads) || isValidExtRoadEntry(data.roads['ROAD_EXT'], 'ROAD_EXT')) &&
              data.remarks is string && data.remarks.size() <= 300 &&
-             data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
-             data.updatedByName is string && data.updatedByName.size() <= 100;
+             data.updatedByUid is string && data.updatedByName is string;
     }
 
     function isValidRakeScheduleUpdate(inc, ext, depotId, scheduleDate) {
       return isValidDailyRakeSchedule(inc, depotId, scheduleDate) &&
-             (!('userId' in ext) || ext.userId != depotId || inc.userId == ext.userId) &&
-             (!('date' in ext) || inc.date == ext.date) &&
              (!('createdAt' in ext) || ext.createdAt == null || inc.createdAt == ext.createdAt) &&
              (!('createdAt' in inc) || inc.createdAt == null || (inc.createdAt is timestamp && inc.createdAt <= request.time)) &&
              inc.updatedAt is timestamp && inc.updatedAt <= request.time &&
@@ -1201,9 +1261,9 @@ service cloud.firestore {
         // plus 06/14 Station assigned staff for Morning and 14/22 Station assigned staff for Evening
         allow list: if isSignedIn() && isSharedDepot(depotId);
         allow get: if isSignedIn() && isSharedDepot(depotId) && isValidRakePositionId(positionId);
-        allow delete: if (callerRole() in ['ADMIN', 'SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE'] || hasFullControl('RAKES')) &&
-                         isSharedDepot(depotId) &&
-                         isValidRakePositionId(positionId);
+        allow delete: if isSharedDepot(depotId) &&
+                         isValidRakePositionId(positionId) &&
+                         canDeleteRakePosition(positionId[0:10]);
         allow create: if isSignedIn() &&
                          isSharedDepot(depotId) &&
                          isValidRakePositionId(positionId) &&
@@ -1248,20 +1308,22 @@ service cloud.firestore {
       }
 
       match /rakeSchedules/{scheduleDate} {
-        // Viewable by all signed-in depot staff in Rakes > Today's Schedule; editable by roles with RAKES edit/full control
+        // Viewable by all signed-in depot staff in Rakes > Today's Schedule; current & future editable by authorized roles, past dates strictly ADMIN-only
         allow list: if isSignedIn() && isSharedDepot(depotId);
         allow get: if isSignedIn() && isSharedDepot(depotId) && isValidDateString(scheduleDate);
-        allow delete: if hasFullControl('RAKES') && isSharedDepot(depotId) && isValidDateString(scheduleDate);
-        allow create: if hasEditOrFullControl('RAKES') &&
-                         isSharedDepot(depotId) &&
+        allow delete: if isSharedDepot(depotId) &&
                          isValidDateString(scheduleDate) &&
+                         canDeleteRakeScheduleDoc(scheduleDate);
+        allow create: if isSharedDepot(depotId) &&
+                         isValidDateString(scheduleDate) &&
+                         canCreateRakeScheduleDoc(scheduleDate) &&
                          incoming().keys().hasOnly(['userId', 'date', 'roads', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidDailyRakeSchedule(incoming(), depotId, scheduleDate);
         allow update: if isSharedDepot(depotId) &&
                          isValidDateString(scheduleDate) &&
-                         canUpdateRakeScheduleDoc() &&
+                         canUpdateRakeScheduleDoc(scheduleDate) &&
                          isValidRakeScheduleUpdate(incoming(), existing(), depotId, scheduleDate);
       }
 
