@@ -547,12 +547,30 @@ service cloud.firestore {
              data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128;
     }
 
+    function isValidPasswordChangeFlags(data) {
+      return (!('mustChangePassword' in data) || data.mustChangePassword is bool) &&
+             (!('requirePasswordChange' in data) || data.requirePasswordChange is bool) &&
+             (!('forcePasswordChange' in data) || data.forcePasswordChange is bool) &&
+             (!('passwordChanged' in data) || data.passwordChanged is bool) &&
+             (!('passwordChangedAt' in data) || data.passwordChangedAt is timestamp) &&
+             (!('passwordUpdatedAt' in data) || data.passwordUpdatedAt is timestamp);
+    }
+
+    function isClearingPasswordChangeFlagsOnly(incomingData, existingData) {
+      let diff = incomingData.diff(existingData).affectedKeys();
+      return (!('mustChangePassword' in diff) || incomingData.mustChangePassword == false) &&
+             (!('requirePasswordChange' in diff) || incomingData.requirePasswordChange == false) &&
+             (!('forcePasswordChange' in diff) || incomingData.forcePasswordChange == false) &&
+             (!('passwordChanged' in diff) || incomingData.passwordChanged == true);
+    }
+
     function isValidUserCredential(data, targetUid) {
       return data.uid is string && data.uid == targetUid &&
              data.username is string && isValidUsernameKey(data.username) &&
              data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
              data.passwordSalt is string && data.passwordSalt.size() >= 16 && data.passwordSalt.size() <= 128 &&
-             data.passwordHash is string && data.passwordHash.size() >= 32 && data.passwordHash.size() <= 256;
+             data.passwordHash is string && data.passwordHash.size() >= 32 && data.passwordHash.size() <= 256 &&
+             isValidPasswordChangeFlags(data);
     }
 
     function hasMatchingVerifiedInvite(data) {
@@ -561,6 +579,12 @@ service cloud.firestore {
              data.role == get(inviteDocPathForAuthEmail()).data.role &&
              (get(inviteDocPathForAuthEmail()).data.staffId == '' ||
               data.staffId == get(inviteDocPathForAuthEmail()).data.staffId);
+    }
+
+    function hasProvisionedAccount() {
+      return isBootstrapAdmin() ||
+             exists(roleDocPath(request.auth.uid)) ||
+             (hasVerifiedAuthEmail() && exists(inviteDocPathForAuthEmail()));
     }
 
     function isValidUserRoleProfile(data, targetUid) {
@@ -573,6 +597,7 @@ service cloud.firestore {
              (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20)) &&
              (!('secondaryPhoneNumber' in data) || (data.secondaryPhoneNumber is string && data.secondaryPhoneNumber.size() <= 20)) &&
              (!('registered' in data) || data.registered is bool) &&
+             isValidPasswordChangeFlags(data) &&
              data.updatedByUid is string && data.updatedByUid.size() <= 128;
     }
 
@@ -582,6 +607,7 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
              data.role in ['ADMIN', 'SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE', 'STOREMATE', 'TECHNICIAN'] &&
              data.staffId is string && data.staffId.size() <= 128 &&
+             isValidPasswordChangeFlags(data) &&
              data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128;
     }
 
@@ -1012,7 +1038,7 @@ service cloud.firestore {
                          isSharedDepot(depotId) &&
                          isValidId(targetUid) &&
                          incoming().keys().hasAll(['uid', 'email', 'displayName', 'role', 'staffId', 'updatedByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['uid', 'username', 'email', 'displayName', 'role', 'staffId', 'phoneNumber', 'secondaryPhoneNumber', 'registered', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'username', 'email', 'displayName', 'role', 'staffId', 'phoneNumber', 'secondaryPhoneNumber', 'registered', 'mustChangePassword', 'requirePasswordChange', 'forcePasswordChange', 'passwordChanged', 'passwordChangedAt', 'passwordUpdatedAt', 'updatedByUid', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidUserRoleProfile(incoming(), targetUid) &&
@@ -1020,8 +1046,7 @@ service cloud.firestore {
                            canManageTargetUserRole(false, incoming().role == 'ADMIN') ||
                            (request.auth.uid == targetUid &&
                              ((isBootstrapAdmin() && incoming().role == 'ADMIN') ||
-                              hasMatchingVerifiedInvite(incoming()) ||
-                              incoming().role == 'TECHNICIAN'))
+                              hasMatchingVerifiedInvite(incoming())))
                          );
         allow update: if isSignedIn() &&
                          isSharedDepot(depotId) &&
@@ -1031,21 +1056,22 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          (
-                           (incoming().diff(existing()).affectedKeys().hasOnly(['role', 'staffId', 'displayName', 'username', 'email', 'phoneNumber', 'secondaryPhoneNumber', 'registered', 'updatedByUid', 'updatedAt']) &&
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['role', 'staffId', 'displayName', 'username', 'email', 'phoneNumber', 'secondaryPhoneNumber', 'registered', 'mustChangePassword', 'requirePasswordChange', 'forcePasswordChange', 'passwordChanged', 'passwordChangedAt', 'passwordUpdatedAt', 'updatedByUid', 'updatedAt']) &&
                              canManageTargetUserRole(existing().role == 'ADMIN', incoming().role == 'ADMIN')) ||
                            (request.auth.uid == targetUid &&
                              (!('registered' in existing()) || existing().registered == false) &&
                              ((incoming().role == existing().role) ||
                               (isBootstrapAdmin() && incoming().role == 'ADMIN') ||
                               hasMatchingVerifiedInvite(incoming())) &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['role', 'staffId', 'displayName', 'username', 'email', 'phoneNumber', 'secondaryPhoneNumber', 'registered', 'updatedAt'])) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['role', 'staffId', 'displayName', 'username', 'email', 'phoneNumber', 'secondaryPhoneNumber', 'registered', 'mustChangePassword', 'requirePasswordChange', 'forcePasswordChange', 'passwordChanged', 'passwordChangedAt', 'passwordUpdatedAt', 'updatedAt'])) ||
                            (request.auth.uid == targetUid &&
                              hasMatchingVerifiedInvite(incoming()) &&
                              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'staffId', 'displayName', 'username', 'email', 'updatedAt'])) ||
                            (request.auth.uid == targetUid &&
                              incoming().role == existing().role &&
                              incoming().staffId == existing().staffId &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phoneNumber', 'secondaryPhoneNumber', 'updatedAt']))
+                             isClearingPasswordChangeFlagsOnly(incoming(), existing()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phoneNumber', 'secondaryPhoneNumber', 'mustChangePassword', 'requirePasswordChange', 'forcePasswordChange', 'passwordChanged', 'passwordChangedAt', 'passwordUpdatedAt', 'updatedAt']))
                          );
       }
 
@@ -1055,6 +1081,7 @@ service cloud.firestore {
         allow get: if isSignedIn() && isSharedDepot(depotId) && isValidUsernameKey(usernameKey);
         allow create: if isSignedIn() &&
                          isSharedDepot(depotId) &&
+                         hasProvisionedAccount() &&
                          isValidUsernameKey(usernameKey) &&
                          incoming().keys().hasAll(['username', 'uid', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['username', 'uid', 'createdAt', 'updatedAt']) &&
@@ -1074,10 +1101,11 @@ service cloud.firestore {
         allow get: if isSignedIn() && isSharedDepot(depotId) && request.auth.uid == targetUid;
         allow create: if isSignedIn() &&
                          isSharedDepot(depotId) &&
+                         hasProvisionedAccount() &&
                          isValidId(targetUid) &&
                          request.auth.uid == targetUid &&
                          incoming().keys().hasAll(['uid', 'username', 'email', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['uid', 'username', 'email', 'passwordSalt', 'passwordHash', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['uid', 'username', 'email', 'passwordSalt', 'passwordHash', 'mustChangePassword', 'requirePasswordChange', 'forcePasswordChange', 'passwordChanged', 'passwordChangedAt', 'passwordUpdatedAt', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidUserCredential(incoming(), targetUid);
@@ -1089,7 +1117,7 @@ service cloud.firestore {
                          incoming().uid == existing().uid &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['username', 'email', 'passwordSalt', 'passwordHash', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['username', 'email', 'passwordSalt', 'passwordHash', 'mustChangePassword', 'requirePasswordChange', 'forcePasswordChange', 'passwordChanged', 'passwordChangedAt', 'passwordUpdatedAt', 'updatedAt']);
         allow delete: if isSharedDepot(depotId) &&
                          isValidId(targetUid) &&
                          (isAdmin() || (isSignedIn() && request.auth.uid == targetUid));
@@ -1108,18 +1136,28 @@ service cloud.firestore {
                          isValidEmailKey(emailKey) &&
                          canManageTargetUserRole(false, incoming().role == 'ADMIN') &&
                          incoming().keys().hasAll(['email', 'displayName', 'role', 'staffId', 'updatedByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['email', 'username', 'displayName', 'role', 'staffId', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['email', 'username', 'displayName', 'role', 'staffId', 'mustChangePassword', 'requirePasswordChange', 'forcePasswordChange', 'passwordChanged', 'passwordChangedAt', 'passwordUpdatedAt', 'updatedByUid', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidRoleInvite(incoming(), emailKey);
         allow update: if isSharedDepot(depotId) &&
                          isValidEmailKey(emailKey) &&
-                         canManageTargetUserRole(existing().role == 'ADMIN', incoming().role == 'ADMIN') &&
                          isValidRoleInvite(incoming(), emailKey) &&
                          incoming().email == existing().email &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['role', 'staffId', 'displayName', 'username', 'updatedByUid', 'updatedAt']);
+                         (
+                           (canManageTargetUserRole(existing().role == 'ADMIN', incoming().role == 'ADMIN') &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['role', 'staffId', 'displayName', 'username', 'mustChangePassword', 'requirePasswordChange', 'forcePasswordChange', 'passwordChanged', 'passwordChangedAt', 'passwordUpdatedAt', 'updatedByUid', 'updatedAt'])) ||
+                           (hasVerifiedAuthEmail() &&
+                             request.auth.token.email.lower() == emailKey &&
+                             incoming().role == existing().role &&
+                             incoming().staffId == existing().staffId &&
+                             incoming().displayName == existing().displayName &&
+                             incoming().updatedByUid == existing().updatedByUid &&
+                             isClearingPasswordChangeFlagsOnly(incoming(), existing()) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['mustChangePassword', 'requirePasswordChange', 'forcePasswordChange', 'passwordChanged', 'passwordChangedAt', 'passwordUpdatedAt', 'updatedAt']))
+                         );
       }
 
       match /settings/{settingId} {

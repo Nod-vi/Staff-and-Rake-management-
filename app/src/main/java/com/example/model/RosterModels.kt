@@ -375,6 +375,7 @@ data class DepotUserProfile(
   val phoneNumber: String = "",
   val secondaryPhoneNumber: String = "",
   val registered: Boolean = false,
+  val mustChangePassword: Boolean = false,
   val updatedByUid: String = "",
   val hasPassword: Boolean = false,
   @ServerTimestamp val createdAt: Timestamp? = null,
@@ -397,6 +398,7 @@ data class RoleInvite(
   val displayName: String = "",
   val role: String = UserRole.TECHNICIAN.name,
   val staffId: String = "",
+  val mustChangePassword: Boolean = true,
   val updatedByUid: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null

@@ -300,7 +300,10 @@ private class SessionViewModelStoreOwner(
 private sealed interface OnlineGateState {
   data object Checking : OnlineGateState
   data class NeedsRegistration(val info: AccountRegistrationStatus.NeedsRegistration) : OnlineGateState
-  data class Registered(val profile: DepotUserProfile) : OnlineGateState
+  data class Registered(
+    val profile: DepotUserProfile,
+    val mustChangePassword: Boolean = false
+  ) : OnlineGateState
   data class Error(val message: String) : OnlineGateState
 }
 
@@ -328,6 +331,7 @@ fun AppNavigation(
   var precomputedUid by remember { mutableStateOf<String?>(null) }
   var precomputedGateState by remember { mutableStateOf<OnlineGateState?>(null) }
   var gateRetrySignal by remember { mutableIntStateOf(0) }
+  var accountNotFoundEmail by rememberSaveable { mutableStateOf<String?>(null) }
 
   // Clear any stale legacy offline credential pointer so offline login is never restored
   LaunchedEffect(Unit) {
@@ -390,6 +394,8 @@ fun AppNavigation(
   val user = currentUser
   if (user == null || isCredentialCheckInFlight) {
     AuthScreen(
+      accountNotFoundEmail = accountNotFoundEmail,
+      onDismissAccountNotFound = { accountNotFoundEmail = null },
       onCredentialCheckStateChange = { inFlight ->
         isCredentialCheckInFlight = inFlight
       },
@@ -399,17 +405,23 @@ fun AppNavigation(
       onOnlineCredentialVerified = { firebaseUser, verifyResult ->
         precomputedUid = firebaseUser.uid
         precomputedGateState = when (verifyResult) {
-          is OnlineCredentialVerifyResult.Verified -> OnlineGateState.Registered(verifyResult.profile)
+          is OnlineCredentialVerifyResult.Verified -> OnlineGateState.Registered(
+            profile = verifyResult.profile,
+            mustChangePassword = verifyResult.mustChangePassword
+          )
           is OnlineCredentialVerifyResult.AccountDoesNotExist -> OnlineGateState.NeedsRegistration(verifyResult.needsRegistration)
+          is OnlineCredentialVerifyResult.AccountNotInDatabase,
           is OnlineCredentialVerifyResult.InvalidCredentials -> null
         }
       },
       onGoogleAuthSuccess = {
+        accountNotFoundEmail = null
         isOfflineTestSession = false
         precomputedUid = null
         precomputedGateState = null
       },
       onOfflineTestLogin = {
+        accountNotFoundEmail = null
         precomputedUid = null
         precomputedGateState = null
         sessionEpoch += 1
@@ -440,8 +452,16 @@ fun AppNavigation(
     gateState = OnlineGateState.Checking
     gateState = try {
       when (val status = accountService.checkRegistrationStatus(user)) {
-        is AccountRegistrationStatus.Registered -> OnlineGateState.Registered(status.profile)
+        is AccountRegistrationStatus.Registered -> OnlineGateState.Registered(
+          profile = status.profile,
+          mustChangePassword = status.mustChangePassword
+        )
         is AccountRegistrationStatus.NeedsRegistration -> OnlineGateState.NeedsRegistration(status)
+        is AccountRegistrationStatus.AccountNotFound -> {
+          accountNotFoundEmail = status.email
+          isSigningOut = true
+          OnlineGateState.Checking
+        }
       }
     } catch (e: Exception) {
       OnlineGateState.Error(e.localizedMessage ?: "Unable to verify your online account.")
@@ -530,6 +550,7 @@ fun AppNavigation(
             firestoreDb = firestoreDb,
             localRepository = localRepository,
             shellKey = shellKey,
+            initialMustChangePassword = state.mustChangePassword,
             openTabRequest = openTabRequest,
             openTabEventId = openTabEventId,
             onLogout = {
@@ -551,6 +572,7 @@ private fun PpioRosterShell(
   firestoreDb: FirebaseFirestore?,
   localRepository: LocalRosterRepository,
   shellKey: String,
+  initialMustChangePassword: Boolean = false,
   openTabRequest: String? = null,
   openTabEventId: Int = 0,
   onLogout: () -> Unit
@@ -819,6 +841,16 @@ private fun PpioRosterShell(
   var showUserMenu by remember { mutableStateOf(false) }
   var showUserDetailsDialog by remember { mutableStateOf(false) }
   var showChangePasswordDialog by remember { mutableStateOf(false) }
+  var mustChangePasswordPending by rememberSaveable(shellKey) {
+    mutableStateOf(initialMustChangePassword)
+  }
+  LaunchedEffect(currentUserProfile?.mustChangePassword) {
+    // If the user clears mustChangePassword on another device/PWA while signed in, dismiss automatically.
+    // Do NOT re-trigger true from a stale userRoles doc if OnlineAccountService already resolved false from userCredentials.
+    if (currentUserProfile?.mustChangePassword == false && mustChangePasswordPending) {
+      mustChangePasswordPending = false
+    }
+  }
   var showRolePermissionsDialog by remember { mutableStateOf(false) }
   var showAppUpdateDialog by remember { mutableStateOf(false) }
   var showAdminAppUpdatesScreen by rememberSaveable(shellKey) { mutableStateOf(false) }
@@ -1461,7 +1493,22 @@ private fun PpioRosterShell(
     )
   }
 
-  if (isCloudMode && showChangePasswordDialog) {
+  if (isCloudMode && mustChangePasswordPending) {
+    ChangePasswordDialog(
+      isBusy = isBusy,
+      isForcedChange = true,
+      onSignOut = onLogout,
+      onChangePassword = { currentPwd, newPwd, confirmPwd, callback ->
+        rosterViewModel.changeCurrentUserPassword(currentPwd, newPwd, confirmPwd) { ok, message ->
+          if (ok) {
+            mustChangePasswordPending = false
+          }
+          callback(ok, message)
+        }
+      },
+      onDismiss = { mustChangePasswordPending = false }
+    )
+  } else if (isCloudMode && showChangePasswordDialog) {
     ChangePasswordDialog(
       isBusy = isBusy,
       onChangePassword = { currentPwd, newPwd, confirmPwd, callback ->

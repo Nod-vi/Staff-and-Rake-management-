@@ -116,6 +116,8 @@ private fun DetailLine(label: String, value: String) {
 @Composable
 fun ChangePasswordDialog(
   isBusy: Boolean,
+  isForcedChange: Boolean = false,
+  onSignOut: (() -> Unit)? = null,
   onChangePassword: (
     currentPassword: String,
     newPassword: String,
@@ -131,11 +133,27 @@ fun ChangePasswordDialog(
   var statusError by remember { mutableStateOf<String?>(null) }
 
   AlertDialog(
-    onDismissRequest = onDismiss,
+    onDismissRequest = { if (!isForcedChange) onDismiss() },
     containerColor = GlassPopupSurface,
-    title = { Text("Change Password", fontWeight = FontWeight.Bold) },
+    title = {
+      Text(
+        text = if (isForcedChange) {
+          androidx.compose.ui.res.stringResource(com.example.R.string.auth_forced_pwd_change_title)
+        } else {
+          "Change Password"
+        },
+        fontWeight = FontWeight.Bold
+      )
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (isForcedChange) {
+          Text(
+            text = androidx.compose.ui.res.stringResource(com.example.R.string.auth_forced_pwd_change_banner),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
         if (statusError != null) {
           Text(
             text = statusError!!,
@@ -162,7 +180,15 @@ fun ChangePasswordDialog(
             currentPassword = it
             statusError = null
           },
-          label = { Text("Current Password") },
+          label = {
+            Text(
+              if (isForcedChange) {
+                androidx.compose.ui.res.stringResource(com.example.R.string.auth_forced_pwd_current_hint)
+              } else {
+                "Current Password"
+              }
+            )
+          },
           singleLine = true,
           visualTransformation = visual,
           trailingIcon = toggleButton,
@@ -226,13 +252,27 @@ fun ChangePasswordDialog(
       }
     },
     dismissButton = {
-      TextButton(
-        onClick = onDismiss,
-        modifier = Modifier.heightIn(min = 48.dp)
-      ) {
-        Text("Cancel")
+      if (isForcedChange) {
+        if (onSignOut != null) {
+          TextButton(
+            onClick = onSignOut,
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("forced_change_pwd_sign_out_btn")
+          ) {
+            Text(androidx.compose.ui.res.stringResource(com.example.R.string.auth_forced_pwd_sign_out))
+          }
+        }
+      } else {
+        TextButton(
+          onClick = onDismiss,
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("Cancel")
+        }
       }
-    }
+    },
+    modifier = Modifier.testTag(if (isForcedChange) "forced_change_password_dialog" else "change_password_dialog")
   )
 }
 

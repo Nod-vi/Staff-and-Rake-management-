@@ -206,17 +206,20 @@ test("Unauthenticated access is denied across shared depot collections", async (
   await assertFails(depot.collection("leaves").get());
 });
 
-test("Brand-new signed-in user can read own non-existent userRoles and userCredentials docs during sign-in", async () => {
+test("Brand-new signed-in user can read own non-existent userRoles, userCredentials, and roleInvites docs during sign-in", async () => {
   const freshUid = "freshUserUid1234567890abcd";
+  const freshEmail = "new.staff@gmail.com";
   const freshDepot = testEnv.authenticatedContext(freshUid, {
-    email: "new.staff@gmail.com",
+    email: freshEmail,
     email_verified: true,
   }).firestore().collection("depots").doc(DEPOT_ID);
 
   await assertSucceeds(freshDepot.collection("userRoles").doc(freshUid).get());
   await assertSucceeds(freshDepot.collection("userCredentials").doc(freshUid).get());
+  await assertSucceeds(freshDepot.collection("roleInvites").doc(freshEmail).get());
   await assertFails(freshDepot.collection("userRoles").doc("someone_else").get());
   await assertFails(freshDepot.collection("userCredentials").doc("someone_else").get());
+  await assertFails(freshDepot.collection("roleInvites").doc("someone.else@gmail.com").get());
 });
 
 test("User role registration defaults to TECHNICIAN, blocks self-escalation & email spoofing, allows Admin assignment", async () => {
@@ -254,12 +257,73 @@ test("User role registration defaults to TECHNICIAN, blocks self-escalation & em
     })
   );
 
-  // New user registering must start as TECHNICIAN and cannot self-assign STOREMATE or SUPERVISOR
+  // Uninvited new user CANNOT self-register even as TECHNICIAN (must be created by Admin first)
   const newcomerDb = testEnv.authenticatedContext("new_user", {
     email: "new@example.com",
     email_verified: true,
   }).firestore();
-  const newcomerRoles = newcomerDb.collection("depots").doc(DEPOT_ID).collection("userRoles");
+  const newcomerDepot = newcomerDb.collection("depots").doc(DEPOT_ID);
+  const newcomerRoles = newcomerDepot.collection("userRoles");
+
+  await assertFails(
+    newcomerRoles.doc("new_user").set({
+      uid: "new_user",
+      email: "new@example.com",
+      displayName: "New User",
+      role: "SUPERVISOR",
+      staffId: "",
+      updatedByUid: "new_user",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  await assertFails(
+    newcomerRoles.doc("new_user").set({
+      uid: "new_user",
+      email: "new@example.com",
+      displayName: "New User",
+      role: "TECHNICIAN",
+      staffId: "",
+      updatedByUid: "new_user",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Uninvited user also cannot reserve usernames or create credentials
+  await assertFails(
+    newcomerDepot.collection("usernames").doc("uninvited_user").set({
+      username: "uninvited_user",
+      uid: "new_user",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    newcomerDepot.collection("userCredentials").doc("new_user").set({
+      uid: "new_user",
+      username: "uninvited_user",
+      email: "new@example.com",
+      passwordSalt: "c2FsdF8xMjM0NTY3ODkwMTIzNDU2",
+      passwordHash: "aGFzaF8xMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM=",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Once Admin creates the account via roleInvites, the user can register with their assigned role (not a higher one)
+  await assertSucceeds(
+    depotAdmin.collection("roleInvites").doc("new@example.com").set({
+      email: "new@example.com",
+      displayName: "New User",
+      role: "TECHNICIAN",
+      staffId: "",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
 
   await assertFails(
     newcomerRoles.doc("new_user").set({
@@ -1438,6 +1502,32 @@ test("Online registration enforces unique usernames, strict owner-only userCrede
     email_verified: true,
   }).firestore().collection("depots").doc(DEPOT_ID);
 
+  // Admin creates User A & User B accounts via roleInvites (with default mustChangePassword: true) before they can register
+  await assertSucceeds(
+    adminDepot.collection("roleInvites").doc("user.a@gmail.com").set({
+      email: "user.a@gmail.com",
+      displayName: "P. RAM KUMAR",
+      role: "TECHNICIAN",
+      staffId: "staff_7",
+      mustChangePassword: true,
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    adminDepot.collection("roleInvites").doc("user.b@gmail.com").set({
+      email: "user.b@gmail.com",
+      displayName: "User B",
+      role: "TECHNICIAN",
+      staffId: "",
+      mustChangePassword: true,
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
   // User A reserves username 'ram_kumar'
   await assertSucceeds(
     newUserA.collection("usernames").doc("ram_kumar").set({
@@ -1463,7 +1553,7 @@ test("Online registration enforces unique usernames, strict owner-only userCrede
   );
   await assertFails(newUserB.collection("usernames").doc("ram_kumar").delete());
 
-  // User A completes registered profile with staff link and phone numbers (role locked to TECHNICIAN)
+  // User A completes registered profile with staff link, phone numbers, and mustChangePassword = false
   await assertSucceeds(
     newUserA.collection("userRoles").doc("reg_user_a").set({
       uid: "reg_user_a",
@@ -1475,13 +1565,14 @@ test("Online registration enforces unique usernames, strict owner-only userCrede
       phoneNumber: "9848011223",
       secondaryPhoneNumber: "9123450099",
       registered: true,
+      mustChangePassword: false,
       updatedByUid: "reg_user_a",
       createdAt: serverTs(),
       updatedAt: serverTs(),
     })
   );
 
-  // User A saves own PBKDF2 password credential
+  // User A saves own PBKDF2 password credential with mustChangePassword = false
   await assertSucceeds(
     newUserA.collection("userCredentials").doc("reg_user_a").set({
       uid: "reg_user_a",
@@ -1489,17 +1580,52 @@ test("Online registration enforces unique usernames, strict owner-only userCrede
       email: "user.a@gmail.com",
       passwordSalt: "c2FsdF8xMjM0NTY3ODkwMTIzNDU2",
       passwordHash: "aGFzaF8xMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM=",
+      mustChangePassword: false,
       createdAt: serverTs(),
       updatedAt: serverTs(),
     })
   );
 
-  // Owner can read and update their own password credential
+  // Owner can read and update their own password credential (including clearing mustChangePassword = false)
   await assertSucceeds(newUserA.collection("userCredentials").doc("reg_user_a").get());
   await assertSucceeds(
     newUserA.collection("userCredentials").doc("reg_user_a").update({
       passwordSalt: "bmV3X3NhbHRfMTIzNDU2Nzg5MDEyMw==",
       passwordHash: "bmV3X2hhc2hfMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODk=",
+      mustChangePassword: false,
+      updatedAt: serverTs(),
+    })
+  );
+  // Owner can clear mustChangePassword = false on own userRoles doc (e.g. after forced password change), but cannot set it back to true
+  await assertSucceeds(
+    newUserA.collection("userRoles").doc("reg_user_a").update({
+      mustChangePassword: false,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    newUserA.collection("userRoles").doc("reg_user_a").update({
+      mustChangePassword: true,
+      updatedAt: serverTs(),
+    })
+  );
+  // Owner can also clear mustChangePassword = false on own roleInvites doc (so PWA won't double-prompt), but cannot alter role or another user's invite
+  await assertSucceeds(
+    newUserA.collection("roleInvites").doc("user.a@gmail.com").update({
+      mustChangePassword: false,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    newUserA.collection("roleInvites").doc("user.a@gmail.com").update({
+      role: "ADMIN",
+      mustChangePassword: false,
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    newUserA.collection("roleInvites").doc("user.b@gmail.com").update({
+      mustChangePassword: false,
       updatedAt: serverTs(),
     })
   );

@@ -1695,22 +1695,25 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     displayName: String,
     role: UserRole,
     staffId: String,
-    updatedByUid: String
+    updatedByUid: String,
+    mustChangePassword: Boolean? = null
   ) {
     if (!isValidEmailKey(emailKey)) return
     val ref = inviteDocRef(emailKey)
     val exists = runCatching { ref.get().await().exists() }.getOrDefault(false)
     if (exists) {
-      ref.update(
-        mapOf(
-          "username" to username.take(64),
-          "displayName" to displayName.take(100),
-          "role" to role.name,
-          "staffId" to staffId.take(128),
-          "updatedByUid" to updatedByUid.take(128),
-          "updatedAt" to FieldValue.serverTimestamp()
-        )
-      ).await()
+      val updateMap = mutableMapOf<String, Any>(
+        "username" to username.take(64),
+        "displayName" to displayName.take(100),
+        "role" to role.name,
+        "staffId" to staffId.take(128),
+        "updatedByUid" to updatedByUid.take(128),
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (mustChangePassword != null) {
+        updateMap["mustChangePassword"] = mustChangePassword
+      }
+      ref.update(updateMap).await()
     } else {
       ref.set(
         mapOf(
@@ -1719,6 +1722,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
           "displayName" to displayName.take(100),
           "role" to role.name,
           "staffId" to staffId.take(128),
+          "mustChangePassword" to (mustChangePassword ?: true),
           "updatedByUid" to updatedByUid.take(128),
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp()
@@ -1814,10 +1818,13 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       }
 
       if (snapshot == null || !snapshot.exists()) {
+        if (!isBootstrapAdmin && matchingInvite == null) {
+          throw IllegalStateException("Account does not exist. Contact Admin for creation of account.")
+        }
         val assignedRole = when {
           isBootstrapAdmin -> UserRole.ADMIN
           matchingInvite != null -> matchingInvite.roleEnum
-          else -> UserRole.TECHNICIAN
+          else -> throw IllegalStateException("Account does not exist. Contact Admin for creation of account.")
         }
         val assignedStaffId = matchingInvite?.staffId?.trim()?.take(128).orEmpty()
         val assignedUsername = matchingInvite?.username?.trim()?.lowercase()?.take(64).orEmpty()
@@ -2016,14 +2023,15 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     }
 
     try {
-      // Save/update the verified email role invite so cross-device Google Sign-In claims it automatically.
+      // Save/update the verified email role invite with default password Test@123 (mustChangePassword = true).
       upsertRoleInvite(
         emailKey = cleanEmail,
         username = derivedUsername,
         displayName = cleanName,
         role = effectiveRole,
         staffId = cleanStaffId,
-        updatedByUid = actorUid
+        updatedByUid = actorUid,
+        mustChangePassword = true
       )
 
       // If this user has ALREADY signed in with Google on another phone, update their live userRoles doc too.
@@ -2199,22 +2207,88 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     val authUid = requireAuthUid()
     if (authUid != targetUid || newPassword.length < 6) return false
     val credRef = depotDoc().collection("userCredentials").document(authUid)
+    val roleRef = depotDoc().collection("userRoles").document(authUid)
     return try {
       val credSnap = credRef.get().await()
       if (!credSnap.exists()) return false
+      val roleSnap = runCatching { roleRef.get().await() }.getOrNull()
       val existingSalt = credSnap.getString("passwordSalt").orEmpty()
       val existingHash = credSnap.getString("passwordHash").orEmpty()
-      if (!com.example.auth.PasswordHasher.verifyPassword(currentPassword, existingSalt, existingHash)) {
+      val isPendingDefaultChange = (credSnap.getBoolean("mustChangePassword") == true) ||
+        (credSnap.getBoolean("forcePasswordChange") == true) ||
+        (credSnap.getBoolean("requirePasswordChange") == true) ||
+        (roleSnap?.getBoolean("mustChangePassword") == true) ||
+        (roleSnap?.getBoolean("forcePasswordChange") == true) ||
+        (roleSnap?.getBoolean("requirePasswordChange") == true)
+
+      val currentMatches = com.example.auth.PasswordHasher.verifyPassword(currentPassword, existingSalt, existingHash) ||
+        (isPendingDefaultChange && currentPassword == DepotRoleManager.DEFAULT_USER_PASSWORD)
+      if (!currentMatches) {
         return false
       }
       val (newSalt, newHash) = com.example.auth.PasswordHasher.hashPassword(newPassword)
-      credRef.update(
-        mapOf(
-          "passwordSalt" to newSalt,
-          "passwordHash" to newHash,
-          "updatedAt" to FieldValue.serverTimestamp()
-        )
-      ).await()
+      val credUpdate = mutableMapOf<String, Any>(
+        "passwordSalt" to newSalt,
+        "passwordHash" to newHash,
+        "mustChangePassword" to false,
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (credSnap.contains("requirePasswordChange")) {
+        credUpdate["requirePasswordChange"] = false
+      }
+      if (credSnap.contains("forcePasswordChange")) {
+        credUpdate["forcePasswordChange"] = false
+      }
+      if (credSnap.contains("passwordChanged")) {
+        credUpdate["passwordChanged"] = true
+      }
+      credRef.update(credUpdate).await()
+
+      // Best-effort clear of mustChangePassword flag on userRoles/{authUid} and roleInvites/{email}
+      // so PWA and Android stay 100% in sync with zero double prompts.
+      runCatching {
+        if (roleSnap?.exists() == true) {
+          val roleUpdate = mutableMapOf<String, Any>(
+            "mustChangePassword" to false,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+          if (roleSnap.contains("requirePasswordChange")) {
+            roleUpdate["requirePasswordChange"] = false
+          }
+          if (roleSnap.contains("forcePasswordChange")) {
+            roleUpdate["forcePasswordChange"] = false
+          }
+          if (roleSnap.contains("passwordChanged")) {
+            roleUpdate["passwordChanged"] = true
+          }
+          roleRef.update(roleUpdate).await()
+        }
+      }
+      val emailKey = normalizeEmailKey(
+        credSnap.getString("email").orEmpty().ifBlank { auth.currentUser?.email.orEmpty() }
+      )
+      if (isValidEmailKey(emailKey)) {
+        runCatching {
+          val invRef = inviteDocRef(emailKey)
+          val invSnap = invRef.get().await()
+          if (invSnap.exists()) {
+            val invUpdate = mutableMapOf<String, Any>(
+              "mustChangePassword" to false,
+              "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (invSnap.contains("requirePasswordChange")) {
+              invUpdate["requirePasswordChange"] = false
+            }
+            if (invSnap.contains("forcePasswordChange")) {
+              invUpdate["forcePasswordChange"] = false
+            }
+            if (invSnap.contains("passwordChanged")) {
+              invUpdate["passwordChanged"] = true
+            }
+            invRef.update(invUpdate).await()
+          }
+        }
+      }
       true
     } catch (e: CancellationException) {
       throw e

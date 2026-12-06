@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -770,7 +771,9 @@ private fun UserAccountDialog(
     )
   }
   var email by remember(initialProfile) { mutableStateOf(initialProfile?.email.orEmpty()) }
-  var password by remember(initialProfile) { mutableStateOf("") }
+  var password by remember(initialProfile) {
+    mutableStateOf(if (isEdit) "" else com.example.auth.DepotRoleManager.DEFAULT_USER_PASSWORD)
+  }
   var passwordVisible by remember { mutableStateOf(false) }
   var selectedRole by remember(initialProfile) { mutableStateOf(initialProfile?.roleEnum ?: UserRole.TECHNICIAN) }
   var selectedStaffId by remember(initialProfile) { mutableStateOf(initialProfile?.staffId.orEmpty()) }
@@ -813,10 +816,27 @@ private fun UserAccountDialog(
 
         if (isCloudMode) {
           Text(
-            text = "Enter the user's Google Email. When they tap Sign in with Google on their phone, they will automatically get this role and see live synced shifts.",
+            text = "Enter the user's Google Email. When they sign in on their phone, they will automatically get this role and see live synced shifts.",
             style = MaterialTheme.typography.bodySmall,
             color = SignalEmeraldOnContainer
           )
+          if (!isEdit) {
+            Surface(
+              color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("user_dialog_default_password_notice")
+            ) {
+              Text(
+                text = androidx.compose.ui.res.stringResource(com.example.R.string.users_default_password_notice),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+              )
+            }
+          }
         }
 
         OutlinedTextField(

@@ -1962,7 +1962,7 @@ private fun RakePositionShareDialog(
               value = staffText,
               onValueChange = { staffText = it.take(300) },
               label = { Text(stringResource(R.string.rake_position_on_duty_staff_label)) },
-              placeholder = { Text("P RAM KUMAR--(SC)\nK DANIEL RAJ--(SC)") },
+              placeholder = { Text("P RAM KUMAR-(SC)\nK DANIEL RAJ-(SC)") },
               minLines = 2,
               maxLines = 4,
               modifier = Modifier

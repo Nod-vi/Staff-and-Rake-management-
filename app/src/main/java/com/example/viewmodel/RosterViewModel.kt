@@ -1819,7 +1819,7 @@ class RosterViewModel(
         }
         _actionStatus.value = when {
           isCloudMode && created.isPendingCloudInvite ->
-            "Invited ${created.email} as ${created.roleEnum.label}. Ask them to tap Sign in with Google on their phone."
+            "Created account for ${created.email} (${created.roleEnum.label}) with default password ${DepotRoleManager.DEFAULT_USER_PASSWORD}. They will be asked to change it on first sign-in."
           isCloudMode ->
             "Updated ${created.email} (${created.displayName}) to ${created.roleEnum.label} live across devices."
           else ->
@@ -1948,6 +1948,11 @@ class RosterViewModel(
   ) {
     if (newPassword.length < 6) {
       val msg = "New password must be at least 6 characters."
+      onResult(false, msg)
+      return
+    }
+    if (newPassword == DepotRoleManager.DEFAULT_USER_PASSWORD) {
+      val msg = "New password cannot be the default password (${DepotRoleManager.DEFAULT_USER_PASSWORD})."
       onResult(false, msg)
       return
     }

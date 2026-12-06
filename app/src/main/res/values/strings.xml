@@ -283,4 +283,18 @@
     <string name="rake_schedule_past_date_locked_notice">Past date Schedule (%1$s) is locked. Only Admin can edit, change roads, or clear past records.</string>
     <string name="rake_schedule_extension_of_label">Extension of</string>
     <string name="rake_schedule_extension_hint">Optional 4th road · Shown on Dashboard as %1$s (never Road 4)</string>
+    <string name="auth_account_not_found_title">Account Does Not Exist</string>
+    <string name="auth_account_not_found_message">Account does not exist. Contact Admin for creation of account.</string>
+    <string name="auth_account_not_found_ok">OK</string>
+    <string name="auth_forced_pwd_change_title">Password Change Required</string>
+    <string name="auth_forced_pwd_change_banner">Your account is using the default password (Test@123). Please set a new personal password to continue.</string>
+    <string name="auth_forced_pwd_current_hint">Current Password (Default: Test@123)</string>
+    <string name="auth_forced_pwd_sign_out">Sign Out</string>
+    <string name="reg_admin_created_title">Password Change &amp; Setup</string>
+    <string name="reg_admin_created_subtitle">Change your default password and complete your profile</string>
+    <string name="reg_admin_created_banner_title">Password Change Required</string>
+    <string name="reg_admin_created_banner_body">Your account was created by Admin with default password Test@123. Please choose a new personal password below to continue.</string>
+    <string name="reg_admin_created_submit">Update Password &amp; Continue</string>
+    <string name="reg_default_pwd_rejected">Please choose a new password different from the default password (Test@123).</string>
+    <string name="users_default_password_notice">Default Password: Test@123 — New user will be asked to change this password immediately after signing in.</string>
 </resources>

@@ -17,7 +17,10 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface AccountRegistrationStatus {
-  data class Registered(val profile: DepotUserProfile) : AccountRegistrationStatus
+  data class Registered(
+    val profile: DepotUserProfile,
+    val mustChangePassword: Boolean = false
+  ) : AccountRegistrationStatus
   data class NeedsRegistration(
     val gmailDisplayName: String,
     val gmailEmail: String,
@@ -25,13 +28,20 @@ sealed interface AccountRegistrationStatus {
     val prefillStaffId: String = "",
     val prefillPhone1: String = "",
     val prefillPhone2: String = "",
-    val existingRole: UserRole? = null
+    val existingRole: UserRole? = null,
+    val isAdminCreatedAccount: Boolean = false,
+    val signedInWithDefaultPassword: Boolean = false
   ) : AccountRegistrationStatus
+  data class AccountNotFound(val email: String) : AccountRegistrationStatus
 }
 
 sealed interface OnlineCredentialVerifyResult {
-  data class Verified(val profile: DepotUserProfile) : OnlineCredentialVerifyResult
+  data class Verified(
+    val profile: DepotUserProfile,
+    val mustChangePassword: Boolean = false
+  ) : OnlineCredentialVerifyResult
   data class AccountDoesNotExist(val needsRegistration: AccountRegistrationStatus.NeedsRegistration) : OnlineCredentialVerifyResult
+  data class AccountNotInDatabase(val email: String, val message: String) : OnlineCredentialVerifyResult
   data class InvalidCredentials(val message: String) : OnlineCredentialVerifyResult
 }
 
@@ -176,32 +186,52 @@ class OnlineAccountService(
     if (existingProfile != null && existingProfile.username.isNotBlank() &&
       (hasValidCredentials || (roleFromCache && existingProfile.registered))
     ) {
-      return AccountRegistrationStatus.Registered(existingProfile)
+      val mustChangePwd = resolveMustChangePassword(roleSnap = roleSnap, credSnap = credSnap)
+      return AccountRegistrationStatus.Registered(
+        profile = existingProfile,
+        mustChangePassword = mustChangePwd
+      )
     }
 
     // If the server could not be reached and no cached registered profile exists yet,
-    // do NOT falsely redirect to "Account does not exist" registration.
-    if (roleSnap == null) {
+    // do NOT falsely report "Account does not exist".
+    if (roleSnap == null || (!roleSnap.exists() && roleFromCache)) {
       throw IllegalStateException(
         "Unable to reach cloud server and no cached account was found. Please check your internet connection and tap Retry."
       )
     }
 
-    val invite = if (email.isNotBlank() && EMAIL_KEY_REGEX.matches(email)) {
-      runCatching {
-        val (invSnap, _) = getDocumentOfflineAware(
-          depotDoc().collection("roleInvites").document(email),
-          serverTimeoutMs = 3_000L
-        )
-        if (invSnap != null && invSnap.exists()) {
-          invSnap.toObject(RoleInvite::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-        } else {
-          null
+    val isBootstrapAdmin = DepotRoleManager.isBootstrapAdminEmail(email, displayName)
+
+    val invite: RoleInvite? = if (email.isNotBlank() && EMAIL_KEY_REGEX.matches(email)) {
+      val (invSnap, invFromCache) = getOwnAccountDocWithAuthRetry(
+        user = user,
+        docRef = depotDoc().collection("roleInvites").document(email),
+        serverTimeoutMs = 4_000L
+      )
+      if (invSnap == null || (!invSnap.exists() && invFromCache)) {
+        if (existingProfile == null && !isBootstrapAdmin) {
+          throw IllegalStateException(
+            "Unable to reach cloud server to verify your account. Please check your internet connection and tap Retry."
+          )
         }
-      }.getOrNull()
+        null
+      } else if (invSnap.exists()) {
+        invSnap.toObject(RoleInvite::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+      } else {
+        null
+      }
     } else {
       null
     }
+
+    // Block unprovisioned users: account must already exist in DB (userRoles or Admin roleInvites),
+    // or be the bootstrap Admin.
+    if (existingProfile == null && invite == null && !isBootstrapAdmin) {
+      return AccountRegistrationStatus.AccountNotFound(email = email)
+    }
+
+    val isAdminCreatedAccount = invite != null || (existingProfile != null && !isBootstrapAdmin)
 
     return AccountRegistrationStatus.NeedsRegistration(
       gmailDisplayName = existingProfile?.displayName?.takeIf { it.isNotBlank() }
@@ -216,7 +246,8 @@ class OnlineAccountService(
         ?: "",
       prefillPhone1 = existingProfile?.phoneNumber.orEmpty(),
       prefillPhone2 = existingProfile?.secondaryPhoneNumber.orEmpty(),
-      existingRole = existingProfile?.roleEnum ?: invite?.roleEnum
+      existingRole = existingProfile?.roleEnum ?: invite?.roleEnum,
+      isAdminCreatedAccount = isAdminCreatedAccount
     )
   }
 
@@ -227,10 +258,28 @@ class OnlineAccountService(
   ): OnlineCredentialVerifyResult {
     val cleanUserKey = normalizeUsernameKey(enteredUsername)
     val status = checkRegistrationStatus(user)
+    if (status is AccountRegistrationStatus.AccountNotFound) {
+      return OnlineCredentialVerifyResult.AccountNotInDatabase(
+        email = status.email,
+        message = ACCOUNT_NOT_FOUND_MESSAGE
+      )
+    }
     if (status is AccountRegistrationStatus.NeedsRegistration) {
+      val expectedUsername = normalizeUsernameKey(status.prefillUsername)
+      if (expectedUsername.isNotBlank() && cleanUserKey != expectedUsername) {
+        return OnlineCredentialVerifyResult.InvalidCredentials(
+          "Username does not match the account created by Admin ($expectedUsername)."
+        )
+      }
+      if (enteredPassword != DepotRoleManager.DEFAULT_USER_PASSWORD) {
+        return OnlineCredentialVerifyResult.InvalidCredentials(
+          "Incorrect password. New accounts created by Admin use the default password ${DepotRoleManager.DEFAULT_USER_PASSWORD}."
+        )
+      }
       return OnlineCredentialVerifyResult.AccountDoesNotExist(
         status.copy(
-          prefillUsername = status.prefillUsername.ifBlank { cleanUserKey }
+          prefillUsername = status.prefillUsername.ifBlank { cleanUserKey },
+          signedInWithDefaultPassword = true
         )
       )
     }
@@ -252,12 +301,23 @@ class OnlineAccountService(
         "Username does not match the registered account for ${registered.profile.email}."
       )
     }
-    if (!PasswordHasher.verifyPassword(enteredPassword, salt, hash)) {
+    val credMustChange = readMustChangeFlag(credSnap) == true
+    val isDefaultPasswordAttempt = enteredPassword == DepotRoleManager.DEFAULT_USER_PASSWORD
+    val passwordMatches = PasswordHasher.verifyPassword(enteredPassword, salt, hash) ||
+      ((registered.mustChangePassword || credMustChange) && isDefaultPasswordAttempt)
+
+    if (!passwordMatches) {
       return OnlineCredentialVerifyResult.InvalidCredentials(
         "Incorrect password. Please try again."
       )
     }
-    return OnlineCredentialVerifyResult.Verified(registered.profile)
+    val mustChange = registered.mustChangePassword ||
+      credMustChange ||
+      isDefaultPasswordAttempt
+    return OnlineCredentialVerifyResult.Verified(
+      profile = registered.profile,
+      mustChangePassword = mustChange
+    )
   }
 
   suspend fun checkUsernameAvailable(rawUsername: String, currentUid: String): UsernameAvailability {
@@ -313,6 +373,9 @@ class OnlineAccountService(
     val usernameKey = normalizeUsernameKey(username)
 
     require(password.length >= 6) { "Password must be at least 6 characters." }
+    require(password != DepotRoleManager.DEFAULT_USER_PASSWORD) {
+      "Please choose a new password different from the default password (${DepotRoleManager.DEFAULT_USER_PASSWORD})."
+    }
 
     val phone1Error = validatePhoneNumber(phoneNumber1, required = true)
     require(phone1Error == null) { phone1Error ?: "Phone number 1 is required." }
@@ -325,7 +388,29 @@ class OnlineAccountService(
     val cleanEmail = extractGmailEmail(user)
     require(cleanEmail.isNotBlank()) { "Verified Gmail address is required." }
 
-    // 1. Atomically reserve username in global online registry (rejects duplicates)
+    // 1. Verify account exists in DB (userRoles or Admin roleInvites) or is bootstrap Admin
+    val isBootstrapAdmin = DepotRoleManager.isBootstrapAdminEmail(cleanEmail, cleanName)
+    val roleDocRef = depotDoc().collection("userRoles").document(uid)
+    val existingRoleSnap = runCatching { roleDocRef.get().await() }.getOrNull()
+    val existingProfile = if (existingRoleSnap?.exists() == true) {
+      existingRoleSnap.toObject(DepotUserProfile::class.java)
+    } else {
+      null
+    }
+    val matchingInvite = if (EMAIL_KEY_REGEX.matches(cleanEmail)) {
+      runCatching {
+        val invSnap = depotDoc().collection("roleInvites").document(cleanEmail).get().await()
+        if (invSnap.exists()) invSnap.toObject(RoleInvite::class.java) else null
+      }.getOrNull()
+    } else {
+      null
+    }
+
+    if (!isBootstrapAdmin && existingProfile == null && matchingInvite == null) {
+      throw IllegalStateException(ACCOUNT_NOT_FOUND_MESSAGE)
+    }
+
+    // 2. Atomically reserve username in global online registry (rejects duplicates)
     val usernameRef = depotDoc().collection("usernames").document(usernameKey)
     val existingUsernameSnap = usernameRef.get().await()
     if (existingUsernameSnap.exists()) {
@@ -351,29 +436,11 @@ class OnlineAccountService(
       }
     }
 
-    // 2. Resolve role (Bootstrap Admin -> ADMIN, Admin Invite -> Invite role, else existing or TECHNICIAN)
-    val isBootstrapAdmin = DepotRoleManager.isBootstrapAdminEmail(cleanEmail, cleanName)
-    val roleDocRef = depotDoc().collection("userRoles").document(uid)
-    val existingRoleSnap = runCatching { roleDocRef.get().await() }.getOrNull()
-    val existingProfile = if (existingRoleSnap?.exists() == true) {
-      existingRoleSnap.toObject(DepotUserProfile::class.java)
-    } else {
-      null
-    }
-    val matchingInvite = if (EMAIL_KEY_REGEX.matches(cleanEmail)) {
-      runCatching {
-        val invSnap = depotDoc().collection("roleInvites").document(cleanEmail).get().await()
-        if (invSnap.exists()) invSnap.toObject(RoleInvite::class.java) else null
-      }.getOrNull()
-    } else {
-      null
-    }
-
     val effectiveRole = when {
       isBootstrapAdmin -> UserRole.ADMIN
       matchingInvite != null -> matchingInvite.roleEnum
       existingProfile != null -> existingProfile.roleEnum
-      else -> UserRole.TECHNICIAN
+      else -> throw IllegalStateException(ACCOUNT_NOT_FOUND_MESSAGE)
     }
 
     // Release old username claim if user previously held a different username
@@ -394,8 +461,18 @@ class OnlineAccountService(
         "phoneNumber" to cleanPhone1,
         "secondaryPhoneNumber" to cleanPhone2,
         "registered" to true,
+        "mustChangePassword" to false,
         "updatedAt" to FieldValue.serverTimestamp()
       )
+      if (existingRoleSnap.contains("requirePasswordChange")) {
+        updateFields["requirePasswordChange"] = false
+      }
+      if (existingRoleSnap.contains("forcePasswordChange")) {
+        updateFields["forcePasswordChange"] = false
+      }
+      if (existingRoleSnap.contains("passwordChanged")) {
+        updateFields["passwordChanged"] = true
+      }
       if (effectiveRole != existingProfile?.roleEnum) {
         updateFields["role"] = effectiveRole.name
       }
@@ -412,6 +489,7 @@ class OnlineAccountService(
           "phoneNumber" to cleanPhone1,
           "secondaryPhoneNumber" to cleanPhone2,
           "registered" to true,
+          "mustChangePassword" to false,
           "updatedByUid" to uid,
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp()
@@ -422,17 +500,26 @@ class OnlineAccountService(
     // 4. Save PBKDF2-salted password credential in owner-only userCredentials/{uid}
     val (salt, hash) = PasswordHasher.hashPassword(password)
     val credRef = depotDoc().collection("userCredentials").document(uid)
-    val credExists = runCatching { credRef.get().await().exists() }.getOrDefault(false)
-    if (credExists) {
-      credRef.update(
-        mapOf(
-          "username" to usernameKey,
-          "email" to cleanEmail,
-          "passwordSalt" to salt,
-          "passwordHash" to hash,
-          "updatedAt" to FieldValue.serverTimestamp()
-        )
-      ).await()
+    val existingCredSnap = runCatching { credRef.get().await() }.getOrNull()
+    if (existingCredSnap?.exists() == true) {
+      val credUpdate = mutableMapOf<String, Any>(
+        "username" to usernameKey,
+        "email" to cleanEmail,
+        "passwordSalt" to salt,
+        "passwordHash" to hash,
+        "mustChangePassword" to false,
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (existingCredSnap.contains("requirePasswordChange")) {
+        credUpdate["requirePasswordChange"] = false
+      }
+      if (existingCredSnap.contains("forcePasswordChange")) {
+        credUpdate["forcePasswordChange"] = false
+      }
+      if (existingCredSnap.contains("passwordChanged")) {
+        credUpdate["passwordChanged"] = true
+      }
+      credRef.update(credUpdate).await()
     } else {
       credRef.set(
         mapOf(
@@ -441,10 +528,35 @@ class OnlineAccountService(
           "email" to cleanEmail,
           "passwordSalt" to salt,
           "passwordHash" to hash,
+          "mustChangePassword" to false,
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp()
         )
       ).await()
+    }
+
+    // 4b. Best-effort clear of mustChangePassword on own roleInvites/{email} so PWA never re-prompts
+    if (EMAIL_KEY_REGEX.matches(cleanEmail)) {
+      runCatching {
+        val invRef = depotDoc().collection("roleInvites").document(cleanEmail)
+        val invSnap = invRef.get().await()
+        if (invSnap.exists()) {
+          val invClear = mutableMapOf<String, Any>(
+            "mustChangePassword" to false,
+            "updatedAt" to FieldValue.serverTimestamp()
+          )
+          if (invSnap.contains("requirePasswordChange")) {
+            invClear["requirePasswordChange"] = false
+          }
+          if (invSnap.contains("forcePasswordChange")) {
+            invClear["forcePasswordChange"] = false
+          }
+          if (invSnap.contains("passwordChanged")) {
+            invClear["passwordChanged"] = true
+          }
+          invRef.update(invClear).await()
+        }
+      }
     }
 
     // 5. Best-effort sync of phone numbers to the user's linked StaffMember record
@@ -475,12 +587,45 @@ class OnlineAccountService(
       phoneNumber = cleanPhone1,
       secondaryPhoneNumber = cleanPhone2,
       registered = true,
+      mustChangePassword = false,
       updatedByUid = uid,
       hasPassword = true
     )
   }
 
+  private fun readMustChangeFlag(snap: DocumentSnapshot?): Boolean? {
+    if (snap == null || !snap.exists()) return null
+    return snap.getBoolean("mustChangePassword")
+      ?: snap.getBoolean("forcePasswordChange")
+      ?: snap.getBoolean("requirePasswordChange")
+  }
+
+  /**
+   * Resolves whether the user must change their default password across BOTH Android and PWA
+   * without double-prompting if the user already changed their password on the other platform.
+   */
+  private fun resolveMustChangePassword(
+    roleSnap: DocumentSnapshot?,
+    credSnap: DocumentSnapshot?
+  ): Boolean {
+    if (credSnap?.getBoolean("passwordChanged") == true || roleSnap?.getBoolean("passwordChanged") == true) {
+      return false
+    }
+    val credFlag = readMustChangeFlag(credSnap)
+    val roleFlag = readMustChangeFlag(roleSnap)
+    if (credFlag != null && roleFlag != null) {
+      if (credFlag == roleFlag) return credFlag
+      // If PWA updated only one document and Android updated the other, trust the fresher timestamp
+      // (breaking ties in favor of userCredentials, the authoritative password document).
+      val credUpdatedMs = credSnap?.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+      val roleUpdatedMs = roleSnap?.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+      return if (roleUpdatedMs > credUpdatedMs) roleFlag else credFlag
+    }
+    return credFlag ?: roleFlag ?: false
+  }
+
   companion object {
+    const val ACCOUNT_NOT_FOUND_MESSAGE = "Account does not exist. Contact Admin for creation of account."
     private val USERNAME_REGEX = Regex("^[a-z0-9._-]+$")
     private val EMAIL_KEY_REGEX = Regex("^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$")
   }

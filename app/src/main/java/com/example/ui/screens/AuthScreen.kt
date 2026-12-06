@@ -28,8 +28,10 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +45,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,6 +89,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
+  accountNotFoundEmail: String? = null,
+  onDismissAccountNotFound: () -> Unit = {},
   onCredentialCheckStateChange: (Boolean) -> Unit,
   onVerifyOnlineCredentials: suspend (FirebaseUser, String, String) -> OnlineCredentialVerifyResult,
   onOnlineCredentialVerified: (FirebaseUser, OnlineCredentialVerifyResult) -> Unit,
@@ -102,6 +108,83 @@ fun AuthScreen(
   var isCredentialLoading by remember { mutableStateOf(false) }
   var isGoogleLoading by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+  var localAccountNotFoundEmail by remember { mutableStateOf<String?>(null) }
+
+  val accountNotFoundTitle = stringResource(R.string.auth_account_not_found_title)
+  val accountNotFoundMessage = stringResource(R.string.auth_account_not_found_message)
+  val accountNotFoundOkLabel = stringResource(R.string.auth_account_not_found_ok)
+
+  LaunchedEffect(accountNotFoundEmail) {
+    if (accountNotFoundEmail != null) {
+      errorMessage = accountNotFoundMessage
+    }
+  }
+
+  val activeNotFoundEmail = accountNotFoundEmail ?: localAccountNotFoundEmail
+  if (activeNotFoundEmail != null) {
+    AlertDialog(
+      onDismissRequest = {
+        localAccountNotFoundEmail = null
+        onDismissAccountNotFound()
+      },
+      icon = {
+        Icon(
+          imageVector = Icons.Default.PersonOff,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.error
+        )
+      },
+      title = {
+        Text(
+          text = accountNotFoundTitle,
+          fontWeight = FontWeight.Bold,
+          textAlign = TextAlign.Center
+        )
+      },
+      text = {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          if (activeNotFoundEmail.isNotBlank()) {
+            Surface(
+              color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+              shape = RoundedCornerShape(10.dp)
+            ) {
+              Text(
+                text = activeNotFoundEmail,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+              )
+            }
+          }
+          Text(
+            text = accountNotFoundMessage,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            localAccountNotFoundEmail = null
+            onDismissAccountNotFound()
+          },
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("account_not_found_ok_btn")
+        ) {
+          Text(accountNotFoundOkLabel)
+        }
+      },
+      modifier = Modifier.testTag("account_not_found_dialog")
+    )
+  }
 
   fun submitOnlineCredentialLogin() {
     val cleanUser = username.trim()
@@ -111,6 +194,8 @@ fun AuthScreen(
     }
     focusManager.clearFocus()
     errorMessage = null
+    localAccountNotFoundEmail = null
+    onDismissAccountNotFound()
 
     if (DepotRoleManager.isOfflineTestAdminCredentials(cleanUser, password)) {
       onOfflineTestLogin()
@@ -140,6 +225,12 @@ fun AuthScreen(
               is OnlineCredentialVerifyResult.InvalidCredentials -> {
                 signOutAndWait(credentialManager)
                 errorMessage = verifyResult.message
+                onCredentialCheckStateChange(false)
+              }
+              is OnlineCredentialVerifyResult.AccountNotInDatabase -> {
+                signOutAndWait(credentialManager)
+                errorMessage = verifyResult.message
+                localAccountNotFoundEmail = verifyResult.email
                 onCredentialCheckStateChange(false)
               }
               is OnlineCredentialVerifyResult.AccountDoesNotExist,
@@ -384,6 +475,8 @@ fun AuthScreen(
         OutlinedButton(
           onClick = {
             errorMessage = null
+            localAccountNotFoundEmail = null
+            onDismissAccountNotFound()
             isGoogleLoading = true
             onGoogleSignInClicked(
               context = context,

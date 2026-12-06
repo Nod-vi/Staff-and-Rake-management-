@@ -387,7 +387,7 @@ class RakePositionEngineTest {
   }
 
   @Test
-  fun sheetFormattingHelpers_resolveDutyStaffTrainNumbersAndDoubleDashRakes() {
+  fun sheetFormattingHelpers_resolveDutyStaffTrainNumbersAndSingleDashRakes() {
     val date = LocalDate.of(2026, 11, 27)
     assertEquals("06:14.HRS", RakePositionEngine.dutyHoursLabel(RakePositionSession.MORNING))
     assertEquals("14:22.HRS", RakePositionEngine.dutyHoursLabel(RakePositionSession.EVENING))
@@ -404,8 +404,10 @@ class RakePositionEngineTest {
         mapOf(RakePositionTag.R1.name to "47999")
       )
     )
-    assertEquals("188456--188457", RakePositionEngine.formatSheetRakeNumber("188456-188457"))
-    assertEquals("048210--028181--038156", RakePositionEngine.formatSheetRakeNumber("048210-028181-038156"))
+    assertEquals("188456-188457", RakePositionEngine.formatSheetRakeNumber("188456-188457"))
+    assertEquals("188456-188457", RakePositionEngine.formatSheetRakeNumber("188456--188457"))
+    assertEquals("048210-028181-038156", RakePositionEngine.formatSheetRakeNumber("048210 - 028181 -- 038156"))
+    assertEquals("56B(12B)-81B(1B)-10B(20B)", RakePositionEngine.formatSheetRakeNumber("56B(12B)--81B(1B)–10B(20B)"))
     assertEquals("CANCELLED", RakePositionEngine.formatSheetRakeNumber(RakePositionEngine.CANCELLED_VALUE))
 
     val assignments = listOf(
@@ -432,7 +434,7 @@ class RakePositionEngineTest {
       )
     )
     assertEquals(
-      listOf("P RAM KUMAR--(SC)", "K DANIEL RAJ--(SC)"),
+      listOf("P RAM KUMAR-(SC)", "K DANIEL RAJ-(SC)"),
       RakePositionEngine.resolveOnDutyStaffLines(date, RakePositionSession.MORNING, assignments)
     )
   }

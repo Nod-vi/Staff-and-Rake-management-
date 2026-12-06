@@ -986,7 +986,8 @@ class LocalRosterRepository(
     require(cleanUsername.length >= 2 && !cleanUsername.contains(" ")) {
       "Username must be at least 2 characters with no spaces."
     }
-    require(password.length >= 4) { "Password must be at least 4 characters." }
+    val effectivePassword = password.ifBlank { DepotRoleManager.DEFAULT_USER_PASSWORD }
+    require(effectivePassword.length >= 4) { "Password must be at least 4 characters." }
     require(cleanName.isNotBlank()) { "Full name is required." }
 
     val duplicateUsername = _userProfiles.value.any {
@@ -1000,7 +1001,7 @@ class LocalRosterRepository(
     } else {
       role
     }
-    credentialsByUid[uid] = hashPassword(password)
+    credentialsByUid[uid] = hashPassword(effectivePassword)
     val now = Timestamp.now()
     val created = DepotUserProfile(
       id = uid,
@@ -1010,6 +1011,7 @@ class LocalRosterRepository(
       displayName = cleanName,
       role = effectiveRole.name,
       staffId = staffId.trim().take(128),
+      mustChangePassword = effectivePassword == DepotRoleManager.DEFAULT_USER_PASSWORD,
       updatedByUid = createdByUid,
       hasPassword = true,
       createdAt = now,

@@ -30,6 +30,7 @@ object DepotRoleManager {
   const val ADMIN_ACCOUNT_ID = "admin_vinod"
   const val ADMIN_USERNAME = "admin"
   const val DEFAULT_ADMIN_PASSWORD = "admin"
+  const val DEFAULT_USER_PASSWORD = "Test@123"
 
   const val OFFLINE_TEST_ADMIN_UID = "offline_test_admin"
   const val OFFLINE_TEST_ADMIN_DISPLAY_NAME = "Offline Test Admin"

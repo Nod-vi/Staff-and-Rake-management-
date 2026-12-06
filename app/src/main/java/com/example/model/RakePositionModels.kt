@@ -42,8 +42,8 @@ enum class RakePositionTag(
   R10("R10", RakePositionGroup.EMU, "R-10", "47222"),
   R11("R11", RakePositionGroup.EMU, "R-11", "47231"),
   R12("R12", RakePositionGroup.EMU, "R-12", "47253"),
-  TRAIN_67785("67785", RakePositionGroup.MEMU, "67785--FM-WADI", ""),
-  TRAIN_17694("17693", RakePositionGroup.MEMU, "17693--KCG--RC", ""),
+  TRAIN_67785("67785", RakePositionGroup.MEMU, "67785-FM-WADI", ""),
+  TRAIN_17694("17693", RakePositionGroup.MEMU, "17693-KCG-RC", ""),
   TRAIN_67776("67776", RakePositionGroup.MEMU, "67776-MRGA-KCG", ""),
   SC_MEMU("67764 (KZJ-SC)", RakePositionGroup.MEMU, "67764 (KZJ-SC)", ""),
   DKJ_MEMU("67765 (KZJ-DKJ)", RakePositionGroup.MEMU, "67765 (KZJ-DKJ)", ""),
@@ -111,7 +111,8 @@ object RakePositionEngine {
   const val MAX_CUSTOM_TEXT_LENGTH = 80
 
   private val shareDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy (EEE)")
-  private val singleDashBetweenTokensRegex = Regex("(?<!-)-(?!-)")
+  private val dashRunWithSpacesRegex = Regex("\\s*[-–—]+\\s*")
+  private val multiOrUnicodeDashRegex = Regex("[-–—]{2,}|[–—]")
 
   fun isCancelledSelection(rawValue: String?): Boolean {
     val clean = rawValue?.trim().orEmpty()
@@ -175,7 +176,7 @@ object RakePositionEngine {
       }
       .sortedBy { it.slotIndex }
       .map { assignment ->
-        "${assignment.staffName.trim().uppercase()}--(${assignment.dutyAreaEnum.shortCode})"
+        "${assignment.staffName.trim().uppercase()}-(${assignment.dutyAreaEnum.shortCode})"
       }
       .distinct()
       .toList()
@@ -185,8 +186,12 @@ object RakePositionEngine {
     val clean = rawDisplay.trim()
     if (clean.isBlank()) return ""
     if (isCancelledSelection(clean)) return CANCELLED_LABEL
-    if (isCustomText) return clean
-    return clean.replace(singleDashBetweenTokensRegex, "--")
+    if (isCustomText) {
+      return clean
+        .replace(Regex("\\s*[-–—]{2,}\\s*"), "-")
+        .replace(multiOrUnicodeDashRegex, "-")
+    }
+    return clean.replace(dashRunWithSpacesRegex, "-")
   }
 
   fun sanitizeTagTextMap(

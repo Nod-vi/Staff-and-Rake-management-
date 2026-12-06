@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,7 +70,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.auth.AccountRegistrationStatus
+import com.example.auth.DepotRoleManager
 import com.example.auth.OnlineAccountService
 import com.example.auth.UsernameAvailability
 import com.example.model.DepotUserProfile
@@ -185,6 +188,10 @@ fun RegistrationScreen(
       submitError = "Password must be at least 6 characters."
       return
     }
+    if (password == DepotRoleManager.DEFAULT_USER_PASSWORD) {
+      submitError = "Please choose a new password different from the default password (${DepotRoleManager.DEFAULT_USER_PASSWORD})."
+      return
+    }
     if (password != confirmPassword) {
       submitError = "Passwords do not match."
       return
@@ -271,22 +278,31 @@ fun RegistrationScreen(
               contentDescription = "Back to Login"
             )
           }
+          val isAdminCreated = registrationInfo.isAdminCreatedAccount
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Create Account",
+              text = if (isAdminCreated) {
+                stringResource(R.string.reg_admin_created_title)
+              } else {
+                "Complete Account Setup"
+              },
               style = MaterialTheme.typography.headlineSmall,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-              text = "Complete your PPIO Roster online registration",
+              text = if (isAdminCreated) {
+                stringResource(R.string.reg_admin_created_subtitle)
+              } else {
+                "Complete your PPIO Roster online registration"
+              },
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
           }
         }
 
-        // Required "Account does not exist" banner
+        // First-login password change / account setup banner
         Surface(
           color = SafetyAmberContainer.copy(alpha = 0.88f),
           shape = RoundedCornerShape(14.dp),
@@ -307,13 +323,21 @@ fun RegistrationScreen(
             )
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "Account does not exist",
+                text = if (registrationInfo.isAdminCreatedAccount) {
+                  stringResource(R.string.reg_admin_created_banner_title)
+                } else {
+                  "Complete Admin Account Setup"
+                },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = SafetyAmberOnContainer
               )
               Text(
-                text = "Please register below to link your Gmail account and create your online login.",
+                text = if (registrationInfo.isAdminCreatedAccount) {
+                  stringResource(R.string.reg_admin_created_banner_body)
+                } else {
+                  "Set your personal password and profile details below to activate your online login."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = SafetyAmberOnContainer
               )
@@ -444,7 +468,9 @@ fun RegistrationScreen(
             password = it.take(64)
             submitError = null
           },
-          label = { Text("Create Password *") },
+          label = {
+            Text(if (registrationInfo.isAdminCreatedAccount) "New Password *" else "Create Password *")
+          },
           leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
           trailingIcon = {
             IconButton(
@@ -462,7 +488,15 @@ fun RegistrationScreen(
           visualTransformation = passwordVisual,
           singleLine = true,
           enabled = !isSubmitting,
-          supportingText = { Text("Minimum 6 characters · Synced online with your Gmail") },
+          supportingText = {
+            Text(
+              if (registrationInfo.isAdminCreatedAccount) {
+                "Minimum 6 characters · Must be different from default (${DepotRoleManager.DEFAULT_USER_PASSWORD})"
+              } else {
+                "Minimum 6 characters · Synced online with your Gmail"
+              }
+            )
+          },
           keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Password,
             imeAction = ImeAction.Next
@@ -654,10 +688,14 @@ fun RegistrationScreen(
               strokeWidth = 2.dp
             )
             Spacer(modifier = Modifier.width(10.dp))
-            Text("Creating Account...", style = MaterialTheme.typography.labelLarge)
+            Text("Saving Account...", style = MaterialTheme.typography.labelLarge)
           } else {
             Text(
-              text = "Create Account",
+              text = if (registrationInfo.isAdminCreatedAccount) {
+                stringResource(R.string.reg_admin_created_submit)
+              } else {
+                "Activate Account"
+              },
               style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
             )
           }
