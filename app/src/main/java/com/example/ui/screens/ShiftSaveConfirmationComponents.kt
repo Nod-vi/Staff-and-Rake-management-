@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Warning
@@ -89,6 +90,7 @@ internal fun ShiftSaveActionBar(
   isApprovalWorkflow: Boolean,
   hasPendingDraft: Boolean,
   hasUnsavedEdits: Boolean,
+  isSaved: Boolean,
   assignedSlotCount: Int,
   unassignedCount: Int,
   isBusy: Boolean,
@@ -96,11 +98,22 @@ internal fun ShiftSaveActionBar(
   onDiscard: () -> Unit,
   modifier: Modifier = Modifier
 ) {
-  val primaryEnabled = !isBusy && (!isApprovalWorkflow || assignedSlotCount > 0)
+  val isConfirmedSaved = !hasUnsavedEdits && (
+    (!isApprovalWorkflow && isSaved) ||
+      (isApprovalWorkflow && hasPendingDraft)
+    )
+  val primaryEnabled = !isBusy && !isConfirmedSaved && (!isApprovalWorkflow || assignedSlotCount > 0)
   val primaryLabel = when {
+    !isApprovalWorkflow && isConfirmedSaved -> stringResource(R.string.shifts_saved_button)
     !isApprovalWorkflow -> stringResource(R.string.shifts_save_button)
-    hasPendingDraft && !hasUnsavedEdits -> stringResource(R.string.shifts_resend_for_approval_button)
+    isConfirmedSaved -> stringResource(R.string.shifts_sent_for_approval_button)
+    hasPendingDraft && hasUnsavedEdits -> stringResource(R.string.shifts_update_resend_button)
     else -> stringResource(R.string.shifts_send_for_approval_button)
+  }
+  val primaryIcon = when {
+    isConfirmedSaved -> Icons.Default.CheckCircle
+    isApprovalWorkflow -> Icons.AutoMirrored.Filled.Send
+    else -> Icons.Default.Save
   }
   val primaryAccentColor = if (isApprovalWorkflow) SignalEmerald else RailwayCobalt
   val primaryTestTag = if (isApprovalWorkflow) "bottom_submit_duty_draft_button" else "save_shifts_button"
@@ -143,13 +156,31 @@ internal fun ShiftSaveActionBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
-          if (hasUnsavedEdits) {
-            GlassPillBadge(
-              text = "UNSAVED",
-              tintColor = SafetyAmberContainer.copy(alpha = 0.8f),
-              textColor = SafetyAmberOnContainer,
-              borderColor = SafetyAmber
-            )
+          when {
+            hasUnsavedEdits -> {
+              GlassPillBadge(
+                text = "UNSAVED",
+                tintColor = SafetyAmberContainer.copy(alpha = 0.8f),
+                textColor = SafetyAmberOnContainer,
+                borderColor = SafetyAmber
+              )
+            }
+            !isApprovalWorkflow && isSaved -> {
+              GlassPillBadge(
+                text = stringResource(R.string.shifts_saved_badge),
+                tintColor = SignalEmeraldContainer.copy(alpha = 0.8f),
+                textColor = SignalEmeraldOnContainer,
+                borderColor = SignalEmerald
+              )
+            }
+            isApprovalWorkflow && hasPendingDraft -> {
+              GlassPillBadge(
+                text = stringResource(R.string.shifts_sent_badge),
+                tintColor = DepotTealContainer.copy(alpha = 0.8f),
+                textColor = DepotTealOnContainer,
+                borderColor = DepotTeal
+              )
+            }
           }
         }
 
@@ -178,10 +209,20 @@ internal fun ShiftSaveActionBar(
           onClick = onPrimaryAction,
           enabled = primaryEnabled,
           elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+          border = if (isConfirmedSaved) BorderStroke(1.2.dp, SignalEmerald) else null,
           colors = ButtonDefaults.buttonColors(
             containerColor = if (primaryEnabled) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
             contentColor = Color.White,
-            disabledContentColor = Color.White.copy(alpha = 0.85f)
+            disabledContainerColor = if (isConfirmedSaved) {
+              SignalEmeraldContainer.copy(alpha = 0.85f)
+            } else {
+              MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            },
+            disabledContentColor = if (isConfirmedSaved) {
+              SignalEmeraldOnContainer
+            } else {
+              Color.White.copy(alpha = 0.85f)
+            }
           ),
           contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
           shape = RoundedCornerShape(16.dp),
@@ -198,8 +239,9 @@ internal fun ShiftSaveActionBar(
             .testTag(primaryTestTag)
         ) {
           Icon(
-            imageVector = if (isApprovalWorkflow) Icons.AutoMirrored.Filled.Send else Icons.Default.Save,
+            imageVector = primaryIcon,
             contentDescription = null,
+            tint = if (isConfirmedSaved) SignalEmerald else Color.White,
             modifier = Modifier.size(18.dp)
           )
           Spacer(modifier = Modifier.width(8.dp))

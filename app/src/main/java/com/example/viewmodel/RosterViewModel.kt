@@ -6,9 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.auth.DepotRoleManager
 import com.example.data.DefaultRakeFormations
+import com.example.data.FileStagedShiftDraftStorage
 import com.example.data.FirestoreCacheSnapshotState
 import com.example.data.LocalRosterRepository
 import com.example.data.RosterRepository
+import com.example.data.StagedShiftDraftSnapshot
+import com.example.data.StagedShiftDraftStorage
 import com.example.domain.LeaveBalanceEngine
 import com.example.domain.RakeFormationEngine
 import com.example.domain.ShiftSchedulerEngine
@@ -102,7 +105,8 @@ class RosterViewModel(
   private val actorEmail: String = "",
   private val isCloudMode: Boolean = false,
   initialRole: UserRole = UserRole.SUPERVISOR,
-  private val localCacheRepository: LocalRosterRepository? = null
+  private val localCacheRepository: LocalRosterRepository? = null,
+  private val stagedDraftStorage: StagedShiftDraftStorage? = null
 ) : ViewModel() {
 
   private val _actorUid = MutableStateFlow(initialActorUid)
@@ -122,12 +126,46 @@ class RosterViewModel(
 
   private val _syncRetryTrigger = MutableStateFlow(0)
 
-  // Unsaved / locally staged shift assignments keyed by dutyDate (YYYY-MM-DD)
-  private val _stagedDraftsByDate = MutableStateFlow<Map<String, List<DraftSlotEntry>>>(emptyMap())
+  private val initialPersistedStagedSnapshot: StagedShiftDraftSnapshot = run {
+    val raw = stagedDraftStorage?.load() ?: StagedShiftDraftSnapshot()
+    if (raw.isEmpty) {
+      raw
+    } else {
+      val pruned = FileStagedShiftDraftStorage.pruneOlderThan(raw, LocalDate.now().minusDays(30))
+      if (pruned != raw) {
+        stagedDraftStorage?.save(pruned)
+      }
+      pruned
+    }
+  }
+
+  // Unsaved / locally staged shift assignments keyed by dutyDate (YYYY-MM-DD), persisted locally across restarts
+  private val _stagedDraftsByDate = MutableStateFlow(initialPersistedStagedSnapshot.draftsByDate)
   val stagedDraftsByDate: StateFlow<Map<String, List<DraftSlotEntry>>> = _stagedDraftsByDate.asStateFlow()
 
-  // Unsaved emergency override audit logs keyed by dutyDate (YYYY-MM-DD)
-  private val _stagedOverridesByDate = MutableStateFlow<Map<String, List<EmergencyOverrideLog>>>(emptyMap())
+  // Unsaved emergency override audit logs keyed by dutyDate (YYYY-MM-DD), persisted locally across restarts
+  private val _stagedOverridesByDate = MutableStateFlow(initialPersistedStagedSnapshot.overridesByDate)
+
+  // Duty dates explicitly saved during this session (cleared immediately when any new edit is staged)
+  private val _recentlySavedShiftDates = MutableStateFlow<Set<String>>(emptySet())
+  val recentlySavedShiftDates: StateFlow<Set<String>> = _recentlySavedShiftDates.asStateFlow()
+
+  private fun updateStagedState(
+    drafts: Map<String, List<DraftSlotEntry>> = _stagedDraftsByDate.value,
+    overrides: Map<String, List<EmergencyOverrideLog>> = _stagedOverridesByDate.value
+  ) {
+    _stagedDraftsByDate.value = drafts
+    _stagedOverridesByDate.value = overrides
+    val storage = stagedDraftStorage ?: return
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      storage.save(
+        StagedShiftDraftSnapshot(
+          draftsByDate = _stagedDraftsByDate.value,
+          overridesByDate = _stagedOverridesByDate.value
+        )
+      )
+    }
+  }
 
   fun retrySync() {
     _syncRetryTrigger.value += 1
@@ -774,9 +812,8 @@ class RosterViewModel(
       isEmergencyOverride = isEmergencyOverride,
       overrideReason = if (isEmergencyOverride) overrideReason.trim() else ""
     )
-    _stagedDraftsByDate.value = _stagedDraftsByDate.value + (dutyDateStr to (baseEntries + newEntry))
-
-    if (isEmergencyOverride && access.canDirectEditDuties) {
+    val updatedDrafts = _stagedDraftsByDate.value + (dutyDateStr to (baseEntries + newEntry))
+    val updatedOverrides = if (isEmergencyOverride && access.canDirectEditDuties) {
       val overrideLog = EmergencyOverrideLog(
         userId = depotId,
         date = slot.date,
@@ -789,8 +826,12 @@ class RosterViewModel(
       )
       val existingLogs = _stagedOverridesByDate.value[dutyDateStr].orEmpty()
         .filterNot { it.date == slot.date && it.shiftType == slot.shiftType.name && it.staffId == staff.id }
-      _stagedOverridesByDate.value = _stagedOverridesByDate.value + (dutyDateStr to (existingLogs + overrideLog))
+      _stagedOverridesByDate.value + (dutyDateStr to (existingLogs + overrideLog))
+    } else {
+      _stagedOverridesByDate.value
     }
+    _recentlySavedShiftDates.value = _recentlySavedShiftDates.value - dutyDateStr
+    updateStagedState(drafts = updatedDrafts, overrides = updatedOverrides)
 
     _actionStatus.value = if (access.canDraftDuties) {
       "Staged ${staff.name} in ${slot.label}. Tap Send for Approval once all staff are accounted for."
@@ -817,7 +858,8 @@ class RosterViewModel(
     }
     val updated = currentWorkingDraftForDutyDate(dutyDate)
       .filterNot { it.slotId == slotId }
-    _stagedDraftsByDate.value = _stagedDraftsByDate.value + (dutyDateStr to updated)
+    _recentlySavedShiftDates.value = _recentlySavedShiftDates.value - dutyDateStr
+    updateStagedState(drafts = _stagedDraftsByDate.value + (dutyDateStr to updated))
     _actionStatus.value = if (access.canDraftDuties) {
       "Removed slot from draft. Tap Send for Approval to submit."
     } else {
@@ -904,7 +946,8 @@ class RosterViewModel(
             overrideReason = a.overrideReason
           )
         }
-        _stagedDraftsByDate.value = _stagedDraftsByDate.value + (dutyDateStr to combinedBySlot.values.toList())
+        _recentlySavedShiftDates.value = _recentlySavedShiftDates.value - dutyDateStr
+        updateStagedState(drafts = _stagedDraftsByDate.value + (dutyDateStr to combinedBySlot.values.toList()))
         val actionHint = if (isApprovalWorkflow) "Tap Send for Approval to submit to Supervisor." else "Tap Save Shifts to publish to Duties."
         _actionStatus.value = if (generated.isEmpty()) {
           "All eligible slots are filled. $actionHint"
@@ -919,8 +962,10 @@ class RosterViewModel(
 
   fun discardStagedDraft(dutyDate: LocalDate) {
     val dutyDateStr = dutyDate.toString()
-    _stagedDraftsByDate.value = _stagedDraftsByDate.value - dutyDateStr
-    _stagedOverridesByDate.value = _stagedOverridesByDate.value - dutyDateStr
+    updateStagedState(
+      drafts = _stagedDraftsByDate.value - dutyDateStr,
+      overrides = _stagedOverridesByDate.value - dutyDateStr
+    )
     _actionStatus.value = "Discarded unsaved shift edits for $dutyDateStr."
   }
 
@@ -989,8 +1034,11 @@ class RosterViewModel(
             dispositions = dispositionEntries
           )
         }
-        _stagedDraftsByDate.value = _stagedDraftsByDate.value - dutyDateStr
-        _stagedOverridesByDate.value = _stagedOverridesByDate.value - dutyDateStr
+        updateStagedState(
+          drafts = _stagedDraftsByDate.value - dutyDateStr,
+          overrides = _stagedOverridesByDate.value - dutyDateStr
+        )
+        _recentlySavedShiftDates.value = _recentlySavedShiftDates.value + dutyDateStr
         val notes = buildList {
           if (leaveAppliedCount > 0) add("$leaveAppliedCount marked Leave")
           if (restAppliedCount > 0) add("$restAppliedCount marked Rest")
@@ -1077,8 +1125,10 @@ class RosterViewModel(
         withContext(NonCancellable) {
           repository.submitDutyDraft(draft)
         }
-        _stagedDraftsByDate.value = _stagedDraftsByDate.value - dutyDateStr
-        _stagedOverridesByDate.value = _stagedOverridesByDate.value - dutyDateStr
+        updateStagedState(
+          drafts = _stagedDraftsByDate.value - dutyDateStr,
+          overrides = _stagedOverridesByDate.value - dutyDateStr
+        )
         _actionStatus.value = "Sent $dutyDateStr (${proposedSlots.size} slots) for Supervisor approval. Duties will update after approval."
       } catch (e: CancellationException) {
         throw e
@@ -1122,8 +1172,11 @@ class RosterViewModel(
             dispositions = draft.unassignedDispositions
           )
         }
-        _stagedDraftsByDate.value = _stagedDraftsByDate.value - draft.dutyDate
-        _stagedOverridesByDate.value = _stagedOverridesByDate.value - draft.dutyDate
+        updateStagedState(
+          drafts = _stagedDraftsByDate.value - draft.dutyDate,
+          overrides = _stagedOverridesByDate.value - draft.dutyDate
+        )
+        _recentlySavedShiftDates.value = _recentlySavedShiftDates.value + draft.dutyDate
         val dispSummary = buildList {
           if (leaveAppliedCount > 0) add("$leaveAppliedCount marked Leave")
           if (restAppliedCount > 0) add("$restAppliedCount marked Rest")
@@ -1283,6 +1336,12 @@ class RosterViewModel(
           withContext(NonCancellable) {
             repository.batchSaveAssignments(generated, existingIds)
           }
+          val savedDateKeys = dutyDates.mapTo(HashSet()) { it.toString() }
+          updateStagedState(
+            drafts = _stagedDraftsByDate.value - savedDateKeys,
+            overrides = _stagedOverridesByDate.value - savedDateKeys
+          )
+          _recentlySavedShiftDates.value = _recentlySavedShiftDates.value + savedDateKeys
           _actionStatus.value = "Saved ${generated.size} shift slots for $scopeLabel."
         }
       } catch (e: CancellationException) {

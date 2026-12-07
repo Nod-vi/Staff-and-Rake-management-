@@ -144,6 +144,7 @@ import com.example.auth.APPCHECK_DEBUG_TOKEN_EXTRA
 import com.example.auth.authStateFlow
 import com.example.auth.configureAppCheck
 import com.example.auth.signOutAndWait
+import com.example.data.FileStagedShiftDraftStorage
 import com.example.data.FirestoreProvider
 import com.example.data.FirestoreRosterRepository
 import com.example.data.FirestoreSyncStatus
@@ -590,6 +591,11 @@ private fun PpioRosterShell(
         } else {
           LocalRosterRepository.getTestSandboxInstance(appContext)
         }
+        val draftScope = if (isCloudMode) {
+          "${DepotRoleManager.SHARED_DEPOT_ID}_${sessionUser.id}"
+        } else {
+          "sandbox_${DepotRoleManager.SHARED_DEPOT_ID}_${sessionUser.id}"
+        }
         RosterViewModel(
           repository = repository,
           depotId = DepotRoleManager.SHARED_DEPOT_ID,
@@ -598,7 +604,8 @@ private fun PpioRosterShell(
           actorEmail = if (isCloudMode) sessionUser.email.orEmpty() else "",
           isCloudMode = isCloudMode,
           initialRole = sessionUser.role,
-          localCacheRepository = if (isCloudMode) localRepository else null
+          localCacheRepository = if (isCloudMode) localRepository else null,
+          stagedDraftStorage = FileStagedShiftDraftStorage(appContext, draftScope)
         )
       }
     }
@@ -633,6 +640,7 @@ private fun PpioRosterShell(
   val shiftHandovers by rosterViewModel.shiftHandoversState.collectAsStateWithLifecycle()
   val shuntingInstructions by rosterViewModel.shuntingInstructionsState.collectAsStateWithLifecycle()
   val stagedDraftsByDate by rosterViewModel.stagedDraftsByDate.collectAsStateWithLifecycle()
+  val recentlySavedShiftDates by rosterViewModel.recentlySavedShiftDates.collectAsStateWithLifecycle()
   val isBusy by rosterViewModel.isBusy.collectAsStateWithLifecycle()
   val cacheSyncState by rosterViewModel.cacheSyncState.collectAsStateWithLifecycle()
 
@@ -1188,6 +1196,7 @@ private fun PpioRosterShell(
                     dutyDrafts = dutyDrafts,
                     dutyLocks = dutyLocks,
                     stagedDraftsByDate = stagedDraftsByDate,
+                    recentlySavedShiftDates = recentlySavedShiftDates,
                     isBusy = isBusy,
                     onSelectDate = rosterViewModel::selectDate,
                     onPrevDay = rosterViewModel::previousDay,

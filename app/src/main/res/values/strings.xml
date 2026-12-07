@@ -298,11 +298,16 @@
     <string name="reg_default_pwd_rejected">Please choose a new password different from the default password (Test@123).</string>
     <string name="users_default_password_notice">Default Password: Test@123 — New user will be asked to change this password immediately after signing in.</string>
     <string name="shifts_save_button">Save Shifts</string>
+    <string name="shifts_saved_button">Saved</string>
+    <string name="shifts_saved_badge">SAVED</string>
+    <string name="shifts_sent_badge">SENT</string>
     <string name="shifts_send_for_approval_button">Send for Approval</string>
+    <string name="shifts_sent_for_approval_button">Sent for Approval</string>
+    <string name="shifts_update_resend_button">Update &amp; Resend</string>
     <string name="shifts_resend_for_approval_button">Resend for Approval</string>
     <string name="shifts_discard_button">Discard</string>
     <string name="shifts_unsaved_banner_title">Unsaved Shift Assignments (%1$d slots)</string>
-    <string name="shifts_unsaved_banner_subtitle">Tap Save Shifts below to publish. Duties, Dashboard, and Technician apps update only after saving.</string>
+    <string name="shifts_unsaved_banner_subtitle">Retained locally in Shifts. Tap Save Shifts below to publish to Duties, Dashboard, and Technician apps.</string>
     <string name="shifts_all_staff_accounted">All staff accounted</string>
     <string name="shifts_unassigned_staff_count">%1$d unassigned staff</string>
     <string name="shifts_unassigned_dialog_title">Confirm Unassigned Staff</string>

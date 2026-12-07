@@ -145,6 +145,7 @@ fun ScheduleScreen(
   dutyDrafts: List<DutyApprovalRequest> = emptyList(),
   dutyLocks: List<DutyDateLock> = emptyList(),
   stagedDraftsByDate: Map<String, List<DraftSlotEntry>> = emptyMap(),
+  recentlySavedShiftDates: Set<String> = emptySet(),
   isBusy: Boolean,
   onSelectDate: (LocalDate) -> Unit,
   onPrevDay: () -> Unit,
@@ -182,6 +183,12 @@ fun ScheduleScreen(
   }
   val hasUnsentLocalStaged = roleAccess.canDraftDuties && stagedDraftsByDate.containsKey(selectedDateStr)
   val hasUnsavedDirectEdits = roleAccess.canDirectEditDuties && stagedDraftsByDate.containsKey(selectedDateStr)
+  val publishedCycleSlotCount = remember(assignments, cycleSlotIds) {
+    assignments.count { it.id in cycleSlotIds }
+  }
+  val isSavedDirectShifts = roleAccess.canDirectEditDuties &&
+    !hasUnsavedDirectEdits &&
+    (publishedCycleSlotCount > 0 || selectedDateStr in recentlySavedShiftDates)
 
   var previewingPendingDraftDate by remember { mutableStateOf<String?>(null) }
   val isPreviewingPendingDraft = roleAccess.canApproveDuties &&
@@ -613,6 +620,7 @@ fun ScheduleScreen(
           isApprovalWorkflow = roleAccess.canDraftDuties && !roleAccess.canDirectEditDuties,
           hasPendingDraft = selectedPendingDraft != null,
           hasUnsavedEdits = hasUnsavedDirectEdits || hasUnsentLocalStaged,
+          isSaved = isSavedDirectShifts,
           assignedSlotCount = cycleAssignedSlotCount,
           unassignedCount = unassignedCheck.unassignedStaff.size,
           isBusy = isBusy,
@@ -2021,19 +2029,32 @@ private fun StoremateDraftStatusCard(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+          val isSentUnchanged = pendingDraft != null && !hasUnsentLocalStaged
+          val cardSubmitEnabled = !isBusy && !isSentUnchanged && draftedSlotCount > 0
           Button(
             onClick = onSubmitForApproval,
-            enabled = !isBusy && draftedSlotCount > 0,
+            enabled = cardSubmitEnabled,
             elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+            border = if (isSentUnchanged) BorderStroke(1.2.dp, SignalEmerald) else null,
             colors = ButtonDefaults.buttonColors(
-              containerColor = if (!isBusy && draftedSlotCount > 0) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-              contentColor = Color.White
+              containerColor = if (cardSubmitEnabled) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+              contentColor = Color.White,
+              disabledContainerColor = if (isSentUnchanged) {
+                SignalEmeraldContainer.copy(alpha = 0.85f)
+              } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+              },
+              disabledContentColor = if (isSentUnchanged) {
+                SignalEmeraldOnContainer
+              } else {
+                Color.White.copy(alpha = 0.85f)
+              }
             ),
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
               .let { mod ->
-                if (!isBusy && draftedSlotCount > 0) {
+                if (cardSubmitEnabled) {
                   mod.liquidGlassAccent(shape = RoundedCornerShape(14.dp), baseColor = SignalEmerald)
                 } else {
                   mod
@@ -2043,10 +2064,19 @@ private fun StoremateDraftStatusCard(
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
             shape = RoundedCornerShape(14.dp)
           ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(
+              imageVector = if (isSentUnchanged) Icons.Default.CheckCircle else Icons.AutoMirrored.Filled.Send,
+              contentDescription = null,
+              tint = if (isSentUnchanged) SignalEmerald else Color.White,
+              modifier = Modifier.size(16.dp)
+            )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-              text = if (pendingDraft != null && !hasUnsentLocalStaged) "Resend Approval ($draftedSlotCount)" else "Send for Supervisor Approval",
+              text = when {
+                isSentUnchanged -> stringResource(R.string.shifts_sent_for_approval_button)
+                pendingDraft != null && hasUnsentLocalStaged -> stringResource(R.string.shifts_update_resend_button)
+                else -> "Send for Supervisor Approval"
+              },
               maxLines = 2,
               textAlign = TextAlign.Center
             )
