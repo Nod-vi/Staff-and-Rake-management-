@@ -2590,11 +2590,44 @@ test("Rake Position: 06/14 Station staff update Morning only, 14/22 Station staf
   await assertSucceeds(siDepot.collection("rakePositions").doc(otherDayMorningId).delete());
 });
 
-test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; shed-only staff are read-only", async () => {
+test("Online Defects: Only current active-shift Station Duty Technicians, Storemate, JE, SSE, Shift Incharge, and Admin can log defects", async () => {
   const STATION_TECH_UID = "station-tech-defect";
+  const OFF_DUTY_STATION_TECH_UID = "offduty-station-tech-defect";
   const SHED_TECH_UID = "shed-tech-defect";
+  const STOREMATE_DEFECT_UID = "storemate-defect-uid";
   const SI_UID = "si-defect-uid";
   const JE_UID = "je-defect-uid";
+  const SSE_DEFECT_UID = "sse-defect-uid";
+
+  // Compute current active IST shift station slot ID matching firestore.rules isCurrentlyOnStationDuty()
+  const istNow = new Date(Date.now() + 330 * 60 * 1000);
+  const istHour = istNow.getUTCHours();
+  const formatUtcIso = (d) =>
+    `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  const istTodayStr = formatUtcIso(istNow);
+  const istYesterdayStr = formatUtcIso(new Date(istNow.getTime() - 24 * 60 * 60 * 1000));
+  let activeShiftDate = istTodayStr;
+  let activeShiftType = "SHIFT_06_14";
+  let activeStationArea = "STATION_SC";
+  if (istHour >= 6 && istHour < 14) {
+    activeShiftDate = istTodayStr;
+    activeShiftType = "SHIFT_06_14";
+    activeStationArea = "STATION_SC";
+  } else if (istHour >= 14 && istHour < 22) {
+    activeShiftDate = istTodayStr;
+    activeShiftType = "SHIFT_14_22";
+    activeStationArea = "STATION_SC";
+  } else if (istHour >= 22) {
+    activeShiftDate = istTodayStr;
+    activeShiftType = "SHIFT_22_06";
+    activeStationArea = "STATION_UR";
+  } else {
+    activeShiftDate = istYesterdayStr;
+    activeShiftType = "SHIFT_22_06";
+    activeStationArea = "STATION_UR";
+  }
+  const activeStationSlotId = `${activeShiftDate}_${activeShiftType}_${activeStationArea}_0`;
+  const activeShedSlotId = `${activeShiftDate}_${activeShiftType}_SHED_1`;
 
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -2611,6 +2644,18 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
       createdAt: serverTs(),
       updatedAt: serverTs(),
     });
+    await depot.collection("staff").doc("staff_12").set({
+      userId: DEPOT_ID,
+      serialNo: 12,
+      name: "OFF DUTY STATION TECH",
+      designation: "SR_TECH",
+      competency: "NONE",
+      stationDuty: true,
+      shedDuty: true,
+      weeklyRestDay: "WEDNESDAY",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
     await depot.collection("staff").doc("staff_9").set({
       userId: DEPOT_ID,
       serialNo: 9,
@@ -2620,6 +2665,31 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
       stationDuty: false,
       shedDuty: true,
       weeklyRestDay: "TUESDAY",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    // Assign staff_7 to the CURRENT active shift's Station slot, and staff_9 to SHED in the same shift
+    await depot.collection("assignments").doc(activeStationSlotId).set({
+      userId: DEPOT_ID,
+      date: activeShiftDate,
+      shiftType: activeShiftType,
+      dutyArea: activeStationArea,
+      roleType: "GENERAL_DUTY",
+      slotIndex: 0,
+      staffId: "staff_7",
+      staffName: "P. RAM KUMAR",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await depot.collection("assignments").doc(activeShedSlotId).set({
+      userId: DEPOT_ID,
+      date: activeShiftDate,
+      shiftType: activeShiftType,
+      dutyArea: "SHED",
+      roleType: "GENERAL_DUTY",
+      slotIndex: 1,
+      staffId: "staff_9",
+      staffName: "R. YADAGIRI",
       createdAt: serverTs(),
       updatedAt: serverTs(),
     });
@@ -2633,12 +2703,32 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
       createdAt: serverTs(),
       updatedAt: serverTs(),
     });
+    await depot.collection("userRoles").doc(OFF_DUTY_STATION_TECH_UID).set({
+      uid: OFF_DUTY_STATION_TECH_UID,
+      email: "offduty.station.tech@rail.in",
+      displayName: "OFF DUTY STATION TECH",
+      role: "TECHNICIAN",
+      staffId: "staff_12",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
     await depot.collection("userRoles").doc(SHED_TECH_UID).set({
       uid: SHED_TECH_UID,
       email: "shed.tech@rail.in",
       displayName: "R. YADAGIRI",
       role: "TECHNICIAN",
       staffId: "staff_9",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
+    await depot.collection("userRoles").doc(STOREMATE_DEFECT_UID).set({
+      uid: STOREMATE_DEFECT_UID,
+      email: "storemate.defect@rail.in",
+      displayName: "Depot Storemate",
+      role: "STOREMATE",
+      staffId: "",
       updatedByUid: ADMIN_UID,
       createdAt: serverTs(),
       updatedAt: serverTs(),
@@ -2663,16 +2753,32 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
       createdAt: serverTs(),
       updatedAt: serverTs(),
     });
+    await depot.collection("userRoles").doc(SSE_DEFECT_UID).set({
+      uid: SSE_DEFECT_UID,
+      email: "sse.defect@rail.in",
+      displayName: "SSE Officer",
+      role: "SSE",
+      staffId: "",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    });
   });
 
   const unauthDepot = testEnv.unauthenticatedContext().firestore().collection("depots").doc(DEPOT_ID);
   const stationTechDepot = testEnv.authenticatedContext(STATION_TECH_UID, { email: "station.tech@rail.in", email_verified: true })
     .firestore().collection("depots").doc(DEPOT_ID);
+  const offDutyStationTechDepot = testEnv.authenticatedContext(OFF_DUTY_STATION_TECH_UID, { email: "offduty.station.tech@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
   const shedTechDepot = testEnv.authenticatedContext(SHED_TECH_UID, { email: "shed.tech@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const storemateDefectDepot = testEnv.authenticatedContext(STOREMATE_DEFECT_UID, { email: "storemate.defect@rail.in", email_verified: true })
     .firestore().collection("depots").doc(DEPOT_ID);
   const siDepot = testEnv.authenticatedContext(SI_UID, { email: "si.defect@rail.in", email_verified: true })
     .firestore().collection("depots").doc(DEPOT_ID);
   const jeDepot = testEnv.authenticatedContext(JE_UID, { email: "je.defect@rail.in", email_verified: true })
+    .firestore().collection("depots").doc(DEPOT_ID);
+  const sseDefectDepot = testEnv.authenticatedContext(SSE_DEFECT_UID, { email: "sse.defect@rail.in", email_verified: true })
     .firestore().collection("depots").doc(DEPOT_ID);
 
   const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
@@ -2701,11 +2807,12 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
     ...overrides,
   });
 
-  // Unauthenticated and Shed-only Technician CANNOT create defects
+  // Unauthenticated, Shed Technician, AND Station-qualified Technician NOT on current station shift CANNOT create defects
   await assertFails(unauthDepot.collection("onlineDefects").doc("def_unauth").set(makeDefect("x", "Anon", "TECHNICIAN")));
   await assertFails(shedTechDepot.collection("onlineDefects").doc("def_shed").set(makeDefect(SHED_TECH_UID, "R. YADAGIRI", "Technician")));
+  await assertFails(offDutyStationTechDepot.collection("onlineDefects").doc("def_offduty_station").set(makeDefect(OFF_DUTY_STATION_TECH_UID, "OFF DUTY STATION TECH", "Technician")));
 
-  // Station Duty Staff CANNOT spoof another user's reportedByUid, use retired MINOR/MAJOR/CRITICAL tags, or close ATTENDED immediately on create
+  // Current-shift Station Duty Staff CANNOT spoof another user's reportedByUid, use retired MINOR/MAJOR/CRITICAL tags, or close ATTENDED immediately on create
   await assertFails(
     stationTechDepot.collection("onlineDefects").doc("def_spoof").set(
       makeDefect(SI_UID, "Shift Incharge", "ShiftIncharge")
@@ -2732,13 +2839,39 @@ test("Online Defects: Station Duty Staff and Shift Incharge+ can log defects; sh
     )
   );
 
-  // Station Duty Staff CAN log valid OPEN defects with ATTENDED (stays OPEN) and TEMPORARILY_ATTENDED, including up to 3 photos
+  // Current-shift Station Duty Staff CAN log valid OPEN defects with ATTENDED (stays OPEN) and TEMPORARILY_ATTENDED, including up to 3 photos
   await assertSucceeds(
     stationTechDepot.collection("onlineDefects").doc("def_station_1").set(
       makeDefect(STATION_TECH_UID, "P. RAM KUMAR", "Station Duty Staff", {
         severity: "ATTENDED",
         photoBase64List: ["/9j/4AAQSkZJRgABAQAAAQABAAD/photo1", "/9j/4AAQSkZJRgABAQAAAQABAAD/photo2"],
       })
+    )
+  );
+
+  // Storemate, JE, SSE, Shift Incharge, and Admin CAN ALL log defects even without Station Duty slot
+  await assertSucceeds(
+    storemateDefectDepot.collection("onlineDefects").doc("def_storemate_1").set(
+      makeDefect(STOREMATE_DEFECT_UID, "Depot Storemate", "Storemate", {
+        severity: "TEMPORARILY_ATTENDED",
+        defectDescription: "Pantograph carbon strip inspection requested",
+      })
+    )
+  );
+  await assertFails(storemateDefectDepot.collection("onlineDefects").doc("def_storemate_1").delete());
+  await assertSucceeds(
+    jeDepot.collection("onlineDefects").doc("def_je_1").set(
+      makeDefect(JE_UID, "JE Officer", "JE")
+    )
+  );
+  await assertSucceeds(
+    sseDefectDepot.collection("onlineDefects").doc("def_sse_1").set(
+      makeDefect(SSE_DEFECT_UID, "SSE Officer", "SSE")
+    )
+  );
+  await assertSucceeds(
+    adminDepot.collection("onlineDefects").doc("def_admin_1").set(
+      makeDefect(ADMIN_UID, "Admin", "Admin")
     )
   );
 
@@ -2936,6 +3069,11 @@ test("Leave cancellation & back-dated modification: staff can only delete own un
       endDate: istDateOffset(1),
       status: "PENDING",
     });
+    await seedLeave("lv_tech_pending_editable", {
+      startDate: istDateOffset(2),
+      endDate: istDateOffset(3),
+      status: "PENDING",
+    });
     await seedLeave("lv_tech_approved_upcoming", {
       startDate: istDateOffset(5),
       endDate: istDateOffset(6),
@@ -2978,6 +3116,48 @@ test("Leave cancellation & back-dated modification: staff can only delete own un
     email_verified: true,
   }).firestore().collection("depots").doc(DEPOT_ID);
   const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  // Technician CAN edit leaveType, startDate, endDate, and notes on own non-backdated PENDING leave
+  await assertSucceeds(
+    techDepot.collection("leaves").doc("lv_tech_pending_editable").update({
+      leaveType: "LAP",
+      startDate: istDateOffset(3),
+      endDate: istDateOffset(4),
+      notes: "Updated personal reason while pending",
+      updatedAt: serverTs(),
+    })
+  );
+  // Technician CANNOT self-approve, back-date, edit own APPROVED leave, edit back-dated PENDING leave, or edit another staff's leave
+  await assertFails(
+    techDepot.collection("leaves").doc("lv_tech_pending_editable").update({
+      status: "APPROVED",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    techDepot.collection("leaves").doc("lv_tech_pending_editable").update({
+      startDate: istDateOffset(-1),
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    techDepot.collection("leaves").doc("lv_tech_approved_upcoming").update({
+      notes: "Trying to edit approved leave",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    techDepot.collection("leaves").doc("lv_tech_backdated_pending").update({
+      notes: "Trying to edit back-dated pending leave",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(
+    techDepot.collection("leaves").doc("lv_other_upcoming").update({
+      notes: "Trying to edit another staff pending leave",
+      updatedAt: serverTs(),
+    })
+  );
 
   // Staff CAN delete own unsanctioned leave (today) and own upcoming sanctioned leave
   await assertSucceeds(techDepot.collection("leaves").doc("lv_tech_pending_today").delete());

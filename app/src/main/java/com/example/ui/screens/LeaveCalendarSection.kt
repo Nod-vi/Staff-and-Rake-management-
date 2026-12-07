@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Weekend
@@ -54,6 +55,7 @@ import com.example.domain.LeaveCalendarDayInfo
 import com.example.domain.MonthlyLeaveCalendarData
 import com.example.domain.StaffTightnessLevel
 import com.example.model.LeaveRecord
+import com.example.model.LeaveStatus
 import com.example.model.StaffMember
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
@@ -75,26 +77,40 @@ import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val MONTH_HEADER_FORMATTER = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH)
 private val DAY_DETAIL_FORMATTER = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale.ENGLISH)
+private val APPLIED_TIMESTAMP_FORMATTER = DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a", Locale.ENGLISH)
+
+private fun formatAppliedTimestamp(leave: LeaveRecord): String? {
+  val ts = leave.createdAt ?: return null
+  return runCatching {
+    Instant.ofEpochSecond(ts.seconds, ts.nanoseconds.toLong())
+      .atZone(ZoneId.systemDefault())
+      .format(APPLIED_TIMESTAMP_FORMATTER)
+  }.getOrNull()
+}
 
 fun LazyListScope.leaveCalendarItems(
   calendarData: MonthlyLeaveCalendarData,
   focusedDate: LocalDate,
   today: LocalDate,
   canApproveLeaves: Boolean,
+  canEditLeave: (LeaveRecord) -> Boolean = { false },
   isBusy: Boolean,
   onPrevMonth: () -> Unit,
   onNextMonth: () -> Unit,
   onJumpToday: () -> Unit,
   onSelectCalendarDate: (LocalDate) -> Unit,
   onApprovePendingLeave: (LeaveRecord) -> Unit,
-  onRejectPendingLeave: (LeaveRecord) -> Unit
+  onRejectPendingLeave: (LeaveRecord) -> Unit,
+  onEditLeave: (LeaveRecord) -> Unit = {}
 ) {
   item(key = "leave_cal_header", contentType = "cal_header") {
     LeaveCalendarMonthCard(
@@ -115,9 +131,11 @@ fun LazyListScope.leaveCalendarItems(
       LeaveCalendarDayDetailCard(
         dayInfo = selectedDayInfo,
         canApproveLeaves = canApproveLeaves,
+        canEditLeave = canEditLeave,
         isBusy = isBusy,
         onApprovePendingLeave = onApprovePendingLeave,
-        onRejectPendingLeave = onRejectPendingLeave
+        onRejectPendingLeave = onRejectPendingLeave,
+        onEditLeave = onEditLeave
       )
     }
   }
@@ -446,9 +464,11 @@ private fun CalendarLegendDot(color: Color, label: String) {
 private fun LeaveCalendarDayDetailCard(
   dayInfo: LeaveCalendarDayInfo,
   canApproveLeaves: Boolean,
+  canEditLeave: (LeaveRecord) -> Boolean,
   isBusy: Boolean,
   onApprovePendingLeave: (LeaveRecord) -> Unit,
-  onRejectPendingLeave: (LeaveRecord) -> Unit
+  onRejectPendingLeave: (LeaveRecord) -> Unit,
+  onEditLeave: (LeaveRecord) -> Unit
 ) {
   val (statusBg, statusFg, statusBorder) = when (dayInfo.tightnessLevel) {
     StaffTightnessLevel.CRITICAL -> Triple(SignalCrimsonContainer, SignalCrimsonOnContainer, SignalCrimson)
@@ -493,7 +513,8 @@ private fun LeaveCalendarDayDetailCard(
         )
       }
 
-      if (dayInfo.approvedLeaves.isEmpty() && dayInfo.pendingLeaves.isEmpty()) {
+      val orderedLeaves = dayInfo.allLeavesChronological
+      if (orderedLeaves.isEmpty()) {
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = SignalEmeraldContainer.copy(alpha = 0.40f),
@@ -506,65 +527,49 @@ private fun LeaveCalendarDayDetailCard(
             modifier = Modifier.padding(12.dp)
           )
         }
-      }
-
-      if (dayInfo.approvedLeaves.isNotEmpty()) {
+      } else {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
           ) {
-            Icon(
-              imageVector = Icons.Default.EventBusy,
-              contentDescription = null,
-              tint = SignalCrimson,
-              modifier = Modifier.size(16.dp)
-            )
-            Text(
-              text = "Approved Leave (${dayInfo.approvedLeaves.size})",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.SemiBold,
-              color = SignalCrimsonOnContainer
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(
+                imageVector = Icons.Default.EventBusy,
+                contentDescription = null,
+                tint = SignalCrimson,
+                modifier = Modifier.size(16.dp)
+              )
+              Column {
+                Text(
+                  text = "Applied for Leave (${orderedLeaves.size})",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                  text = "Earliest applied first · Approved: ${dayInfo.approvedLeaves.size} · Pending: ${dayInfo.pendingLeaves.size}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+            }
           }
-          dayInfo.approvedLeaves.forEach { leave ->
+          orderedLeaves.forEachIndexed { index, leave ->
+            val isPending = leave.statusEnum == LeaveStatus.PENDING
             CalendarLeaveEntryRow(
+              orderNumber = index + 1,
               leave = leave,
-              isPending = false,
-              canApproveLeaves = false,
+              isPending = isPending,
+              canApproveLeaves = isPending && canApproveLeaves,
+              canEdit = canEditLeave(leave),
               isBusy = isBusy,
-              onApprove = {},
-              onReject = {}
-            )
-          }
-        }
-      }
-
-      if (dayInfo.pendingLeaves.isNotEmpty()) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-          ) {
-            Icon(
-              imageVector = Icons.Default.Warning,
-              contentDescription = null,
-              tint = SafetyAmber,
-              modifier = Modifier.size(16.dp)
-            )
-            Text(
-              text = "Pending Approval (${dayInfo.pendingLeaves.size})",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.SemiBold,
-              color = SafetyAmberOnContainer
-            )
-          }
-          dayInfo.pendingLeaves.forEach { leave ->
-            CalendarLeaveEntryRow(
-              leave = leave,
-              isPending = true,
-              canApproveLeaves = canApproveLeaves,
-              isBusy = isBusy,
+              onEdit = { onEditLeave(leave) },
               onApprove = { onApprovePendingLeave(leave) },
               onReject = { onRejectPendingLeave(leave) }
             )
@@ -613,21 +618,27 @@ private fun LeaveCalendarDayDetailCard(
 
 @Composable
 private fun CalendarLeaveEntryRow(
+  orderNumber: Int,
   leave: LeaveRecord,
   isPending: Boolean,
   canApproveLeaves: Boolean,
+  canEdit: Boolean,
   isBusy: Boolean,
+  onEdit: () -> Unit,
   onApprove: () -> Unit,
   onReject: () -> Unit
 ) {
   val tint = if (isPending) SafetyAmberContainer.copy(alpha = 0.40f) else SignalCrimsonContainer.copy(alpha = 0.30f)
   val border = if (isPending) SafetyAmber.copy(alpha = 0.55f) else SignalCrimson.copy(alpha = 0.45f)
+  val appliedLabel = formatAppliedTimestamp(leave)
 
   Surface(
     shape = RoundedCornerShape(14.dp),
     color = tint,
     border = BorderStroke(1.dp, border),
-    modifier = Modifier.fillMaxWidth()
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("cal_leave_row_${leave.id}")
   ) {
     Column(
       modifier = Modifier.padding(10.dp),
@@ -640,7 +651,7 @@ private fun CalendarLeaveEntryRow(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = leave.staffName,
+            text = "#$orderNumber  ${leave.staffName}",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2
@@ -653,14 +664,52 @@ private fun CalendarLeaveEntryRow(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
           )
+          if (appliedLabel != null) {
+            Text(
+              text = "Applied: $appliedLabel",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        GlassPillBadge(
-          text = leave.leaveTypeEnum.code,
-          tintColor = if (isPending) SafetyAmberContainer else SignalCrimsonContainer,
-          textColor = if (isPending) SafetyAmberOnContainer else SignalCrimsonOnContainer,
-          borderColor = if (isPending) SafetyAmber else SignalCrimson
-        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+          ) {
+            GlassPillBadge(
+              text = leave.leaveTypeEnum.code,
+              tintColor = if (isPending) SafetyAmberContainer else SignalCrimsonContainer,
+              textColor = if (isPending) SafetyAmberOnContainer else SignalCrimsonOnContainer,
+              borderColor = if (isPending) SafetyAmber else SignalCrimson
+            )
+            GlassPillBadge(
+              text = if (isPending) "PENDING" else "APPROVED",
+              tintColor = if (isPending) SafetyAmberContainer.copy(alpha = 0.72f) else SignalEmeraldContainer.copy(alpha = 0.72f),
+              textColor = if (isPending) SafetyAmberOnContainer else SignalEmeraldOnContainer,
+              borderColor = if (isPending) SafetyAmber else SignalEmerald
+            )
+          }
+          if (canEdit) {
+            IconButton(
+              onClick = onEdit,
+              enabled = !isBusy,
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("cal_edit_leave_${leave.id}")
+            ) {
+              Icon(
+                imageVector = Icons.Default.Edit,
+                contentDescription = "Edit pending leave application",
+                tint = MaterialTheme.colorScheme.primary
+              )
+            }
+          }
+        }
       }
 
       if (isPending && canApproveLeaves) {

@@ -98,6 +98,7 @@ fun LeaveEditDialog(
   existingLeaves: List<LeaveRecord>,
   assignments: List<ShiftSlotAssignment>,
   isBusy: Boolean,
+  canEditStatus: Boolean = true,
   canEditBackDates: Boolean = true,
   today: LocalDate = LocalDate.now(),
   onDismiss: () -> Unit,
@@ -110,7 +111,9 @@ fun LeaveEditDialog(
     autoClearConflictingShifts: Boolean
   ) -> Unit
 ) {
-  var selectedStatus by remember(leave) { mutableStateOf(leave.statusEnum) }
+  var selectedStatus by remember(leave, canEditStatus) {
+    mutableStateOf(if (canEditStatus) leave.statusEnum else LeaveStatus.PENDING)
+  }
   var selectedType by remember(leave) { mutableStateOf(leave.leaveTypeEnum) }
   var startDate by remember(leave) { mutableStateOf(LocalDate.parse(leave.startDate)) }
   var endDate by remember(leave) { mutableStateOf(LocalDate.parse(leave.endDate)) }
@@ -152,7 +155,7 @@ fun LeaveEditDialog(
     title = {
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-          text = "Update Leave & Status",
+          text = if (canEditStatus) "Update Leave & Status" else "Edit Pending Leave",
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold
         )
@@ -170,58 +173,75 @@ fun LeaveEditDialog(
           .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
-        Text("Leave Status", style = MaterialTheme.typography.labelLarge)
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-          LeaveStatus.entries.forEach { st ->
-            val selected = selectedStatus == st
-            val accentColor = when (st) {
-              LeaveStatus.APPROVED -> SignalEmerald
-              LeaveStatus.PENDING -> SafetyAmber
-              LeaveStatus.REJECTED, LeaveStatus.CANCELLED -> SignalCrimson
-            }
-            Box(
-              modifier = (if (selected) {
-                Modifier.liquidGlassAccent(
-                  shape = RoundedCornerShape(50),
-                  baseColor = accentColor,
-                  highlightColor = accentColor.copy(alpha = 0.85f)
+        if (canEditStatus) {
+          Text("Leave Status", style = MaterialTheme.typography.labelLarge)
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            LeaveStatus.entries.forEach { st ->
+              val selected = selectedStatus == st
+              val accentColor = when (st) {
+                LeaveStatus.APPROVED -> SignalEmerald
+                LeaveStatus.PENDING -> SafetyAmber
+                LeaveStatus.REJECTED, LeaveStatus.CANCELLED -> SignalCrimson
+              }
+              Box(
+                modifier = (if (selected) {
+                  Modifier.liquidGlassAccent(
+                    shape = RoundedCornerShape(50),
+                    baseColor = accentColor,
+                    highlightColor = accentColor.copy(alpha = 0.85f)
+                  )
+                } else {
+                  Modifier.liquidGlassSurface(
+                    shape = RoundedCornerShape(50),
+                    topColor = GlassSurfaceBright,
+                    bottomColor = GlassSurfaceSoft,
+                    borderWidth = 1.dp
+                  )
+                })
+                  .heightIn(min = 40.dp)
+                  .clickable { selectedStatus = st }
+                  .padding(horizontal = 12.dp, vertical = 8.dp)
+                  .testTag("edit_leave_status_${st.name}"),
+                contentAlignment = Alignment.Center
+              ) {
+                Text(
+                  text = st.label,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                  color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
                 )
-              } else {
-                Modifier.liquidGlassSurface(
-                  shape = RoundedCornerShape(50),
-                  topColor = GlassSurfaceBright,
-                  bottomColor = GlassSurfaceSoft,
-                  borderWidth = 1.dp
-                )
-              })
-                .heightIn(min = 40.dp)
-                .clickable { selectedStatus = st }
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .testTag("edit_leave_status_${st.name}"),
-              contentAlignment = Alignment.Center
-            ) {
-              Text(
-                text = st.label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
-              )
+              }
             }
           }
-        }
 
-        Text(
-          text = if (selectedStatus.blocksShiftDuty) {
-            "Approved status automatically excludes ${leave.staffName} from shift availability."
-          } else {
-            "${selectedStatus.label} status keeps ${leave.staffName} available for shift scheduling."
-          },
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+          Text(
+            text = if (selectedStatus.blocksShiftDuty) {
+              "Approved status automatically excludes ${leave.staffName} from shift availability."
+            } else {
+              "${selectedStatus.label} status keeps ${leave.staffName} available for shift scheduling."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        } else {
+          Surface(
+            color = SafetyAmberContainer,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("edit_leave_pending_lock_banner")
+          ) {
+            Text(
+              text = "Status: PENDING · You can edit leave type, dates, and remarks until SSE reviews this request.",
+              style = MaterialTheme.typography.bodySmall,
+              color = SafetyAmberOnContainer,
+              modifier = Modifier.padding(10.dp)
+            )
+          }
+        }
 
         Text("Leave Type", style = MaterialTheme.typography.labelLarge)
         FlowRow(
@@ -414,7 +434,11 @@ fun LeaveEditDialog(
             ) {
               Icon(Icons.Default.Warning, contentDescription = null, tint = SignalCrimson)
               Text(
-                text = "Only SSE or Admin can modify leaves in back dates.",
+                text = if (canEditStatus) {
+                  "Only SSE or Admin can modify leaves in back dates."
+                } else {
+                  "Start date cannot be earlier than today."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = SignalCrimsonOnContainer
               )

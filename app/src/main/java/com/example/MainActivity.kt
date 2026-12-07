@@ -1289,6 +1289,7 @@ private fun PpioRosterShell(
                     OnlineDefectsScreen(
                       rakes = rakes,
                       defects = onlineDefects,
+                      assignments = assignments,
                       roleAccess = resolvedRoleAccess,
                       linkedStaff = linkedStaffMember,
                       currentActorUid = displayedActorUid,

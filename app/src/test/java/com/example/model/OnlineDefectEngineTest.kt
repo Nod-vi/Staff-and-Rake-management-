@@ -24,7 +24,7 @@ class OnlineDefectEngineTest {
   )
 
   @Test
-  fun permissions_allowStationDutyStaffAndShiftInchargeAndAboveOnly() {
+  fun permissions_allowCurrentStationDutyTechniciansStoremateAndOfficersOnly() {
     val techAccess = RoleAccessPolicy.resolve(UserRole.TECHNICIAN)
     val storeAccess = RoleAccessPolicy.resolve(UserRole.STOREMATE)
     val siAccess = RoleAccessPolicy.resolve(UserRole.SHIFT_INCHARGE)
@@ -33,22 +33,62 @@ class OnlineDefectEngineTest {
     val supAccess = RoleAccessPolicy.resolve(UserRole.SUPERVISOR)
     val adminAccess = RoleAccessPolicy.resolve(UserRole.ADMIN)
 
-    // Station duty technician CAN log defects
-    assertTrue(OnlineDefectEngine.canLogOnlineDefects(techAccess, stationTechStaff))
-    // Shed-only technician and unlinked technician CANNOT log defects
-    assertFalse(OnlineDefectEngine.canLogOnlineDefects(techAccess, shedOnlyTechStaff))
-    assertFalse(OnlineDefectEngine.canLogOnlineDefects(techAccess, null))
-    // Shed-only storemate CANNOT log defects
-    assertFalse(OnlineDefectEngine.canLogOnlineDefects(storeAccess, shedOnlyTechStaff))
-    // Shift Incharge and all above roles CAN log defects even without stationDuty staff flag
-    assertTrue(OnlineDefectEngine.canLogOnlineDefects(siAccess, null))
-    assertTrue(OnlineDefectEngine.canLogOnlineDefects(jeAccess, null))
-    assertTrue(OnlineDefectEngine.canLogOnlineDefects(sseAccess, null))
-    assertTrue(OnlineDefectEngine.canLogOnlineDefects(supAccess, null))
-    assertTrue(OnlineDefectEngine.canLogOnlineDefects(adminAccess, null))
+    val morningNow = java.time.LocalDateTime.of(2026, 12, 6, 9, 30) // 06:00-14:00
+    val afternoonNow = java.time.LocalDateTime.of(2026, 12, 6, 16, 15) // 14:00-22:00
+    val lateNightNow = java.time.LocalDateTime.of(2026, 12, 6, 22, 45) // 22:00-23:59 (today night shift)
+    val afterMidnightNow = java.time.LocalDateTime.of(2026, 12, 7, 2, 10) // 00:00-05:59 (yesterday 2026-12-06 night shift)
 
-    // Delete is restricted to Shift Incharge and above (FULL_CONTROL on DEFECTS)
+    val morningStationSlot = ShiftSlotAssignment(
+      id = "2026-12-06_SHIFT_06_14_STATION_SC_0",
+      date = "2026-12-06",
+      shiftType = ShiftType.SHIFT_06_14.name,
+      dutyArea = DutyArea.STATION_SC.name,
+      staffId = stationTechStaff.id,
+      staffName = stationTechStaff.name
+    )
+    val morningShedSlot = ShiftSlotAssignment(
+      id = "2026-12-06_SHIFT_06_14_SHED_1",
+      date = "2026-12-06",
+      shiftType = ShiftType.SHIFT_06_14.name,
+      dutyArea = DutyArea.SHED.name,
+      staffId = shedOnlyTechStaff.id,
+      staffName = shedOnlyTechStaff.name
+    )
+    val nightUrStationSlot = ShiftSlotAssignment(
+      id = "2026-12-06_SHIFT_22_06_STATION_UR_0",
+      date = "2026-12-06",
+      shiftType = ShiftType.SHIFT_22_06.name,
+      dutyArea = DutyArea.STATION_UR.name,
+      staffId = stationTechStaff.id,
+      staffName = stationTechStaff.name
+    )
+
+    // Station-qualified technician NOT assigned to current station shift CANNOT log defects
+    assertFalse(OnlineDefectEngine.canLogOnlineDefects(techAccess, stationTechStaff, emptyList(), morningNow))
+    // Assigned to morning station shift CAN log during morning, CANNOT during afternoon
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(techAccess, stationTechStaff, listOf(morningStationSlot), morningNow))
+    assertFalse(OnlineDefectEngine.canLogOnlineDefects(techAccess, stationTechStaff, listOf(morningStationSlot), afternoonNow))
+    // Assigned to night station shift CAN log both at 22:45 and overnight at 02:10 next morning
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(techAccess, stationTechStaff, listOf(nightUrStationSlot), lateNightNow))
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(techAccess, stationTechStaff, listOf(nightUrStationSlot), afterMidnightNow))
+    assertFalse(OnlineDefectEngine.canLogOnlineDefects(techAccess, stationTechStaff, listOf(nightUrStationSlot), morningNow))
+
+    // Shed-duty technician in current shift and unlinked technician CANNOT log defects
+    assertFalse(OnlineDefectEngine.canLogOnlineDefects(techAccess, shedOnlyTechStaff, listOf(morningShedSlot), morningNow))
+    assertFalse(OnlineDefectEngine.canLogOnlineDefects(techAccess, null, listOf(morningStationSlot), morningNow))
+
+    // Storemate, Shift Incharge, JE, SSE, Supervisor, and Admin CAN ALWAYS log defects
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(storeAccess, shedOnlyTechStaff, emptyList(), morningNow))
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(storeAccess, null, emptyList(), morningNow))
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(siAccess, null, emptyList(), morningNow))
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(jeAccess, null, emptyList(), morningNow))
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(sseAccess, null, emptyList(), morningNow))
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(supAccess, null, emptyList(), morningNow))
+    assertTrue(OnlineDefectEngine.canLogOnlineDefects(adminAccess, null, emptyList(), morningNow))
+
+    // Delete is restricted to Shift Incharge and above (FULL_CONTROL on DEFECTS); Storemate & Tech cannot delete
     assertFalse(OnlineDefectEngine.canDeleteDefect(techAccess))
+    assertFalse(OnlineDefectEngine.canDeleteDefect(storeAccess))
     assertTrue(OnlineDefectEngine.canDeleteDefect(siAccess))
     assertTrue(OnlineDefectEngine.canDeleteDefect(jeAccess))
     assertTrue(OnlineDefectEngine.canDeleteDefect(sseAccess))

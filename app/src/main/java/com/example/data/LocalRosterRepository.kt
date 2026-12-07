@@ -1386,20 +1386,31 @@ class LocalRosterRepository(
     endDate: String,
     status: LeaveStatus,
     notes: String,
-    reviewedByName: String
+    reviewedByName: String,
+    isSelfPendingEdit: Boolean
   ) {
     mutex.withLock {
       _leaves.value = _leaves.value.map { existing ->
         if (existing.id == leaveId) {
-          existing.copy(
-            leaveType = leaveType.name,
-            startDate = startDate,
-            endDate = endDate,
-            status = status.name,
-            reviewedByName = reviewedByName.trim().take(100),
-            notes = notes.trim().take(300),
-            updatedAt = Timestamp.now()
-          )
+          if (isSelfPendingEdit) {
+            existing.copy(
+              leaveType = leaveType.name,
+              startDate = startDate,
+              endDate = endDate,
+              notes = notes.trim().take(300),
+              updatedAt = Timestamp.now()
+            )
+          } else {
+            existing.copy(
+              leaveType = leaveType.name,
+              startDate = startDate,
+              endDate = endDate,
+              status = status.name,
+              reviewedByName = reviewedByName.trim().take(100),
+              notes = notes.trim().take(300),
+              updatedAt = Timestamp.now()
+            )
+          }
         } else {
           existing
         }
@@ -1609,6 +1620,8 @@ class LocalRosterRepository(
           val startDate = o.optString("startDate", "")
           val endDate = o.optString("endDate", startDate)
           if (id.isBlank() || staffId.isBlank() || startDate.isBlank()) return@runCatching null
+          val createdSec = o.optLong("createdSec", 0L)
+          val createdNanos = o.optInt("createdNanos", 0)
           LeaveRecord(
             id = id,
             userId = LOCAL_USER_ID,
@@ -1623,7 +1636,8 @@ class LocalRosterRepository(
             forwardedToStaffId = o.optString("forwardedToStaffId", ""),
             forwardedToName = o.optString("forwardedToName", ""),
             reviewedByName = o.optString("reviewedByName", ""),
-            notes = o.optString("notes", "")
+            notes = o.optString("notes", ""),
+            createdAt = if (createdSec > 0L) Timestamp(createdSec, createdNanos) else null
           )
         }.getOrNull()
       }.sortedByDescending { it.startDate }
@@ -2371,6 +2385,8 @@ class LocalRosterRepository(
             put("forwardedToName", l.forwardedToName)
             put("reviewedByName", l.reviewedByName)
             put("notes", l.notes)
+            put("createdSec", l.createdAt?.seconds ?: 0L)
+            put("createdNanos", l.createdAt?.nanoseconds ?: 0)
           }
         )
       }

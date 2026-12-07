@@ -89,6 +89,29 @@ object LeaveRecordPolicy {
   }
 
   /**
+   * Staff self-editing of their own leave request while still under PENDING status:
+   * - Requires LEAVE access with EDIT_WITH_APPROVAL (`canApplyLeaveOnly`) and not READ_ONLY.
+   * - Must belong to the current user (`appliedByUid == actorUid` or `staffId == linkedStaffId`).
+   * - Current leave status MUST be `PENDING` (editing closes once approved, rejected, or cancelled).
+   * - Neither existing `startDate` nor `proposedStartDate` may be back-dated (`< today`).
+   */
+  fun canEditOwnPendingLeave(
+    leave: LeaveRecord,
+    roleAccess: ResolvedRoleAccess,
+    actorUid: String,
+    linkedStaffId: String,
+    today: LocalDate = LocalDate.now(),
+    proposedStartDate: LocalDate? = null
+  ): Boolean {
+    if (roleAccess.isReadOnlyLeave || !roleAccess.canApplyLeaveOnly) return false
+    if (!isOwnLeave(leave, actorUid, linkedStaffId)) return false
+    if (leave.statusEnum != LeaveStatus.PENDING) return false
+    if (isBackDated(leave, today)) return false
+    if (proposedStartDate != null && proposedStartDate.isBefore(today)) return false
+    return true
+  }
+
+  /**
    * Deleting / cancelling a leave record:
    * - Back-dated leaves (startDate < today): ONLY SSE or Admin with full Leave control.
    * - Non-back-dated leaves (startDate >= today):

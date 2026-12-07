@@ -94,6 +94,7 @@ import com.example.model.RakeCategory
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
 import com.example.model.ResolvedRoleAccess
+import com.example.model.ShiftSlotAssignment
 import com.example.model.StaffMember
 import com.example.share.DefectPhotoCodec
 import com.example.ui.components.DefectCardPhotoStrip
@@ -104,7 +105,9 @@ import com.example.ui.components.VoiceRemarkToggleButton
 import com.example.ui.components.VoiceTranscriptFormatter
 import com.example.ui.components.rememberVoiceDictationController
 import java.io.File
+import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.ui.theme.DepotTeal
@@ -150,6 +153,7 @@ private enum class DefectScopeFilter(val label: String) {
 fun OnlineDefectsScreen(
   rakes: List<RakeFormation>,
   defects: List<OnlineDefectRecord>,
+  assignments: List<ShiftSlotAssignment> = emptyList(),
   roleAccess: ResolvedRoleAccess,
   linkedStaff: StaffMember?,
   currentActorUid: String,
@@ -161,11 +165,21 @@ fun OnlineDefectsScreen(
 ) {
   val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
-  val canLogDefects = remember(roleAccess, linkedStaff) {
-    OnlineDefectEngine.canLogOnlineDefects(roleAccess, linkedStaff)
+  var currentDateTime by remember { mutableStateOf(LocalDateTime.now()) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      delay(30_000L)
+      currentDateTime = LocalDateTime.now()
+    }
   }
-  val isStationDutyAccessOnly = remember(roleAccess, linkedStaff) {
-    !roleAccess.canLogDefects && linkedStaff?.stationDuty == true
+  val isCurrentStationDuty = remember(linkedStaff, assignments, currentDateTime) {
+    OnlineDefectEngine.isCurrentlyOnStationDuty(linkedStaff, assignments, currentDateTime)
+  }
+  val canLogDefects = remember(roleAccess, isCurrentStationDuty) {
+    roleAccess.canLogDefects || isCurrentStationDuty
+  }
+  val isStationDutyAccessOnly = remember(roleAccess, isCurrentStationDuty) {
+    !roleAccess.canLogDefects && isCurrentStationDuty
   }
   val canDeleteDefects = roleAccess.canManageDefects
 
@@ -527,7 +541,7 @@ fun OnlineDefectsScreen(
                   borderColor = SignalEmerald
                 )
                 isStationDutyAccessOnly -> GlassPillBadge(
-                  text = "STATION DUTY ACCESS",
+                  text = "CURRENT STATION DUTY",
                   tintColor = DepotTealContainer.copy(alpha = 0.82f),
                   textColor = DepotTealOnContainer,
                   borderColor = DepotTeal

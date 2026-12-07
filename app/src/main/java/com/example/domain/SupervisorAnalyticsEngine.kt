@@ -32,7 +32,11 @@ data class LeaveCalendarDayInfo(
   val availableProjectedCount: Int,
   val minRequiredTotal: Int,
   val tightnessLevel: StaffTightnessLevel
-)
+) {
+  val allLeavesChronological: List<LeaveRecord>
+    get() = (approvedLeaves + pendingLeaves)
+      .sortedWith(SupervisorAnalyticsEngine.LEAVE_APPLIED_CHRONOLOGICAL_COMPARATOR)
+}
 
 data class MonthlyLeaveCalendarData(
   val yearMonth: YearMonth,
@@ -181,6 +185,19 @@ object SupervisorAnalyticsEngine {
     }
   }
 
+  /**
+   * Chronological first-come-first-served ordering by leave applied timestamp (`createdAt` ascending),
+   * placing the earliest-applied staff member on top with deterministic tie-breakers.
+   */
+  val LEAVE_APPLIED_CHRONOLOGICAL_COMPARATOR: Comparator<LeaveRecord> =
+    compareBy<LeaveRecord>(
+      { it.createdAt?.seconds ?: Long.MAX_VALUE },
+      { it.createdAt?.nanoseconds ?: Int.MAX_VALUE },
+      { it.startDate },
+      { it.id },
+      { it.staffName.uppercase() }
+    )
+
   private fun evaluateDayStaffing(
     date: LocalDate,
     activeDutyStaff: List<StaffMember>,
@@ -189,9 +206,11 @@ object SupervisorAnalyticsEngine {
     val dateStr = date.toString()
     val approvedOnDay = leaves
       .filter { it.statusEnum == LeaveStatus.APPROVED && it.coversDate(dateStr) }
+      .sortedWith(LEAVE_APPLIED_CHRONOLOGICAL_COMPARATOR)
       .distinctBy { it.staffId }
     val pendingOnDay = leaves
       .filter { it.statusEnum == LeaveStatus.PENDING && it.coversDate(dateStr) }
+      .sortedWith(LEAVE_APPLIED_CHRONOLOGICAL_COMPARATOR)
       .distinctBy { it.staffId }
 
     val approvedIds = approvedOnDay.mapTo(HashSet()) { it.staffId }

@@ -7,6 +7,7 @@ import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import java.time.LocalDate
+import java.time.LocalDateTime
 import kotlin.math.roundToInt
 
 enum class DefectSeverity(
@@ -137,14 +138,62 @@ data class OnlineDefectRecord(
 
 object OnlineDefectEngine {
 
+  private val STATION_DUTY_AREAS: Set<DutyArea> = setOf(
+    DutyArea.STATION_SC,
+    DutyArea.STATION_UR,
+    DutyArea.STATION_MED
+  )
+
   /**
-   * Station duty staff (linked StaffMember with stationDuty == true) and Shift Incharge & above
-   * roles (or any role with EDIT_WITH_APPROVAL / FULL_CONTROL on DEFECTS) can log online defects.
+   * Resolves the active operational shift and its assignment date for [now]:
+   * - 06:00–13:59 -> today's 06/14 Morning Shift
+   * - 14:00–21:59 -> today's 14/22 Afternoon Shift
+   * - 22:00–23:59 -> today's 22/06 Night Shift
+   * - 00:00–05:59 -> yesterday's 22/06 Night Shift (overnight shift continuing until 06:00)
+   */
+  fun activeShiftWindow(now: LocalDateTime = LocalDateTime.now()): Pair<LocalDate, ShiftType> {
+    val today = now.toLocalDate()
+    return when (now.hour) {
+      in 6..13 -> today to ShiftType.SHIFT_06_14
+      in 14..21 -> today to ShiftType.SHIFT_14_22
+      in 22..23 -> today to ShiftType.SHIFT_22_06
+      else -> today.minusDays(1) to ShiftType.SHIFT_22_06
+    }
+  }
+
+  /**
+   * Returns true only if [linkedStaff] is actively assigned to a Station Duty slot
+   * (`STATION_SC`, `STATION_UR`, or `STATION_MED`) in the currently running shift.
+   */
+  fun isCurrentlyOnStationDuty(
+    linkedStaff: StaffMember?,
+    assignments: List<ShiftSlotAssignment>,
+    now: LocalDateTime = LocalDateTime.now()
+  ): Boolean {
+    val staffId = linkedStaff?.id?.trim().orEmpty()
+    if (staffId.isBlank()) return false
+    val (activeDate, activeShift) = activeShiftWindow(now)
+    val activeDateStr = activeDate.toString()
+    return assignments.any { assignment ->
+      assignment.staffId == staffId &&
+        assignment.date == activeDateStr &&
+        assignment.shiftTypeEnum == activeShift &&
+        assignment.dutyAreaEnum in STATION_DUTY_AREAS
+    }
+  }
+
+  /**
+   * Roles with `EDIT_WITH_APPROVAL` or `FULL_CONTROL` on `DEFECTS` (Admin, SSE, Supervisor, JE,
+   * Shift Incharge, and Storemate by default) can always log online defects.
+   * Technicians (with `READ_ONLY` on `DEFECTS`) can log defects ONLY while actively assigned to
+   * a Station Duty slot in the current shift.
    */
   fun canLogOnlineDefects(
     roleAccess: ResolvedRoleAccess,
-    linkedStaff: StaffMember?
-  ): Boolean = roleAccess.canLogDefects || (linkedStaff?.stationDuty == true)
+    linkedStaff: StaffMember?,
+    assignments: List<ShiftSlotAssignment> = emptyList(),
+    now: LocalDateTime = LocalDateTime.now()
+  ): Boolean = roleAccess.canLogDefects || isCurrentlyOnStationDuty(linkedStaff, assignments, now)
 
   /**
    * Closing, resolving, or reopening any online defect is controlled per role by Admin

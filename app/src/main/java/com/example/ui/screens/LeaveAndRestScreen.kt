@@ -1330,6 +1330,13 @@ fun LeaveAndRestScreen(
               roleAccess = roleAccess,
               today = today
             )
+            val canEditOwnPending = LeaveRecordPolicy.canEditOwnPendingLeave(
+              leave = leave,
+              roleAccess = roleAccess,
+              actorUid = currentActorUid,
+              linkedStaffId = linkedStaffId,
+              today = today
+            )
             val canDeleteThisLeave = LeaveRecordPolicy.canDeleteOrCancelLeave(
               leave = leave,
               role = userRole,
@@ -1354,7 +1361,8 @@ fun LeaveAndRestScreen(
               referenceDate = selectedDate,
               today = today,
               isArchived = isCompletedArchived,
-              canApproveOrEdit = canModifyThisLeave,
+              canEdit = canModifyThisLeave || canEditOwnPending,
+              canApprove = canModifyThisLeave,
               canDelete = canDeleteThisLeave,
               restrictionHint = restrictionHint,
               isBusy = isBusy,
@@ -1371,6 +1379,20 @@ fun LeaveAndRestScreen(
           focusedDate = calendarFocusedDate,
           today = today,
           canApproveLeaves = canApproveLeaves,
+          canEditLeave = { leave ->
+            LeaveRecordPolicy.canModifyLeave(
+              leave = leave,
+              role = userRole,
+              roleAccess = roleAccess,
+              today = today
+            ) || LeaveRecordPolicy.canEditOwnPendingLeave(
+              leave = leave,
+              roleAccess = roleAccess,
+              actorUid = currentActorUid,
+              linkedStaffId = linkedStaffId,
+              today = today
+            )
+          },
           isBusy = isBusy,
           onPrevMonth = {
             val prev = calendarYearMonth.minusMonths(1)
@@ -1390,7 +1412,8 @@ fun LeaveAndRestScreen(
             calendarFocusedDateStr = tappedDate.toString()
           },
           onApprovePendingLeave = onApprovePendingLeave,
-          onRejectPendingLeave = onRejectPendingLeave
+          onRejectPendingLeave = onRejectPendingLeave,
+          onEditLeave = { leave -> editingLeave = leave }
         )
       } else {
         item(key = "rest_header", contentType = "rest_header") {
@@ -1532,6 +1555,7 @@ fun LeaveAndRestScreen(
       existingLeaves = leaves,
       assignments = assignments,
       isBusy = isBusy,
+      canEditStatus = canApproveLeaves,
       canEditBackDates = LeaveRecordPolicy.canManageBackDatedLeaves(userRole, roleAccess),
       today = today,
       onDismiss = { editingLeave = null },
@@ -1550,7 +1574,8 @@ private fun LeaveRecordCard(
   referenceDate: LocalDate,
   today: LocalDate,
   isArchived: Boolean,
-  canApproveOrEdit: Boolean,
+  canEdit: Boolean,
+  canApprove: Boolean,
   canDelete: Boolean,
   restrictionHint: String?,
   isBusy: Boolean,
@@ -1621,9 +1646,9 @@ private fun LeaveRecordCard(
             .padding(end = 6.dp)
         )
 
-        if (canApproveOrEdit || canDelete) {
+        if (canEdit || canDelete) {
           Row(verticalAlignment = Alignment.CenterVertically) {
-            if (canApproveOrEdit) {
+            if (canEdit) {
               IconButton(
                 onClick = onEdit,
                 modifier = Modifier
@@ -1632,7 +1657,7 @@ private fun LeaveRecordCard(
               ) {
                 Icon(
                   imageVector = Icons.Default.Edit,
-                  contentDescription = "Update leave status or period",
+                  contentDescription = if (canApprove) "Update leave status or period" else "Edit pending leave application",
                   tint = MaterialTheme.colorScheme.primary
                 )
               }
@@ -1728,7 +1753,7 @@ private fun LeaveRecordCard(
         }
       }
 
-      if (canApproveOrEdit && approvalStatus == LeaveStatus.PENDING) {
+      if (canApprove && approvalStatus == LeaveStatus.PENDING) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp)

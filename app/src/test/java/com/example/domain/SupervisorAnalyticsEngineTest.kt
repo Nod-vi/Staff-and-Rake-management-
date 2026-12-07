@@ -81,6 +81,75 @@ class SupervisorAnalyticsEngineTest {
   }
 
   @Test
+  fun buildMonthlyLeaveCalendar_ordersStaffChronologicallyByAppliedTimestampFirstAppliedOnTop() {
+    val dutyStaff = depotStaff.filter { !it.isSupervisory }
+    val firstApplicant = dutyStaff[0]
+    val secondApplicant = dutyStaff[1]
+    val thirdApplicant = dutyStaff[2]
+    val fourthApplicant = dutyStaff[3]
+
+    // Intentionally pass leaves in scrambled order with mixed APPROVED & PENDING statuses
+    val leaves = listOf(
+      LeaveRecord(
+        id = "lv_third",
+        staffId = thirdApplicant.id,
+        staffName = thirdApplicant.name,
+        leaveType = LeaveType.CL.name,
+        startDate = "2026-12-10",
+        endDate = "2026-12-10",
+        status = LeaveStatus.APPROVED.name,
+        createdAt = com.google.firebase.Timestamp(1_765_000_300L, 0)
+      ),
+      LeaveRecord(
+        id = "lv_fourth_no_ts",
+        staffId = fourthApplicant.id,
+        staffName = fourthApplicant.name,
+        leaveType = LeaveType.LAP.name,
+        startDate = "2026-12-10",
+        endDate = "2026-12-10",
+        status = LeaveStatus.PENDING.name,
+        createdAt = null
+      ),
+      LeaveRecord(
+        id = "lv_first",
+        staffId = firstApplicant.id,
+        staffName = firstApplicant.name,
+        leaveType = LeaveType.CL.name,
+        startDate = "2026-12-10",
+        endDate = "2026-12-12",
+        status = LeaveStatus.PENDING.name,
+        createdAt = com.google.firebase.Timestamp(1_765_000_100L, 0)
+      ),
+      LeaveRecord(
+        id = "lv_second",
+        staffId = secondApplicant.id,
+        staffName = secondApplicant.name,
+        leaveType = LeaveType.CL.name,
+        startDate = "2026-12-10",
+        endDate = "2026-12-11",
+        status = LeaveStatus.APPROVED.name,
+        createdAt = com.google.firebase.Timestamp(1_765_000_200L, 0)
+      )
+    )
+
+    val decCalendar = SupervisorAnalyticsEngine.buildMonthlyLeaveCalendar(
+      yearMonth = YearMonth.of(2026, 12),
+      staffList = depotStaff,
+      leaves = leaves
+    )
+    val dec10 = decCalendar.days.first { it.date == LocalDate.of(2026, 12, 10) }
+
+    // Unified chronological list: first applied on top regardless of Approved vs Pending
+    assertEquals(
+      listOf(firstApplicant.id, secondApplicant.id, thirdApplicant.id, fourthApplicant.id),
+      dec10.allLeavesChronological.map { it.staffId }
+    )
+    // Approved and pending sublists are also individually sorted earliest-applied first
+    assertEquals(listOf(secondApplicant.id, thirdApplicant.id), dec10.approvedLeaves.map { it.staffId })
+    assertEquals(listOf(firstApplicant.id, fourthApplicant.id), dec10.pendingLeaves.map { it.staffId })
+  }
+
+  @Test
   fun findOverFiveStaffShiftDates_detectsOnlyShiftsWithMoreThanFiveStaff() {
     val dutyStaff = depotStaff.filter { !it.isSupervisory }
 

@@ -211,4 +211,82 @@ class LeaveRecordPolicyTest {
     // Supervisor CAN still modify upcoming leaves when keeping startDate >= today
     assertTrue(LeaveRecordPolicy.canModifyLeave(upcoming, UserRole.SUPERVISOR, supAccess, today, LocalDate.of(2026, 12, 4)))
   }
+
+  @Test
+  fun staffMember_canEditOwnPendingLeaveOnly_lockedOnceApprovedRejectedOrBackDated() {
+    val techAccess = RoleAccessPolicy.resolve(UserRole.TECHNICIAN)
+    val storeAccess = RoleAccessPolicy.resolve(UserRole.STOREMATE)
+    val siAccess = RoleAccessPolicy.resolve(UserRole.SHIFT_INCHARGE) // READ_ONLY on LEAVE
+
+    val ownPendingToday = sampleLeave(
+      id = "own_p_today",
+      startDate = "2026-11-28",
+      endDate = "2026-11-29",
+      status = LeaveStatus.PENDING
+    )
+    val ownPendingUpcoming = sampleLeave(
+      id = "own_p_up",
+      startDate = "2026-12-03",
+      endDate = "2026-12-05",
+      status = LeaveStatus.PENDING
+    )
+    val ownApprovedUpcoming = sampleLeave(
+      id = "own_a_up",
+      startDate = "2026-12-03",
+      endDate = "2026-12-05",
+      status = LeaveStatus.APPROVED
+    )
+    val ownRejectedUpcoming = sampleLeave(
+      id = "own_r_up",
+      startDate = "2026-12-03",
+      endDate = "2026-12-05",
+      status = LeaveStatus.REJECTED
+    )
+    val ownPendingBackDated = sampleLeave(
+      id = "own_p_back",
+      startDate = "2026-11-26",
+      endDate = "2026-11-29",
+      status = LeaveStatus.PENDING
+    )
+    val otherPendingUpcoming = sampleLeave(
+      id = "other_p_up",
+      staffId = "staff_9",
+      staffName = "R. YADAGIRI",
+      startDate = "2026-12-03",
+      endDate = "2026-12-04",
+      status = LeaveStatus.PENDING,
+      appliedByUid = "uid_other"
+    )
+
+    // Technician & Storemate CAN edit their own non-backdated PENDING leave (today or upcoming)
+    assertTrue(LeaveRecordPolicy.canEditOwnPendingLeave(ownPendingToday, techAccess, "uid_tech_7", "staff_7", today))
+    assertTrue(
+      LeaveRecordPolicy.canEditOwnPendingLeave(
+        leave = ownPendingUpcoming,
+        roleAccess = techAccess,
+        actorUid = "uid_tech_7",
+        linkedStaffId = "staff_7",
+        today = today,
+        proposedStartDate = LocalDate.of(2026, 12, 4)
+      )
+    )
+    assertTrue(LeaveRecordPolicy.canEditOwnPendingLeave(ownPendingUpcoming, storeAccess, "uid_tech_7", "staff_7", today))
+
+    // Blocked: APPROVED, REJECTED, back-dated existing, proposed back-date, another staff's leave, or READ_ONLY role
+    assertFalse(LeaveRecordPolicy.canEditOwnPendingLeave(ownApprovedUpcoming, techAccess, "uid_tech_7", "staff_7", today))
+    assertFalse(LeaveRecordPolicy.canEditOwnPendingLeave(ownRejectedUpcoming, techAccess, "uid_tech_7", "staff_7", today))
+    assertFalse(LeaveRecordPolicy.canEditOwnPendingLeave(ownPendingBackDated, techAccess, "uid_tech_7", "staff_7", today))
+    assertFalse(
+      LeaveRecordPolicy.canEditOwnPendingLeave(
+        leave = ownPendingUpcoming,
+        roleAccess = techAccess,
+        actorUid = "uid_tech_7",
+        linkedStaffId = "staff_7",
+        today = today,
+        proposedStartDate = LocalDate.of(2026, 11, 25)
+      )
+    )
+    assertFalse(LeaveRecordPolicy.canEditOwnPendingLeave(otherPendingUpcoming, techAccess, "uid_tech_7", "staff_7", today))
+    assertFalse(LeaveRecordPolicy.canEditOwnPendingLeave(ownPendingUpcoming, siAccess, "uid_tech_7", "staff_7", today))
+  }
 }

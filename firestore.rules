@@ -67,7 +67,7 @@ service cloud.firestore {
             : 'READ_ONLY'
           )
         : role == 'STOREMATE' ? (
-            menu in ['SCHEDULE', 'LEAVE'] ? 'EDIT_WITH_APPROVAL'
+            menu in ['SCHEDULE', 'LEAVE', 'DEFECTS'] ? 'EDIT_WITH_APPROVAL'
             : menu in ['PERMISSIONS', 'USERS'] ? 'NONE'
             : 'READ_ONLY'
           )
@@ -203,9 +203,37 @@ service cloud.firestore {
              );
     }
 
+    function isCurrentlyOnStationDuty(uid) {
+      let staffId = userLinkedStaffId(uid);
+      let istNow = istTimestamp();
+      let hour = istNow.hours();
+      let todayStr = isoDateOf(istNow);
+      let yesterdayStr = isoDateOf(istNow - duration.value(24, 'h'));
+      return staffId != '' && (
+        (hour >= 6 && hour < 14 && (
+          isStaffAssignedToSlot(todayStr + '_SHIFT_06_14_STATION_SC_0', staffId) ||
+          isStaffAssignedToSlot(todayStr + '_SHIFT_06_14_STATION_SC_1', staffId)
+        )) ||
+        (hour >= 14 && hour < 22 && (
+          isStaffAssignedToSlot(todayStr + '_SHIFT_14_22_STATION_SC_0', staffId) ||
+          isStaffAssignedToSlot(todayStr + '_SHIFT_14_22_STATION_SC_1', staffId)
+        )) ||
+        (hour >= 22 && (
+          isStaffAssignedToSlot(todayStr + '_SHIFT_22_06_STATION_UR_0', staffId) ||
+          isStaffAssignedToSlot(todayStr + '_SHIFT_22_06_STATION_UR_1', staffId) ||
+          isStaffAssignedToSlot(todayStr + '_SHIFT_22_06_STATION_MED_0', staffId)
+        )) ||
+        (hour < 6 && (
+          isStaffAssignedToSlot(yesterdayStr + '_SHIFT_22_06_STATION_UR_0', staffId) ||
+          isStaffAssignedToSlot(yesterdayStr + '_SHIFT_22_06_STATION_UR_1', staffId) ||
+          isStaffAssignedToSlot(yesterdayStr + '_SHIFT_22_06_STATION_MED_0', staffId)
+        ))
+      );
+    }
+
     function canLogOnlineDefects() {
       return hasEditOrFullControl('DEFECTS') ||
-             (isSignedIn() && isStationDutyStaff(request.auth.uid));
+             (isSignedIn() && isCurrentlyOnStationDuty(request.auth.uid));
     }
 
     function defaultJobCardAccess(role) {
@@ -276,12 +304,19 @@ service cloud.firestore {
       return n < 10 ? ('0' + string(n)) : string(n);
     }
 
-    // Indian Railways depot date in IST (UTC+05:30) for back-date & upcoming leave checks
-    function serverDateIso() {
-      let t = request.time + duration.value(330, 'm');
+    function istTimestamp() {
+      return request.time + duration.value(330, 'm');
+    }
+
+    function isoDateOf(t) {
       let m = t.month();
       let d = t.day();
       return string(t.year()) + '-' + (m < 10 ? '0' : '') + string(m) + '-' + (d < 10 ? '0' : '') + string(d);
+    }
+
+    // Indian Railways depot date in IST (UTC+05:30) for back-date & upcoming leave checks
+    function serverDateIso() {
+      return isoDateOf(istTimestamp());
     }
 
     function isPastDepotDate(dateStr) {
@@ -326,7 +361,13 @@ service cloud.firestore {
       let lvl = role == '' ? 'NONE' : resolvedRoleMenuLevel(role, 'LEAVE');
       let todayStr = serverDateIso();
       let touchesBackDate = existing().startDate < todayStr || incoming().startDate < todayStr;
-      return lvl == 'FULL_CONTROL' && (!touchesBackDate || role in ['ADMIN', 'SSE']);
+      return (lvl == 'FULL_CONTROL' && (!touchesBackDate || role in ['ADMIN', 'SSE'])) ||
+             (lvl == 'EDIT_WITH_APPROVAL' &&
+              isOwnLeaveRecord(existing()) &&
+              existing().status == 'PENDING' &&
+              incoming().status == 'PENDING' &&
+              !touchesBackDate &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['leaveType', 'startDate', 'endDate', 'notes', 'updatedAt']));
     }
 
     function canManageTargetUserRole(isExistingAdmin, isIncomingAdmin) {

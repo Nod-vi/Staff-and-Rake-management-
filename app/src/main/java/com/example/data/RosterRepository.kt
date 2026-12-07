@@ -213,7 +213,8 @@ interface RosterRepository {
     endDate: String,
     status: LeaveStatus,
     notes: String,
-    reviewedByName: String = ""
+    reviewedByName: String = "",
+    isSelfPendingEdit: Boolean = false
   )
   suspend fun deleteLeaveRecord(leaveId: String)
   suspend fun logEmergencyOverride(log: EmergencyOverrideLog): String

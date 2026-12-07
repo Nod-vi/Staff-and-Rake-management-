@@ -2907,12 +2907,21 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     endDate: String,
     status: LeaveStatus,
     notes: String,
-    reviewedByName: String
+    reviewedByName: String,
+    isSelfPendingEdit: Boolean
   ) {
     requireAuthUid()
     val docRef = depotDoc().collection("leaves").document(leaveId)
     try {
-      docRef.update(
+      val updates = if (isSelfPendingEdit) {
+        mapOf(
+          "leaveType" to leaveType.name,
+          "startDate" to startDate,
+          "endDate" to endDate,
+          "notes" to notes.trim().take(300),
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      } else {
         mapOf(
           "leaveType" to leaveType.name,
           "startDate" to startDate,
@@ -2922,7 +2931,8 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
           "notes" to notes.trim().take(300),
           "updatedAt" to FieldValue.serverTimestamp()
         )
-      ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+      }
+      docRef.update(updates).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

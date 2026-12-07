@@ -44,11 +44,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.domain.ShiftSchedulerEngine
 import com.example.domain.SupervisorAnalyticsEngine
 import com.example.model.DepotSettings
@@ -407,16 +409,36 @@ fun DashboardScreen(
       bottomColor = GlassSurfaceMid
     ) {
       val useScrollableTabs = availableModes.size > 3
+      val fontScale = LocalDensity.current.fontScale
+      val compactTabTextStyle = if (fontScale > 1.12f) {
+        MaterialTheme.typography.labelMedium.copy(
+          fontSize = 11.sp,
+          lineHeight = 14.sp,
+          letterSpacing = (-0.2).sp
+        )
+      } else {
+        MaterialTheme.typography.labelMedium.copy(
+          fontSize = 12.5.sp,
+          lineHeight = 15.sp,
+          letterSpacing = (-0.1).sp
+        )
+      }
       Row(
         modifier = Modifier
           .fillMaxWidth()
           .let { if (useScrollableTabs) it.horizontalScroll(rememberScrollState()) else it }
-          .padding(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+          .padding(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
       ) {
         availableModes.forEach { mode ->
           val selected = effectiveMode == mode
+          val tabWeight = when (mode) {
+            SupervisorDashboardMode.OVERVIEW -> 0.86f
+            SupervisorDashboardMode.PERFORMANCE -> 1.07f
+            SupervisorDashboardMode.RAKE_POSITION -> 1.07f
+          }
+          val isSingleWord = !mode.label.contains(' ')
           Box(
             modifier = (if (selected) {
               Modifier.liquidGlassAccent(shape = RoundedCornerShape(14.dp))
@@ -428,20 +450,21 @@ fun DashboardScreen(
                 borderWidth = 1.dp
               )
             })
-              .let { if (useScrollableTabs) it.widthIn(min = 96.dp) else it.weight(1f) }
+              .let { if (useScrollableTabs) it.widthIn(min = 96.dp) else it.weight(tabWeight) }
               .heightIn(min = 48.dp)
               .clickable { activeMode = mode }
-              .padding(horizontal = if (useScrollableTabs) 14.dp else 8.dp, vertical = 10.dp)
+              .padding(horizontal = if (useScrollableTabs) 14.dp else 4.dp, vertical = 8.dp)
               .testTag(mode.tag),
             contentAlignment = Alignment.Center
           ) {
             Text(
               text = mode.label,
-              style = MaterialTheme.typography.labelLarge,
+              style = compactTabTextStyle,
               fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
               color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
               textAlign = TextAlign.Center,
-              maxLines = if (useScrollableTabs) 1 else 2,
+              maxLines = if (useScrollableTabs || isSingleWord) 1 else 2,
+              softWrap = !useScrollableTabs && !isSingleWord,
               overflow = TextOverflow.Ellipsis
             )
           }

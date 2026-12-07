@@ -304,22 +304,25 @@ fun RakePositionTabContent(
             }
             Column(
               modifier = Modifier.weight(1f),
-              verticalArrangement = Arrangement.spacedBy(2.dp)
+              verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
               ) {
                 Text(
                   text = stringResource(R.string.rake_position_kzj_share_toggle_title),
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSurface
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.align(Alignment.CenterVertically)
                 )
                 GlassPillBadge(
                   text = stringResource(R.string.rake_position_admin_only_badge),
                   tintColor = RailwayCobaltContainer,
-                  textColor = RailwayCobaltOnContainer
+                  textColor = RailwayCobaltOnContainer,
+                  maxLines = 1,
+                  modifier = Modifier.align(Alignment.CenterVertically)
                 )
               }
               Text(

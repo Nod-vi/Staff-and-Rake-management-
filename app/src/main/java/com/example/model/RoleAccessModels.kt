@@ -54,7 +54,7 @@ enum class DepotMenuItem(
     }
     DEFECTS -> when (level) {
       MenuAccessLevel.NONE -> "Hidden from navigation"
-      MenuAccessLevel.READ_ONLY -> "View online defects (Station Duty Staff can still log)"
+      MenuAccessLevel.READ_ONLY -> "View online defects (Current Station Duty staff can log)"
       MenuAccessLevel.EDIT_WITH_APPROVAL -> "Log online defects (Job Card & closing controlled below)"
       MenuAccessLevel.FULL_CONTROL -> "Log & delete online defects (Job Card & closing controlled below)"
     }
@@ -235,7 +235,7 @@ object RoleAccessPolicy {
         DepotMenuItem.LEAVE -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.PERMISSIONS -> MenuAccessLevel.NONE
         DepotMenuItem.RAKES -> MenuAccessLevel.READ_ONLY
-        DepotMenuItem.DEFECTS -> MenuAccessLevel.READ_ONLY
+        DepotMenuItem.DEFECTS -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.STAFF -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.USERS -> MenuAccessLevel.NONE
         DepotMenuItem.AI -> MenuAccessLevel.READ_ONLY

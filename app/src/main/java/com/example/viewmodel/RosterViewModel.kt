@@ -2316,29 +2316,54 @@ class RosterViewModel(
   ) {
     val access = currentAccess()
     val role = _userRole.value
+    val linkedStaffId = currentUserProfile.value?.staffId?.trim().orEmpty()
     val today = LocalDate.now()
-    if (!access.canManageLeaves) {
-      _actionStatus.value = "Full Control on Leave & Rest is required to approve or update leave records."
-      return
-    }
-    if (!com.example.domain.LeaveRecordPolicy.canModifyLeave(
+    val isFullControlManager = access.canManageLeaves
+    val isSelfPendingEdit = !isFullControlManager
+
+    if (isFullControlManager) {
+      if (!com.example.domain.LeaveRecordPolicy.canModifyLeave(
+          leave = leave,
+          role = role,
+          roleAccess = access,
+          today = today,
+          proposedStartDate = startDate
+        )
+      ) {
+        _actionStatus.value = "Only SSE or Admin can modify leaves in back dates."
+        return
+      }
+    } else {
+      val canEditOwnPending = com.example.domain.LeaveRecordPolicy.canEditOwnPendingLeave(
         leave = leave,
-        role = role,
         roleAccess = access,
+        actorUid = _actorUid.value,
+        linkedStaffId = linkedStaffId,
         today = today,
         proposedStartDate = startDate
       )
-    ) {
-      _actionStatus.value = "Only SSE or Admin can modify leaves in back dates."
-      return
+      if (!canEditOwnPending) {
+        val isOwn = com.example.domain.LeaveRecordPolicy.isOwnLeave(leave, _actorUid.value, linkedStaffId)
+        _actionStatus.value = when {
+          isOwn && leave.statusEnum != LeaveStatus.PENDING ->
+            "Leave applications can only be edited while under Pending status."
+          isOwn && (com.example.domain.LeaveRecordPolicy.isBackDated(leave, today) || startDate.isBefore(today)) ->
+            "Start date cannot be in a back date for pending leave edits."
+          else ->
+            "Full Control on Leave & Rest is required to approve or update leave records."
+        }
+        return
+      }
     }
+
     if (endDate.isBefore(startDate)) {
       _actionStatus.value = "Leave end date cannot be before start date."
       return
     }
+    val effectiveStatus = if (isSelfPendingEdit) LeaveStatus.PENDING else status
     val startStr = startDate.toString()
     val endStr = endDate.toString()
-    if (status == LeaveStatus.APPROVED || status == LeaveStatus.PENDING) {
+    if (effectiveStatus == LeaveStatus.APPROVED || effectiveStatus == LeaveStatus.PENDING) {
       val existingLeaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
       val hasOverlap = existingLeaves.any { existing ->
         existing.id != leave.id &&
@@ -2358,7 +2383,7 @@ class RosterViewModel(
       _isBusy.value = true
       try {
         val existingAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
-        val impactedIds = if (status.blocksShiftDuty) {
+        val impactedIds = if (!isSelfPendingEdit && effectiveStatus.blocksShiftDuty) {
           existingAssignments
             .filter { it.staffId == leave.staffId && it.dutyDateStr in startStr..endStr }
             .map { it.id }
@@ -2372,24 +2397,28 @@ class RosterViewModel(
             leaveType = leaveType,
             startDate = startStr,
             endDate = endStr,
-            status = status,
+            status = effectiveStatus,
             notes = notes.trim(),
-            reviewedByName = _actorName.value
+            reviewedByName = if (isSelfPendingEdit) leave.reviewedByName else _actorName.value,
+            isSelfPendingEdit = isSelfPendingEdit
           )
           if (impactedIds.isNotEmpty() && autoClearConflictingShifts) {
             repository.batchClearAssignments(impactedIds)
           }
         }
 
-        if (impactedIds.isNotEmpty() && autoClearConflictingShifts) {
+        if (isSelfPendingEdit) {
           _actionStatus.value =
-            "Updated ${leave.staffName} (${status.label}: $startStr to $endStr). Vacated ${impactedIds.size} overlapping shift slot(s)."
-        } else if (!status.blocksShiftDuty) {
+            "Updated your pending ${leaveType.code} application ($startStr to $endStr)."
+        } else if (impactedIds.isNotEmpty() && autoClearConflictingShifts) {
           _actionStatus.value =
-            "Updated ${leave.staffName} to ${status.label} ($startStr to $endStr) — staff available for shift duty."
+            "Updated ${leave.staffName} (${effectiveStatus.label}: $startStr to $endStr). Vacated ${impactedIds.size} overlapping shift slot(s)."
+        } else if (!effectiveStatus.blocksShiftDuty) {
+          _actionStatus.value =
+            "Updated ${leave.staffName} to ${effectiveStatus.label} ($startStr to $endStr) — staff available for shift duty."
         } else {
           _actionStatus.value =
-            "Updated leave for ${leave.staffName} (${status.label}: $startStr to $endStr)."
+            "Updated leave for ${leave.staffName} (${effectiveStatus.label}: $startStr to $endStr)."
         }
       } catch (e: CancellationException) {
         throw e
@@ -3304,8 +3333,9 @@ class RosterViewModel(
   ) {
     val access = currentAccess()
     val linkedStaff = currentLinkedStaff()
-    if (!OnlineDefectEngine.canLogOnlineDefects(access, linkedStaff)) {
-      _actionStatus.value = "Only Station Duty Staff and Shift Incharge or above roles can log online defects."
+    val currentAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
+    if (!OnlineDefectEngine.canLogOnlineDefects(access, linkedStaff, currentAssignments)) {
+      _actionStatus.value = "Only current Station Duty staff, Storemate, JE, SSE, ShiftIncharge, or Admin can log online defects."
       return
     }
     val cleanDescription = description.trim()
