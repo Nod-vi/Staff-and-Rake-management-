@@ -58,8 +58,64 @@ data class ShiftCoverageSummary(
     get() = isPointsmanCompliant && isShedCompliant && isStationCompliant && isMedCompliant
 }
 
+data class UnassignedStaffCheckResult(
+  val unassignedStaff: List<StaffMember>,
+  val alreadyOnLeaveCount: Int,
+  val alreadyOnRestCount: Int,
+  val assignedStaffCount: Int
+)
+
 object ShiftSchedulerEngine {
   const val SHUNTER_SLOT_INDEX = 6
+
+  /**
+   * Checks all operational duty staff (!isSupervisory) for [dutyDate] against [workingAssignments]
+   * and approved [leaves]. Any operational staff member who is neither assigned in [dutyDate]'s
+   * operational cycle, nor covered by an approved leave, nor on their scheduled weekly rest day
+   * is returned in [UnassignedStaffCheckResult.unassignedStaff].
+   */
+  fun findUnassignedDutyStaffForDate(
+    dutyDate: LocalDate,
+    staffList: List<StaffMember>,
+    workingAssignments: List<ShiftSlotAssignment>,
+    leaves: List<LeaveRecord>
+  ): UnassignedStaffCheckResult {
+    val dutyDateStr = dutyDate.toString()
+    val cycleSlotIds = buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
+    val assignedStaffIds = workingAssignments
+      .asSequence()
+      .filter { it.id in cycleSlotIds && it.staffId.isNotBlank() }
+      .mapTo(HashSet()) { it.staffId }
+    val onLeaveStaffIds = leaves
+      .asSequence()
+      .filter { it.isBlockingDate(dutyDateStr) }
+      .mapTo(HashSet()) { it.staffId }
+
+    val unassigned = mutableListOf<StaffMember>()
+    var assignedCount = 0
+    var leaveCount = 0
+    var restCount = 0
+
+    staffList
+      .asSequence()
+      .filter { !it.isSupervisory }
+      .sortedWith(compareBy<StaffMember>({ it.serialNo }, { it.name }))
+      .forEach { staff ->
+        when {
+          staff.id in assignedStaffIds -> assignedCount++
+          staff.id in onLeaveStaffIds -> leaveCount++
+          staff.restDayEnum.dayOfWeek == dutyDate.dayOfWeek -> restCount++
+          else -> unassigned += staff
+        }
+      }
+
+    return UnassignedStaffCheckResult(
+      unassignedStaff = unassigned,
+      alreadyOnLeaveCount = leaveCount,
+      alreadyOnRestCount = restCount,
+      assignedStaffCount = assignedCount
+    )
+  }
 
   fun buildDaySlots(date: LocalDate): List<ShiftSlotSpec> {
     val slots = mutableListOf<ShiftSlotSpec>()

@@ -257,13 +257,13 @@ service cloud.firestore {
 
     function canUpdateDutyDraft(diffKeys) {
       let lvl = callerMenuLevel('SCHEDULE');
-      return (lvl == 'FULL_CONTROL' && diffKeys.hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewNotes', 'proposedSlots', 'updatedAt'])) ||
+      return (lvl == 'FULL_CONTROL' && diffKeys.hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewNotes', 'proposedSlots', 'unassignedDispositions', 'updatedAt'])) ||
              (lvl == 'EDIT_WITH_APPROVAL' &&
               existing().status == 'PENDING' &&
               incoming().status == 'PENDING' &&
               existing().submittedByUid == request.auth.uid &&
               !isDutyDateLocked(existing().dutyDate) &&
-              diffKeys.hasOnly(['proposedSlots', 'submittedByName', 'updatedAt']));
+              diffKeys.hasOnly(['proposedSlots', 'unassignedDispositions', 'submittedByName', 'updatedAt']));
     }
 
     function canDeleteDutyDraft() {
@@ -466,7 +466,8 @@ service cloud.firestore {
              data.reviewedByName is string && data.reviewedByName.size() <= 100 &&
              data.reviewNotes is string && data.reviewNotes.size() <= 300 &&
              data.proposedSlots is list && data.proposedSlots.size() >= 1 && data.proposedSlots.size() <= 40 &&
-             data.proposedSlots[0] is map;
+             data.proposedSlots[0] is map &&
+             (!('unassignedDispositions' in data) || (data.unassignedDispositions is list && data.unassignedDispositions.size() <= 100));
     }
 
     function isValidDutyLock(data) {
@@ -945,7 +946,7 @@ service cloud.firestore {
                          isSharedDepot(depotId) &&
                          isValidId(draftId) &&
                          incoming().keys().hasAll(['depotId', 'dutyDate', 'status', 'submittedByUid', 'submittedByName', 'reviewedByUid', 'reviewedByName', 'reviewNotes', 'proposedSlots', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['depotId', 'dutyDate', 'status', 'submittedByUid', 'submittedByName', 'reviewedByUid', 'reviewedByName', 'reviewNotes', 'proposedSlots', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['depotId', 'dutyDate', 'status', 'submittedByUid', 'submittedByName', 'reviewedByUid', 'reviewedByName', 'reviewNotes', 'proposedSlots', 'unassignedDispositions', 'createdAt', 'updatedAt']) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidDutyDraft(incoming(), depotId) &&

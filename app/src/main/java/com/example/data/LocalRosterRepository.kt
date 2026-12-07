@@ -1679,6 +1679,19 @@ class LocalRosterRepository(
               )
             }.getOrNull()
           }
+          val dispArr = o.optJSONArray("unassignedDispositions") ?: JSONArray()
+          val dispositions = (0 until dispArr.length()).mapNotNull { dIdx ->
+            runCatching {
+              val dObj = dispArr.getJSONObject(dIdx)
+              val staffId = dObj.optString("staffId", "")
+              if (staffId.isBlank()) return@runCatching null
+              com.example.model.UnassignedStaffDispositionEntry(
+                staffId = staffId,
+                staffName = dObj.optString("staffName", ""),
+                disposition = dObj.optString("disposition", com.example.model.UnassignedStaffDisposition.REST.name)
+              )
+            }.getOrNull()
+          }
           DutyApprovalRequest(
             id = id,
             depotId = LOCAL_USER_ID,
@@ -1689,7 +1702,8 @@ class LocalRosterRepository(
             reviewedByUid = o.optString("reviewedByUid", ""),
             reviewedByName = o.optString("reviewedByName", ""),
             reviewNotes = o.optString("reviewNotes", ""),
-            proposedSlots = slots
+            proposedSlots = slots,
+            unassignedDispositions = dispositions
           )
         }.getOrNull()
       }
@@ -2410,6 +2424,17 @@ class LocalRosterRepository(
               )
             }
             put("proposedSlots", slotsArr)
+            val dispArr = JSONArray()
+            d.unassignedDispositions.forEach { disp ->
+              dispArr.put(
+                JSONObject().apply {
+                  put("staffId", disp.staffId)
+                  put("staffName", disp.staffName)
+                  put("disposition", disp.dispositionEnum.name)
+                }
+              )
+            }
+            put("unassignedDispositions", dispArr)
           }
         )
       }

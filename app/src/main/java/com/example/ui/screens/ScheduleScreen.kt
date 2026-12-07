@@ -96,6 +96,7 @@ import com.example.model.ShiftSlotSpec
 import com.example.model.ShiftType
 import com.example.model.SlotRoleType
 import com.example.model.StaffMember
+import com.example.model.UnassignedStaffDisposition
 import com.example.model.UserRole
 import com.example.model.isMedDutyActive
 import com.example.ui.theme.DepotTeal
@@ -152,7 +153,8 @@ fun ScheduleScreen(
   onAutoAssignWeek: () -> Unit,
   onAssignStaff: (slot: ShiftSlotSpec, staff: StaffMember, isOverride: Boolean, reason: String, conflictSummary: String) -> Unit,
   onClearSlot: (slotId: String) -> Unit,
-  onSubmitDraftForApproval: (LocalDate) -> Unit = {},
+  onSaveShifts: (LocalDate, Map<String, UnassignedStaffDisposition>) -> Unit = { _, _ -> },
+  onSubmitDraftForApproval: (LocalDate, Map<String, UnassignedStaffDisposition>) -> Unit = { _, _ -> },
   onDiscardDraft: (LocalDate) -> Unit = {},
   onApproveDraft: (DutyApprovalRequest) -> Unit = {},
   onRejectDraft: (DutyApprovalRequest) -> Unit = {}
@@ -179,34 +181,69 @@ fun ScheduleScreen(
     dutyDrafts.firstOrNull { it.dutyDate == selectedDateStr && it.statusEnum == DutyDraftStatus.REJECTED }
   }
   val hasUnsentLocalStaged = roleAccess.canDraftDuties && stagedDraftsByDate.containsKey(selectedDateStr)
+  val hasUnsavedDirectEdits = roleAccess.canDirectEditDuties && stagedDraftsByDate.containsKey(selectedDateStr)
 
-  // Draft-level roles see their draft overlay for unlocked dates; everyone else sees published DB duties.
+  var previewingPendingDraftDate by remember { mutableStateOf<String?>(null) }
+  val isPreviewingPendingDraft = roleAccess.canApproveDuties &&
+    previewingPendingDraftDate == selectedDateStr &&
+    selectedPendingDraft != null
+
+  // Staged local edits are visible ONLY inside Shifts until Save Shifts (direct) or Supervisor Approval (Storemate).
   val displayedAssignments = remember(
     roleAccess,
     isSelectedDateLocked,
+    isPreviewingPendingDraft,
     stagedDraftsByDate,
     selectedPendingDraft,
     selectedDateStr,
     assignments,
     cycleSlotIds
   ) {
-    if (roleAccess.canDraftDuties && !isSelectedDateLocked) {
-      val draftEntries = stagedDraftsByDate[selectedDateStr] ?: selectedPendingDraft?.proposedSlots
-      if (draftEntries != null) {
+    when {
+      isPreviewingPendingDraft && selectedPendingDraft != null -> {
         val outsideCycle = assignments.filterNot { it.id in cycleSlotIds }
-        outsideCycle + draftEntries.map { it.toAssignment(depotId = "", approverName = "").copy(approvedLocked = false) }
-      } else {
-        assignments
+        outsideCycle + selectedPendingDraft.proposedSlots.map {
+          it.toAssignment(depotId = "", approverName = "").copy(approvedLocked = false)
+        }
       }
-    } else {
-      assignments
+      roleAccess.canDirectEditDuties -> {
+        val stagedEntries = stagedDraftsByDate[selectedDateStr]
+        if (stagedEntries != null) {
+          val outsideCycle = assignments.filterNot { it.id in cycleSlotIds }
+          outsideCycle + stagedEntries.map {
+            it.toAssignment(depotId = "", approverName = "").copy(approvedLocked = false)
+          }
+        } else {
+          assignments
+        }
+      }
+      roleAccess.canDraftDuties && !isSelectedDateLocked -> {
+        val draftEntries = stagedDraftsByDate[selectedDateStr] ?: selectedPendingDraft?.proposedSlots
+        if (draftEntries != null) {
+          val outsideCycle = assignments.filterNot { it.id in cycleSlotIds }
+          outsideCycle + draftEntries.map { it.toAssignment(depotId = "", approverName = "").copy(approvedLocked = false) }
+        } else {
+          assignments
+        }
+      }
+      else -> assignments
     }
   }
 
   val canEditCurrentDay = when {
+    isPreviewingPendingDraft -> false
     roleAccess.canDirectEditDuties -> true
     roleAccess.canDraftDuties -> !isSelectedDateLocked
     else -> false
+  }
+
+  val unassignedCheck = remember(selectedDate, staffList, displayedAssignments, leaves) {
+    ShiftSchedulerEngine.findUnassignedDutyStaffForDate(
+      dutyDate = selectedDate,
+      staffList = staffList,
+      workingAssignments = displayedAssignments,
+      leaves = leaves
+    )
   }
 
   val coverageSummaries = remember(selectedDate, displayedAssignments) {
@@ -251,7 +288,22 @@ fun ScheduleScreen(
   }
 
   var conflictPayload by remember { mutableStateOf<ConflictDialogPayload?>(null) }
+  var pendingSaveAction by remember { mutableStateOf<ShiftSaveAction?>(null) }
   var showWeeklyCalendarGrid by remember { mutableStateOf(false) }
+
+  val cycleAssignedSlotCount = remember(cycleSlotIds, assignmentById) {
+    cycleSlotIds.count { assignmentById.containsKey(it) }
+  }
+  val triggerSaveOrApproval: (ShiftSaveAction) -> Unit = { action ->
+    if (unassignedCheck.unassignedStaff.isNotEmpty()) {
+      pendingSaveAction = action
+    } else {
+      when (action) {
+        ShiftSaveAction.DIRECT_SAVE -> onSaveShifts(selectedDate, emptyMap())
+        ShiftSaveAction.SEND_FOR_APPROVAL -> onSubmitDraftForApproval(selectedDate, emptyMap())
+      }
+    }
+  }
 
   Column(
     modifier = Modifier.fillMaxSize(),
@@ -301,17 +353,81 @@ fun ScheduleScreen(
         ) {
           if (roleAccess.canApproveDuties && pendingDrafts.isNotEmpty()) {
             item(key = "pending_approvals_panel", contentType = "approval_panel") {
-          SupervisorPendingApprovalsPanel(
-            pendingDrafts = pendingDrafts,
-            isBusy = isBusy,
-            onViewDate = { dateStr ->
-              runCatching { LocalDate.parse(dateStr) }.getOrNull()?.let(onSelectDate)
-            },
-            onApproveDraft = onApproveDraft,
-            onRejectDraft = onRejectDraft
-          )
-        }
-      }
+              SupervisorPendingApprovalsPanel(
+                pendingDrafts = pendingDrafts,
+                previewingDateStr = if (isPreviewingPendingDraft) selectedDateStr else null,
+                isBusy = isBusy,
+                onViewDate = { dateStr ->
+                  previewingPendingDraftDate = null
+                  runCatching { LocalDate.parse(dateStr) }.getOrNull()?.let(onSelectDate)
+                },
+                onTogglePreviewDraft = { dateStr ->
+                  if (previewingPendingDraftDate == dateStr && selectedDateStr == dateStr) {
+                    previewingPendingDraftDate = null
+                  } else {
+                    runCatching { LocalDate.parse(dateStr) }.getOrNull()?.let { targetDate ->
+                      onSelectDate(targetDate)
+                      previewingPendingDraftDate = dateStr
+                    }
+                  }
+                },
+                onApproveDraft = { draft ->
+                  if (previewingPendingDraftDate == draft.dutyDate) {
+                    previewingPendingDraftDate = null
+                  }
+                  onApproveDraft(draft)
+                },
+                onRejectDraft = { draft ->
+                  if (previewingPendingDraftDate == draft.dutyDate) {
+                    previewingPendingDraftDate = null
+                  }
+                  onRejectDraft(draft)
+                }
+              )
+            }
+          }
+
+          if (isPreviewingPendingDraft && selectedPendingDraft != null) {
+            item(key = "supervisor_draft_preview_banner", contentType = "preview_banner") {
+              GlassTile(
+                shape = RoundedCornerShape(20.dp),
+                topColor = GlassSurfaceBright,
+                bottomColor = GlassSurfaceSoft,
+                tintColor = DepotTealContainer.copy(alpha = 0.45f)
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = "Previewing ${selectedPendingDraft.submittedByName}'s Draft (${selectedPendingDraft.proposedSlots.size} slots)",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = DepotTealOnContainer
+                    )
+                    Text(
+                      text = "Not reflected in Duties, Dashboard, or Technician apps until you tap Approve & Lock above.",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                  }
+                  OutlinedButton(
+                    onClick = { previewingPendingDraftDate = null },
+                    modifier = Modifier
+                      .heightIn(min = 48.dp)
+                      .testTag("exit_draft_preview_button"),
+                    shape = RoundedCornerShape(12.dp)
+                  ) {
+                    Text(stringResource(R.string.shifts_exit_preview_button))
+                  }
+                }
+              }
+            }
+          }
 
       item(key = "schedule_header", contentType = "header") {
         DateNavigationHeader(
@@ -329,9 +445,48 @@ fun ScheduleScreen(
         )
       }
 
+      if (hasUnsavedDirectEdits && !isPreviewingPendingDraft) {
+        item(key = "direct_unsaved_banner", contentType = "unsaved_banner") {
+          GlassTile(
+            shape = RoundedCornerShape(20.dp),
+            topColor = GlassSurfaceBright,
+            bottomColor = GlassSurfaceMid,
+            tintColor = SafetyAmberContainer.copy(alpha = 0.45f)
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              GlassIconOrb(
+                shape = RoundedCornerShape(12.dp),
+                tintColor = SafetyAmberContainer.copy(alpha = 0.78f),
+                modifier = Modifier.size(38.dp)
+              ) {
+                Icon(Icons.Default.Warning, contentDescription = null, tint = SafetyAmber)
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = stringResource(R.string.shifts_unsaved_banner_title, cycleAssignedSlotCount),
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = SafetyAmberOnContainer
+                )
+                Text(
+                  text = stringResource(R.string.shifts_unsaved_banner_subtitle),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+            }
+          }
+        }
+      }
+
       if (roleAccess.canDraftDuties) {
         item(key = "storemate_draft_banner", contentType = "draft_banner") {
-          val cycleDraftCount = cycleSlotIds.count { assignmentById.containsKey(it) }
           StoremateDraftStatusCard(
             selectedDate = selectedDate,
             isLocked = isSelectedDateLocked,
@@ -339,9 +494,9 @@ fun ScheduleScreen(
             hasUnsentLocalStaged = hasUnsentLocalStaged,
             pendingDraft = selectedPendingDraft,
             rejectedDraft = selectedRejectedDraft,
-            draftedSlotCount = cycleDraftCount,
+            draftedSlotCount = cycleAssignedSlotCount,
             isBusy = isBusy,
-            onSubmitForApproval = { onSubmitDraftForApproval(selectedDate) },
+            onSubmitForApproval = { triggerSaveOrApproval(ShiftSaveAction.SEND_FOR_APPROVAL) },
             onDiscardLocal = { onDiscardDraft(selectedDate) }
           )
         }
@@ -452,7 +607,44 @@ fun ScheduleScreen(
       }
     }
       }
+
+      if (canEditCurrentDay && (roleAccess.canDirectEditDuties || roleAccess.canDraftDuties)) {
+        ShiftSaveActionBar(
+          isApprovalWorkflow = roleAccess.canDraftDuties && !roleAccess.canDirectEditDuties,
+          hasPendingDraft = selectedPendingDraft != null,
+          hasUnsavedEdits = hasUnsavedDirectEdits || hasUnsentLocalStaged,
+          assignedSlotCount = cycleAssignedSlotCount,
+          unassignedCount = unassignedCheck.unassignedStaff.size,
+          isBusy = isBusy,
+          onPrimaryAction = {
+            val action = if (roleAccess.canDirectEditDuties) {
+              ShiftSaveAction.DIRECT_SAVE
+            } else {
+              ShiftSaveAction.SEND_FOR_APPROVAL
+            }
+            triggerSaveOrApproval(action)
+          },
+          onDiscard = { onDiscardDraft(selectedDate) }
+        )
+      }
     }
+  }
+
+  pendingSaveAction?.let { activeAction ->
+    UnassignedStaffConfirmationDialog(
+      dutyDate = selectedDate,
+      action = activeAction,
+      checkResult = unassignedCheck,
+      isBusy = isBusy,
+      onDismiss = { pendingSaveAction = null },
+      onConfirm = { dispositions ->
+        pendingSaveAction = null
+        when (activeAction) {
+          ShiftSaveAction.DIRECT_SAVE -> onSaveShifts(selectedDate, dispositions)
+          ShiftSaveAction.SEND_FOR_APPROVAL -> onSubmitDraftForApproval(selectedDate, dispositions)
+        }
+      }
+    )
   }
 
   conflictPayload?.let { payload ->
@@ -1881,8 +2073,10 @@ private fun StoremateDraftStatusCard(
 @Composable
 private fun SupervisorPendingApprovalsPanel(
   pendingDrafts: List<DutyApprovalRequest>,
+  previewingDateStr: String?,
   isBusy: Boolean,
   onViewDate: (String) -> Unit,
+  onTogglePreviewDraft: (String) -> Unit,
   onApproveDraft: (DutyApprovalRequest) -> Unit,
   onRejectDraft: (DutyApprovalRequest) -> Unit
 ) {
@@ -1920,6 +2114,17 @@ private fun SupervisorPendingApprovalsPanel(
           draft.proposedSlots.groupBy { ShiftType.fromRaw(it.shiftType).code }
             .entries.joinToString(" · ") { (code, list) -> "$code (${list.size})" }
         }
+        val leaveMarkedNames = remember(draft.unassignedDispositions) {
+          draft.unassignedDispositions
+            .filter { it.dispositionEnum == UnassignedStaffDisposition.LEAVE }
+            .map { it.staffName.ifBlank { it.staffId } }
+        }
+        val restMarkedNames = remember(draft.unassignedDispositions) {
+          draft.unassignedDispositions
+            .filter { it.dispositionEnum == UnassignedStaffDisposition.REST }
+            .map { it.staffName.ifBlank { it.staffId } }
+        }
+        val isPreviewingThis = previewingDateStr == draft.dutyDate
         Column(
           modifier = Modifier
             .fillMaxWidth()
@@ -1949,11 +2154,60 @@ private fun SupervisorPendingApprovalsPanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
             }
-            TextButton(
-              onClick = { onViewDate(draft.dutyDate) },
-              modifier = Modifier.heightIn(min = 48.dp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              TextButton(
+                onClick = { onTogglePreviewDraft(draft.dutyDate) },
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("preview_draft_${draft.dutyDate}")
+              ) {
+                Text(
+                  text = if (isPreviewingThis) {
+                    stringResource(R.string.shifts_exit_preview_button)
+                  } else {
+                    stringResource(R.string.shifts_preview_draft_button)
+                  }
+                )
+              }
+              TextButton(
+                onClick = { onViewDate(draft.dutyDate) },
+                modifier = Modifier.heightIn(min = 48.dp)
+              ) {
+                Text("Open Date")
+              }
+            }
+          }
+
+          if (leaveMarkedNames.isNotEmpty() || restMarkedNames.isNotEmpty()) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlassSurface(
+                  shape = RoundedCornerShape(12.dp),
+                  topColor = GlassSurfaceBright,
+                  bottomColor = GlassSurfaceSoft,
+                  tintColor = DepotTealContainer.copy(alpha = 0.25f),
+                  borderWidth = 1.dp
+                )
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-              Text("Open Date")
+              if (leaveMarkedNames.isNotEmpty()) {
+                Text(
+                  text = "Marked Leave (${leaveMarkedNames.size}): ${leaveMarkedNames.joinToString(", ")}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = SignalCrimsonOnContainer,
+                  fontWeight = FontWeight.SemiBold
+                )
+              }
+              if (restMarkedNames.isNotEmpty()) {
+                Text(
+                  text = "Marked Rest (${restMarkedNames.size}): ${restMarkedNames.joinToString(", ")}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = DepotTealOnContainer,
+                  fontWeight = FontWeight.SemiBold
+                )
+              }
             }
           }
 

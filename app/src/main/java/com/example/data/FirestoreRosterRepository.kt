@@ -2667,10 +2667,12 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     try {
       val exists = docRef.existsOfflineAware()
       val serializedSlots = draft.proposedSlots.map { it.toFirestoreMap() }
+      val serializedDispositions = draft.unassignedDispositions.map { it.toFirestoreMap() }
       if (exists) {
         docRef.update(
           mapOf(
             "proposedSlots" to serializedSlots,
+            "unassignedDispositions" to serializedDispositions,
             "submittedByName" to draft.submittedByName.trim().take(100),
             "updatedAt" to FieldValue.serverTimestamp()
           )
@@ -2687,6 +2689,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             "reviewedByName" to "",
             "reviewNotes" to "",
             "proposedSlots" to serializedSlots,
+            "unassignedDispositions" to serializedDispositions,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
           )

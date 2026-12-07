@@ -60,6 +60,8 @@ import com.example.model.ShuntingInstructionRecord
 import com.example.model.SlotRoleType
 import com.example.model.StaffLeaveAccount
 import com.example.model.StaffMember
+import com.example.model.UnassignedStaffDisposition
+import com.example.model.UnassignedStaffDispositionEntry
 import com.example.model.UserRole
 import com.example.model.WeeklyRestDay
 import com.example.model.isMedDutyActive
@@ -120,9 +122,12 @@ class RosterViewModel(
 
   private val _syncRetryTrigger = MutableStateFlow(0)
 
-  // Unsubmitted or locally edited Storemate drafts keyed by dutyDate (YYYY-MM-DD)
+  // Unsaved / locally staged shift assignments keyed by dutyDate (YYYY-MM-DD)
   private val _stagedDraftsByDate = MutableStateFlow<Map<String, List<DraftSlotEntry>>>(emptyMap())
   val stagedDraftsByDate: StateFlow<Map<String, List<DraftSlotEntry>>> = _stagedDraftsByDate.asStateFlow()
+
+  // Unsaved emergency override audit logs keyed by dutyDate (YYYY-MM-DD)
+  private val _stagedOverridesByDate = MutableStateFlow<Map<String, List<EmergencyOverrideLog>>>(emptyMap())
 
   fun retrySync() {
     _syncRetryTrigger.value += 1
@@ -750,36 +755,15 @@ class RosterViewModel(
       return
     }
 
-    if (access.canDraftDuties) {
-      if (isDutyDateLocked(dutyDate)) {
-        _actionStatus.value = "Duties for $dutyDateStr are approved & locked by Supervisor."
-        return
-      }
-      val baseEntries = currentWorkingDraftForDutyDate(dutyDate)
-        .filterNot { it.slotId == slot.documentId }
-      val newEntry = DraftSlotEntry(
-        slotId = slot.documentId,
-        date = slot.date,
-        shiftType = slot.shiftType.name,
-        dutyArea = slot.dutyArea.name,
-        roleType = slot.roleType.name,
-        slotIndex = slot.slotIndex.toLong(),
-        staffId = staff.id,
-        staffName = staff.name,
-        isEmergencyOverride = isEmergencyOverride,
-        overrideReason = if (isEmergencyOverride) overrideReason.trim() else ""
-      )
-      _stagedDraftsByDate.value = _stagedDraftsByDate.value + (dutyDateStr to (baseEntries + newEntry))
-      _actionStatus.value = "Staged ${staff.name} in ${slot.label} draft (send for approval)."
+    if (access.canDraftDuties && isDutyDateLocked(dutyDate)) {
+      _actionStatus.value = "Duties for $dutyDateStr are approved & locked by Supervisor."
       return
     }
 
-    // Direct DB save for Supervisor / Admin
-    val existingAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
-    val exists = existingAssignments.any { it.id == slot.documentId }
-    val assignment = ShiftSlotAssignment(
-      id = slot.documentId,
-      userId = depotId,
+    val baseEntries = currentWorkingDraftForDutyDate(dutyDate)
+      .filterNot { it.slotId == slot.documentId }
+    val newEntry = DraftSlotEntry(
+      slotId = slot.documentId,
       date = slot.date,
       shiftType = slot.shiftType.name,
       dutyArea = slot.dutyArea.name,
@@ -788,41 +772,32 @@ class RosterViewModel(
       staffId = staff.id,
       staffName = staff.name,
       isEmergencyOverride = isEmergencyOverride,
-      overrideReason = if (isEmergencyOverride) overrideReason.trim() else "",
-      approvedLocked = true,
-      approvedByName = _actorName.value
+      overrideReason = if (isEmergencyOverride) overrideReason.trim() else ""
     )
+    _stagedDraftsByDate.value = _stagedDraftsByDate.value + (dutyDateStr to (baseEntries + newEntry))
 
-    viewModelScope.launch {
-      try {
-        withContext(NonCancellable) {
-          repository.saveSlotAssignment(assignment, existingDocPresent = exists)
-          if (isEmergencyOverride) {
-            repository.logEmergencyOverride(
-              EmergencyOverrideLog(
-                userId = depotId,
-                date = slot.date,
-                shiftType = slot.shiftType.name,
-                dutyArea = slot.dutyArea.name,
-                staffId = staff.id,
-                staffName = staff.name,
-                conflictSummary = conflictSummary,
-                reason = overrideReason.trim().ifBlank { "Emergency operational requirement" }
-              )
-            )
-          }
-        }
-        if (isEmergencyOverride) {
-          _actionStatus.value = "Emergency override saved for ${staff.name} (${slot.shiftType.code})."
-        } else {
-          _actionStatus.value = "Saved ${staff.name} to ${slot.label}."
-        }
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        Log.e(TAG, "Failed to assign slot", e)
-        _actionStatus.value = "Failed to save assignment: ${e.localizedMessage ?: "Error"}"
-      }
+    if (isEmergencyOverride && access.canDirectEditDuties) {
+      val overrideLog = EmergencyOverrideLog(
+        userId = depotId,
+        date = slot.date,
+        shiftType = slot.shiftType.name,
+        dutyArea = slot.dutyArea.name,
+        staffId = staff.id,
+        staffName = staff.name,
+        conflictSummary = conflictSummary,
+        reason = overrideReason.trim().ifBlank { "Emergency operational requirement" }
+      )
+      val existingLogs = _stagedOverridesByDate.value[dutyDateStr].orEmpty()
+        .filterNot { it.date == slot.date && it.shiftType == slot.shiftType.name && it.staffId == staff.id }
+      _stagedOverridesByDate.value = _stagedOverridesByDate.value + (dutyDateStr to (existingLogs + overrideLog))
+    }
+
+    _actionStatus.value = if (access.canDraftDuties) {
+      "Staged ${staff.name} in ${slot.label}. Tap Send for Approval once all staff are accounted for."
+    } else if (isEmergencyOverride) {
+      "Staged emergency override for ${staff.name} (${slot.shiftType.code}). Tap Save Shifts to publish."
+    } else {
+      "Staged ${staff.name} in ${slot.label}. Tap Save Shifts to publish to Duties."
     }
   }
 
@@ -834,41 +809,27 @@ class RosterViewModel(
       return
     }
 
-    if (access.canDraftDuties) {
-      val dutyDate = _selectedDate.value
-      val dutyDateStr = dutyDate.toString()
-      if (isDutyDateLocked(dutyDate)) {
-        _actionStatus.value = "Duties for $dutyDateStr are approved & locked by Supervisor."
-        return
-      }
-      val updated = currentWorkingDraftForDutyDate(dutyDate)
-        .filterNot { it.slotId == slotId }
-      _stagedDraftsByDate.value = _stagedDraftsByDate.value + (dutyDateStr to updated)
-      _actionStatus.value = "Removed slot from staged draft."
+    val dutyDate = _selectedDate.value
+    val dutyDateStr = dutyDate.toString()
+    if (access.canDraftDuties && isDutyDateLocked(dutyDate)) {
+      _actionStatus.value = "Duties for $dutyDateStr are approved & locked by Supervisor."
       return
     }
-
-    viewModelScope.launch {
-      try {
-        withContext(NonCancellable) {
-          repository.clearSlotAssignment(slotId)
-        }
-        _actionStatus.value = "Cleared slot assignment."
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        _actionStatus.value = "Failed to clear slot: ${e.localizedMessage ?: "Error"}"
-      }
+    val updated = currentWorkingDraftForDutyDate(dutyDate)
+      .filterNot { it.slotId == slotId }
+    _stagedDraftsByDate.value = _stagedDraftsByDate.value + (dutyDateStr to updated)
+    _actionStatus.value = if (access.canDraftDuties) {
+      "Removed slot from draft. Tap Send for Approval to submit."
+    } else {
+      "Removed slot from draft. Tap Save Shifts to publish."
     }
   }
 
   fun autoAssignSelectedDay(overwriteExisting: Boolean = false) {
     val role = _userRole.value
     val access = currentAccess()
-    if (access.canDraftDuties) {
-      autoStageStoremateDraft(_selectedDate.value, overwriteExisting)
-    } else if (access.canDirectEditDuties) {
-      autoAssignDutyDates(listOf(_selectedDate.value), overwriteExisting, "duty day")
+    if (access.canDraftDuties || access.canDirectEditDuties) {
+      autoStageDutyDayDraft(_selectedDate.value, overwriteExisting, isApprovalWorkflow = access.canDraftDuties)
     } else {
       _actionStatus.value = "${role.label} cannot assign shift duties."
     }
@@ -893,9 +854,13 @@ class RosterViewModel(
     autoAssignDutyDates(listOf(tomorrowDutyDate), overwriteExisting = false, scopeLabel = "Today 22/06 & Tomorrow")
   }
 
-  private fun autoStageStoremateDraft(dutyDate: LocalDate, overwriteExisting: Boolean) {
+  private fun autoStageDutyDayDraft(
+    dutyDate: LocalDate,
+    overwriteExisting: Boolean,
+    isApprovalWorkflow: Boolean
+  ) {
     val dutyDateStr = dutyDate.toString()
-    if (isDutyDateLocked(dutyDate)) {
+    if (isApprovalWorkflow && isDutyDateLocked(dutyDate)) {
       _actionStatus.value = "Duties for $dutyDateStr are approved & locked by Supervisor."
       return
     }
@@ -940,10 +905,11 @@ class RosterViewModel(
           )
         }
         _stagedDraftsByDate.value = _stagedDraftsByDate.value + (dutyDateStr to combinedBySlot.values.toList())
+        val actionHint = if (isApprovalWorkflow) "Tap Send for Approval to submit to Supervisor." else "Tap Save Shifts to publish to Duties."
         _actionStatus.value = if (generated.isEmpty()) {
-          "All eligible draft slots are filled. Tap Send for Approval to submit to Supervisor."
+          "All eligible slots are filled. $actionHint"
         } else {
-          "Staged ${generated.size} shift slots in draft. Tap Send for Supervisor Approval to submit."
+          "Staged ${generated.size} shift slots for $dutyDateStr. $actionHint"
         }
       } finally {
         _isBusy.value = false
@@ -952,11 +918,100 @@ class RosterViewModel(
   }
 
   fun discardStagedDraft(dutyDate: LocalDate) {
-    _stagedDraftsByDate.value = _stagedDraftsByDate.value - dutyDate.toString()
-    _actionStatus.value = "Discarded local unsubmitted draft for $dutyDate."
+    val dutyDateStr = dutyDate.toString()
+    _stagedDraftsByDate.value = _stagedDraftsByDate.value - dutyDateStr
+    _stagedOverridesByDate.value = _stagedOverridesByDate.value - dutyDateStr
+    _actionStatus.value = "Discarded unsaved shift edits for $dutyDateStr."
   }
 
-  fun submitStagedDraftForApproval(dutyDate: LocalDate) {
+  fun saveStagedShifts(
+    dutyDate: LocalDate,
+    unassignedDispositions: Map<String, UnassignedStaffDisposition> = emptyMap()
+  ) {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to save shift duties directly."
+      return
+    }
+    val staff = (staffState.value as? UiState.Success)?.data ?: return
+    val publishedAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
+    val leaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
+    val dutyDateStr = dutyDate.toString()
+    val workingEntries = currentWorkingDraftForDutyDate(dutyDate)
+    val workingAssignments = workingEntries.map { it.toAssignment(depotId, _actorName.value) }
+
+    val unassignedCheck = ShiftSchedulerEngine.findUnassignedDutyStaffForDate(
+      dutyDate = dutyDate,
+      staffList = staff,
+      workingAssignments = workingAssignments,
+      leaves = leaves
+    )
+    val missingDispositions = unassignedCheck.unassignedStaff.filter { !unassignedDispositions.containsKey(it.id) }
+    if (missingDispositions.isNotEmpty()) {
+      _actionStatus.value = "Mark Leave or Rest for all ${missingDispositions.size} unassigned staff before saving."
+      return
+    }
+
+    val staffById = staff.associateBy { it.id }
+    val dispositionEntries = unassignedCheck.unassignedStaff.mapNotNull { member ->
+      val disp = unassignedDispositions[member.id] ?: return@mapNotNull null
+      UnassignedStaffDispositionEntry(
+        staffId = member.id,
+        staffName = staffById[member.id]?.name ?: member.name,
+        disposition = disp.name
+      )
+    }
+
+    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
+    val existingIds = publishedAssignments.mapTo(HashSet()) { it.id }
+    val proposedIds = workingEntries.mapTo(HashSet()) { it.slotId }
+    val idsToClear = publishedAssignments
+      .filter { it.id in cycleIds && it.id !in proposedIds }
+      .map { it.id }
+    val pendingOverrides = _stagedOverridesByDate.value[dutyDateStr].orEmpty()
+
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val (leaveAppliedCount, restAppliedCount) = withContext(NonCancellable) {
+          if (idsToClear.isNotEmpty()) {
+            repository.batchClearAssignments(idsToClear)
+          }
+          if (workingAssignments.isNotEmpty()) {
+            repository.batchSaveAssignments(workingAssignments, existingIds)
+          }
+          pendingOverrides.forEach { overrideLog ->
+            repository.logEmergencyOverride(overrideLog)
+          }
+          applyUnassignedStaffDispositions(
+            dutyDate = dutyDate,
+            staffById = staffById,
+            existingLeaves = leaves,
+            dispositions = dispositionEntries
+          )
+        }
+        _stagedDraftsByDate.value = _stagedDraftsByDate.value - dutyDateStr
+        _stagedOverridesByDate.value = _stagedOverridesByDate.value - dutyDateStr
+        val notes = buildList {
+          if (leaveAppliedCount > 0) add("$leaveAppliedCount marked Leave")
+          if (restAppliedCount > 0) add("$restAppliedCount marked Rest")
+        }.joinToString(", ")
+        val suffix = if (notes.isNotBlank()) " ($notes)" else ""
+        _actionStatus.value = "Saved ${workingAssignments.size} shift slots for $dutyDateStr$suffix. Duties updated."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Failed to save staged shifts", e)
+        _actionStatus.value = "Failed to save shifts: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun submitStagedDraftForApproval(
+    dutyDate: LocalDate,
+    unassignedDispositions: Map<String, UnassignedStaffDisposition> = emptyMap()
+  ) {
     if (!currentAccess().canDraftDuties) {
       _actionStatus.value = "Current role is not configured for approval-based shift drafts."
       return
@@ -966,15 +1021,37 @@ class RosterViewModel(
       _actionStatus.value = "Duties for $dutyDateStr are already approved and locked."
       return
     }
-    val proposedSlots = _stagedDraftsByDate.value[dutyDateStr]
-      ?: dutyDraftsState.value.firstOrNull {
-        it.dutyDate == dutyDateStr && it.statusEnum == DutyDraftStatus.PENDING
-      }?.proposedSlots
-      ?: emptyList()
+    val staff = (staffState.value as? UiState.Success)?.data ?: return
+    val leaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
+
+    val proposedSlots = currentWorkingDraftForDutyDate(dutyDate)
 
     if (proposedSlots.isEmpty()) {
-      _actionStatus.value = "Assign at least 1 shift duty before sending for approval."
+      _actionStatus.value = "Assign shift duties before sending for Supervisor approval."
       return
+    }
+
+    val workingAssignments = proposedSlots.map { it.toAssignment(depotId, "").copy(approvedLocked = false) }
+    val unassignedCheck = ShiftSchedulerEngine.findUnassignedDutyStaffForDate(
+      dutyDate = dutyDate,
+      staffList = staff,
+      workingAssignments = workingAssignments,
+      leaves = leaves
+    )
+    val missingDispositions = unassignedCheck.unassignedStaff.filter { !unassignedDispositions.containsKey(it.id) }
+    if (missingDispositions.isNotEmpty()) {
+      _actionStatus.value = "Mark Leave or Rest for all ${missingDispositions.size} unassigned staff before sending for Supervisor approval."
+      return
+    }
+
+    val staffById = staff.associateBy { it.id }
+    val dispositionEntries = unassignedCheck.unassignedStaff.mapNotNull { member ->
+      val disp = unassignedDispositions[member.id] ?: return@mapNotNull null
+      UnassignedStaffDispositionEntry(
+        staffId = member.id,
+        staffName = staffById[member.id]?.name ?: member.name,
+        disposition = disp.name
+      )
     }
 
     val existingPendingId = dutyDraftsState.value.firstOrNull {
@@ -990,7 +1067,8 @@ class RosterViewModel(
       status = DutyDraftStatus.PENDING.name,
       submittedByUid = _actorUid.value,
       submittedByName = _actorName.value,
-      proposedSlots = proposedSlots
+      proposedSlots = proposedSlots,
+      unassignedDispositions = dispositionEntries
     )
 
     viewModelScope.launch {
@@ -1000,7 +1078,8 @@ class RosterViewModel(
           repository.submitDutyDraft(draft)
         }
         _stagedDraftsByDate.value = _stagedDraftsByDate.value - dutyDateStr
-        _actionStatus.value = "Sent $dutyDateStr (${proposedSlots.size} slots) for approval."
+        _stagedOverridesByDate.value = _stagedOverridesByDate.value - dutyDateStr
+        _actionStatus.value = "Sent $dutyDateStr (${proposedSlots.size} slots) for Supervisor approval. Duties will update after approval."
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -1017,6 +1096,9 @@ class RosterViewModel(
       return
     }
     val dutyDate = runCatching { LocalDate.parse(draft.dutyDate) }.getOrNull() ?: return
+    val staff = (staffState.value as? UiState.Success)?.data ?: emptyList()
+    val staffById = staff.associateBy { it.id }
+    val existingLeaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
     val allAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
     val existingIds = allAssignments.map { it.id }.toSet()
     val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
@@ -1025,7 +1107,7 @@ class RosterViewModel(
     viewModelScope.launch {
       _isBusy.value = true
       try {
-        withContext(NonCancellable) {
+        val (leaveAppliedCount, restAppliedCount) = withContext(NonCancellable) {
           repository.approveDutyDraft(
             draft = draft,
             reviewerUid = _actorUid.value,
@@ -1033,9 +1115,21 @@ class RosterViewModel(
             cycleAssignmentIdsToClear = cycleAssignmentIdsToClear,
             existingAssignmentIds = existingIds
           )
+          applyUnassignedStaffDispositions(
+            dutyDate = dutyDate,
+            staffById = staffById,
+            existingLeaves = existingLeaves,
+            dispositions = draft.unassignedDispositions
+          )
         }
         _stagedDraftsByDate.value = _stagedDraftsByDate.value - draft.dutyDate
-        _actionStatus.value = "Approved & locked ${draft.proposedSlots.size} duties for ${draft.dutyDate}. Visible to all depot users."
+        _stagedOverridesByDate.value = _stagedOverridesByDate.value - draft.dutyDate
+        val dispSummary = buildList {
+          if (leaveAppliedCount > 0) add("$leaveAppliedCount marked Leave")
+          if (restAppliedCount > 0) add("$restAppliedCount marked Rest")
+        }.joinToString(", ")
+        val suffix = if (dispSummary.isNotBlank()) " ($dispSummary)" else ""
+        _actionStatus.value = "Approved & locked ${draft.proposedSlots.size} duties for ${draft.dutyDate}$suffix. Now visible in Duties, Dashboard & Technician apps."
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -1044,6 +1138,64 @@ class RosterViewModel(
         _isBusy.value = false
       }
     }
+  }
+
+  private suspend fun applyUnassignedStaffDispositions(
+    dutyDate: LocalDate,
+    staffById: Map<String, StaffMember>,
+    existingLeaves: List<LeaveRecord>,
+    dispositions: List<UnassignedStaffDispositionEntry>
+  ): Pair<Int, Int> {
+    if (dispositions.isEmpty()) return 0 to 0
+    val dutyDateStr = dutyDate.toString()
+    val restDayForDate = WeeklyRestDay.fromDayOfWeek(dutyDate.dayOfWeek)
+    val restUpdates = LinkedHashMap<String, WeeklyRestDay>()
+    var leaveCount = 0
+
+    dispositions.forEach { entry ->
+      val staffId = entry.staffId.trim()
+      if (staffId.isBlank()) return@forEach
+      val staffName = staffById[staffId]?.name?.ifBlank { entry.staffName } ?: entry.staffName
+      when (entry.dispositionEnum) {
+        UnassignedStaffDisposition.LEAVE -> {
+          val alreadyCovered = existingLeaves.any { existing ->
+            existing.staffId == staffId &&
+              existing.statusEnum != LeaveStatus.REJECTED &&
+              existing.statusEnum != LeaveStatus.CANCELLED &&
+              existing.startDate <= dutyDateStr &&
+              existing.endDate >= dutyDateStr
+          }
+          if (!alreadyCovered) {
+            repository.addLeaveRecord(
+              LeaveRecord(
+                userId = depotId,
+                staffId = staffId,
+                staffName = staffName.ifBlank { staffId },
+                leaveType = LeaveType.CL.name,
+                startDate = dutyDateStr,
+                endDate = dutyDateStr,
+                status = LeaveStatus.APPROVED.name,
+                appliedByUid = _actorUid.value,
+                appliedByName = _actorName.value,
+                reviewedByName = _actorName.value,
+                notes = "Marked on Leave during shift save"
+              )
+            )
+            leaveCount++
+          }
+        }
+        UnassignedStaffDisposition.REST -> {
+          if (restDayForDate != WeeklyRestDay.NONE && staffById[staffId]?.restDayEnum != restDayForDate) {
+            restUpdates[staffId] = restDayForDate
+          }
+        }
+      }
+    }
+
+    if (restUpdates.isNotEmpty()) {
+      repository.batchUpdateRestDays(restUpdates)
+    }
+    return leaveCount to restUpdates.size
   }
 
   fun rejectDutyDraft(draft: DutyApprovalRequest, notes: String = "Returned for revision") {
@@ -1077,10 +1229,12 @@ class RosterViewModel(
     val dutyDateStr = dutyDate.toString()
     _stagedDraftsByDate.value[dutyDateStr]?.let { return it }
 
-    val pendingDraft = dutyDraftsState.value.firstOrNull {
-      it.dutyDate == dutyDateStr && it.statusEnum == DutyDraftStatus.PENDING
+    if (currentAccess().canDraftDuties) {
+      val pendingDraft = dutyDraftsState.value.firstOrNull {
+        it.dutyDate == dutyDateStr && it.statusEnum == DutyDraftStatus.PENDING
+      }
+      if (pendingDraft != null) return pendingDraft.proposedSlots
     }
-    if (pendingDraft != null) return pendingDraft.proposedSlots
 
     val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
     val published = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()

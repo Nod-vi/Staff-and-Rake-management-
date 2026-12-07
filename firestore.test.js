@@ -4308,6 +4308,99 @@ test("Past-date Rake Positions and Daily Rake Schedules are locked for ALL non-A
   await assertSucceeds(adminDepot.collection("rakeSchedules").doc(todayDate).delete());
 });
 
+test("Storemate dutyDrafts accept valid unassignedDispositions, reject oversized lists, and allow Supervisor approval", async () => {
+  await seedSharedDepotBase();
+  const storeDepot = storemateContext().firestore().collection("depots").doc(DEPOT_ID);
+  const supDepot = supervisorContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  // Valid dutyDraft with unassignedDispositions succeeds for Storemate
+  await assertSucceeds(
+    storeDepot.collection("dutyDrafts").doc("draft_dispositions_ok").set({
+      depotId: DEPOT_ID,
+      dutyDate: "2026-12-10",
+      status: "PENDING",
+      submittedByUid: STOREMATE_UID,
+      submittedByName: "Depot Storemate",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNotes: "",
+      proposedSlots: [
+        {
+          slotId: "2026-12-10_SHIFT_06_14_SHED_0",
+          date: "2026-12-10",
+          shiftType: "SHIFT_06_14",
+          dutyArea: "SHED",
+          roleType: "POINTSMAN",
+          slotIndex: 0,
+          staffId: "staff_29",
+          staffName: "G. RAJESH",
+        },
+      ],
+      unassignedDispositions: [
+        { staffId: "staff_7", staffName: "P. RAM KUMAR", disposition: "LEAVE" },
+        { staffId: "staff_8", staffName: "K. DANIEL RAJ", disposition: "REST" },
+      ],
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Storemate can update pending draft's unassignedDispositions
+  await assertSucceeds(
+    storeDepot.collection("dutyDrafts").doc("draft_dispositions_ok").update({
+      unassignedDispositions: [
+        { staffId: "staff_7", staffName: "P. RAM KUMAR", disposition: "REST" },
+      ],
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Oversized unassignedDispositions (> 100 entries) is rejected
+  const oversized = Array.from({ length: 101 }, (_, i) => ({
+    staffId: `staff_${i}`,
+    staffName: `Staff ${i}`,
+    disposition: "REST",
+  }));
+  await assertFails(
+    storeDepot.collection("dutyDrafts").doc("draft_dispositions_bad").set({
+      depotId: DEPOT_ID,
+      dutyDate: "2026-12-11",
+      status: "PENDING",
+      submittedByUid: STOREMATE_UID,
+      submittedByName: "Depot Storemate",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNotes: "",
+      proposedSlots: [
+        {
+          slotId: "2026-12-11_SHIFT_06_14_SHED_0",
+          date: "2026-12-11",
+          shiftType: "SHIFT_06_14",
+          dutyArea: "SHED",
+          roleType: "POINTSMAN",
+          slotIndex: 0,
+          staffId: "staff_29",
+          staffName: "G. RAJESH",
+        },
+      ],
+      unassignedDispositions: oversized,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Supervisor can approve the draft
+  await assertSucceeds(
+    supDepot.collection("dutyDrafts").doc("draft_dispositions_ok").update({
+      status: "APPROVED",
+      reviewedByUid: SUP_UID,
+      reviewedByName: "VENKATA KRISHNA",
+      reviewNotes: "Approved with Leave/Rest",
+      updatedAt: serverTs(),
+    })
+  );
+});
+
 
 
 

@@ -57,6 +57,9 @@ enum class WeeklyRestDay(val label: String, val dayOfWeek: DayOfWeek?) {
   companion object {
     fun fromRaw(value: String): WeeklyRestDay =
       entries.firstOrNull { it.name == value } ?: NONE
+
+    fun fromDayOfWeek(dayOfWeek: DayOfWeek): WeeklyRestDay =
+      entries.firstOrNull { it.dayOfWeek == dayOfWeek } ?: NONE
   }
 }
 
@@ -332,6 +335,34 @@ data class DraftSlotEntry(
   )
 }
 
+enum class UnassignedStaffDisposition(val label: String) {
+  LEAVE("Leave"),
+  REST("Rest");
+
+  companion object {
+    fun fromRaw(value: String?): UnassignedStaffDisposition =
+      entries.firstOrNull { it.name.equals(value?.trim(), ignoreCase = true) } ?: REST
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UnassignedStaffDispositionEntry(
+  val staffId: String = "",
+  val staffName: String = "",
+  val disposition: String = UnassignedStaffDisposition.REST.name
+) {
+  @get:Exclude
+  val dispositionEnum: UnassignedStaffDisposition
+    get() = UnassignedStaffDisposition.fromRaw(disposition)
+
+  fun toFirestoreMap(): Map<String, Any> = mapOf(
+    "staffId" to staffId,
+    "staffName" to staffName,
+    "disposition" to dispositionEnum.name
+  )
+}
+
 @Keep
 @IgnoreExtraProperties
 data class DutyApprovalRequest(
@@ -345,6 +376,7 @@ data class DutyApprovalRequest(
   val reviewedByName: String = "",
   val reviewNotes: String = "",
   val proposedSlots: List<DraftSlotEntry> = emptyList(),
+  val unassignedDispositions: List<UnassignedStaffDispositionEntry> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

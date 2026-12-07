@@ -86,6 +86,7 @@
         "reviewedByName": { "type": "string", "description": "Approving/rejecting Supervisor name" },
         "reviewNotes": { "type": "string", "description": "Optional supervisor remarks" },
         "proposedSlots": { "type": "array", "description": "Proposed duty cycle slot assignments (1..40)" },
+        "unassignedDispositions": { "type": "array", "description": "Optional list of confirmed LEAVE or REST dispositions for unassigned operational staff" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

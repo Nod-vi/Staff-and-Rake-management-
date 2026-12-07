@@ -110,8 +110,15 @@ object DailyDutiesExporter {
         null
       }
 
+      val shiftHours = when (shiftType) {
+        ShiftType.SHIFT_22_06 -> "22:00-06:00 hrs"
+        ShiftType.SHIFT_06_14 -> "06:00-14:00 hrs"
+        ShiftType.SHIFT_14_22 -> "14:00-22:00 hrs"
+        ShiftType.SHIFT_08_17 -> "08:00-17:00 hrs"
+      }
+
       return DutyShiftSheetBlock(
-        title = "$shiftNumberLabel (${shiftType.timeWindow}) • ${formattedDay(date)}",
+        title = "$shiftNumberLabel ($shiftHours) • ${formattedDay(date)}",
         shedStaff = shedNames,
         stationStaff = stationNames,
         medStaff = medName,
@@ -143,7 +150,7 @@ object DailyDutiesExporter {
       shift3Night = extractShiftBlock(todayDate, ShiftType.SHIFT_22_06, "SHIFT 3"),
       shift1Morning = extractShiftBlock(tomorrowDate, ShiftType.SHIFT_06_14, "SHIFT 1"),
       shift2Afternoon = extractShiftBlock(tomorrowDate, ShiftType.SHIFT_14_22, "SHIFT 2"),
-      generalHeaderTitle = "GENERAL SHIFT (${ShiftType.SHIFT_08_17.timeWindow}) • ${formattedDay(tomorrowDate)}",
+      generalHeaderTitle = "GENERAL SHIFT (08:00-17:00 hrs) • ${formattedDay(tomorrowDate)}",
       generalStaff = generalRows,
       generalShunterName = generalShunter,
       showShunter = includeShunter

@@ -1196,6 +1196,7 @@ private fun PpioRosterShell(
                     onAutoAssignWeek = { rosterViewModel.autoAssignCurrentWeek(overwriteExisting = false) },
                     onAssignStaff = rosterViewModel::assignStaffToSlot,
                     onClearSlot = rosterViewModel::clearSlot,
+                    onSaveShifts = rosterViewModel::saveStagedShifts,
                     onSubmitDraftForApproval = rosterViewModel::submitStagedDraftForApproval,
                     onDiscardDraft = rosterViewModel::discardStagedDraft,
                     onApproveDraft = rosterViewModel::approveDutyDraft,

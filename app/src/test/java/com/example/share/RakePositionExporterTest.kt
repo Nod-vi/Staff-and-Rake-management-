@@ -138,8 +138,21 @@ class RakePositionExporterTest {
 
     assertEquals("MORNING RAKE POSITION", sheet.bannerTitle)
     assertEquals("DATE:-06-12-2026", sheet.dateText)
-    assertEquals("DUTY:-06:14.HRS", sheet.dutyText)
+    assertEquals("DUTY:-06:00-14:00 hrs", sheet.dutyText)
     assertEquals(listOf("RITU RAJ-(SC)", "ASIN-(SC)"), sheet.onDutyStaffLines)
+
+    val eveningSheet = RakePositionExporter.buildSheetData(
+      date = date,
+      session = RakePositionSession.EVENING,
+      positions = positions,
+      positionLabels = emptyMap(),
+      trainNumbers = emptyMap(),
+      tmrNumbers = emptyMap(),
+      allRakes = rakes,
+      assignments = assignments
+    )
+    assertEquals("EVENING RAKE POSITION", eveningSheet.bannerTitle)
+    assertEquals("DUTY:-14:00-22:00 hrs", eveningSheet.dutyText)
 
     // Verify no double dashes anywhere in EMU or MEMU rows
     (sheet.emuRows + sheet.memuRows).forEach { row ->

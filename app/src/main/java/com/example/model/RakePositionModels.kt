@@ -143,8 +143,15 @@ object RakePositionEngine {
   }
 
   fun dutyHoursLabel(session: RakePositionSession): String = when (session) {
-    RakePositionSession.MORNING -> "06:14.HRS"
-    RakePositionSession.EVENING -> "14:22.HRS"
+    RakePositionSession.MORNING -> "06:00-14:00 hrs"
+    RakePositionSession.EVENING -> "14:00-22:00 hrs"
+  }
+
+  fun dutyHoursLabel(shiftType: ShiftType): String = when (shiftType) {
+    ShiftType.SHIFT_06_14 -> "06:00-14:00 hrs"
+    ShiftType.SHIFT_14_22 -> "14:00-22:00 hrs"
+    ShiftType.SHIFT_22_06 -> "22:00-06:00 hrs"
+    ShiftType.SHIFT_08_17 -> "08:00-17:00 hrs"
   }
 
   fun defaultTrainNumber(tag: RakePositionTag, session: RakePositionSession): String =

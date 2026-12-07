@@ -389,8 +389,12 @@ class RakePositionEngineTest {
   @Test
   fun sheetFormattingHelpers_resolveDutyStaffTrainNumbersAndSingleDashRakes() {
     val date = LocalDate.of(2026, 11, 27)
-    assertEquals("06:14.HRS", RakePositionEngine.dutyHoursLabel(RakePositionSession.MORNING))
-    assertEquals("14:22.HRS", RakePositionEngine.dutyHoursLabel(RakePositionSession.EVENING))
+    assertEquals("06:00-14:00 hrs", RakePositionEngine.dutyHoursLabel(RakePositionSession.MORNING))
+    assertEquals("14:00-22:00 hrs", RakePositionEngine.dutyHoursLabel(RakePositionSession.EVENING))
+    assertEquals("06:00-14:00 hrs", RakePositionEngine.dutyHoursLabel(ShiftType.SHIFT_06_14))
+    assertEquals("14:00-22:00 hrs", RakePositionEngine.dutyHoursLabel(ShiftType.SHIFT_14_22))
+    assertEquals("22:00-06:00 hrs", RakePositionEngine.dutyHoursLabel(ShiftType.SHIFT_22_06))
+    assertEquals("08:00-17:00 hrs", RakePositionEngine.dutyHoursLabel(ShiftType.SHIFT_08_17))
 
     assertEquals(
       "47101",

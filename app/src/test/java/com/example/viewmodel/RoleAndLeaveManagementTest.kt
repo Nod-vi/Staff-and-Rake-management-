@@ -16,6 +16,7 @@ import com.example.model.DutyDraftStatus
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
 import com.example.model.ShiftType
+import com.example.model.UnassignedStaffDisposition
 import com.example.model.UserRole
 import com.example.model.WeeklyRestDay
 import kotlinx.coroutines.Dispatchers
@@ -271,14 +272,29 @@ class RoleAndLeaveManagementTest {
     awaitMainAndCondition { vm.stagedDraftsByDate.value[dutyDate.toString()]?.isNotEmpty() == true }
     assertTrue(repo.observeAssignments(DepotRoleManager.SHARED_DEPOT_ID).first().isEmpty())
 
-    // 2. Storemate submits draft -> creates PENDING approval request, assignments still empty
+    // 2a. Storemate cannot submit while operational staff are unassigned without marking Leave or Rest
     vm.submitStagedDraftForApproval(dutyDate)
+    awaitMainAndCondition { vm.actionStatus.value?.contains("Leave or Rest", ignoreCase = true) == true }
+    assertTrue(repo.observeDutyDrafts(DepotRoleManager.SHARED_DEPOT_ID).first().isEmpty())
+
+    // 2b. Once all unassigned operational staff are marked Leave or Rest, Storemate submits PENDING draft
+    val unassignedForStoremate = ShiftSchedulerEngine.findUnassignedDutyStaffForDate(
+      dutyDate = dutyDate,
+      staffList = staff,
+      workingAssignments = vm.stagedDraftsByDate.value[dutyDate.toString()].orEmpty().map { it.toAssignment(DepotRoleManager.SHARED_DEPOT_ID, "") },
+      leaves = emptyList()
+    ).unassignedStaff
+    val storemateDispositions = unassignedForStoremate.mapIndexed { idx, member ->
+      member.id to if (idx == 0) UnassignedStaffDisposition.LEAVE else UnassignedStaffDisposition.REST
+    }.toMap()
+    vm.submitStagedDraftForApproval(dutyDate, storemateDispositions)
     awaitMainAndCondition { repo.observeDutyDrafts(DepotRoleManager.SHARED_DEPOT_ID).first().isNotEmpty() }
     assertTrue(repo.observeAssignments(DepotRoleManager.SHARED_DEPOT_ID).first().isEmpty())
     val pendingDraft = repo.observeDutyDrafts(DepotRoleManager.SHARED_DEPOT_ID).first().first()
     assertEquals(DutyDraftStatus.PENDING, pendingDraft.statusEnum)
+    assertEquals(unassignedForStoremate.size, pendingDraft.unassignedDispositions.size)
 
-    // 3. Supervisor approves draft -> updates shared DB assignments & locks the date
+    // 3. Supervisor approves draft -> updates shared DB assignments, applies Leave/Rest & locks the date
     vm.updateSessionActor("sup_1", "VENKATA KRISHNA", UserRole.SUPERVISOR)
     vm.approveDutyDraft(pendingDraft)
     awaitMainAndCondition {
@@ -304,9 +320,24 @@ class RoleAndLeaveManagementTest {
       repo.observeAssignments(DepotRoleManager.SHARED_DEPOT_ID).first().first { it.id == slot.documentId }.staffId
     )
 
-    // 5. Supervisor CAN directly modify already-approved/locked duties in DB
+    // 5. Supervisor stages edit on already-approved/locked date, then saves shifts to update DB
     vm.updateSessionActor("sup_1", "VENKATA KRISHNA", UserRole.SUPERVISOR)
     vm.assignStaffToSlot(slot, candidateB, isEmergencyOverride = false, overrideReason = "", conflictSummary = "")
+    awaitMainAndCondition { vm.stagedDraftsByDate.value[dutyDate.toString()]?.any { it.staffId == candidateB.id } == true }
+    // Not published to DB until Save Shifts is pressed
+    assertEquals(
+      candidateA.id,
+      repo.observeAssignments(DepotRoleManager.SHARED_DEPOT_ID).first().first { it.id == slot.documentId }.staffId
+    )
+    val updatedStaff = repo.observeStaff(DepotRoleManager.SHARED_DEPOT_ID).first()
+    val updatedLeaves = repo.observeLeaves(DepotRoleManager.SHARED_DEPOT_ID).first()
+    val supUnassigned = ShiftSchedulerEngine.findUnassignedDutyStaffForDate(
+      dutyDate = dutyDate,
+      staffList = updatedStaff,
+      workingAssignments = vm.stagedDraftsByDate.value[dutyDate.toString()].orEmpty().map { it.toAssignment(DepotRoleManager.SHARED_DEPOT_ID, "") },
+      leaves = updatedLeaves
+    ).unassignedStaff.associate { it.id to UnassignedStaffDisposition.REST }
+    vm.saveStagedShifts(dutyDate, supUnassigned)
     awaitMainAndCondition {
       repo.observeAssignments(DepotRoleManager.SHARED_DEPOT_ID).first()
         .first { it.id == slot.documentId }.staffId == candidateB.id
@@ -511,6 +542,13 @@ class RoleAndLeaveManagementTest {
     vm1.assignStaffToSlot(morningSlot, dutyStaff[1], false, "", "")
     vm1.assignStaffToSlot(afternoonSlot, dutyStaff[2], false, "", "")
     vm1.assignStaffToSlot(generalSlot, dutyStaff[3], false, "", "")
+    val unassignedForAdmin = ShiftSchedulerEngine.findUnassignedDutyStaffForDate(
+      dutyDate = dutyDate,
+      staffList = staff,
+      workingAssignments = vm1.stagedDraftsByDate.value[dutyDate.toString()].orEmpty().map { it.toAssignment(DepotRoleManager.SHARED_DEPOT_ID, "") },
+      leaves = emptyList()
+    ).unassignedStaff.associate { it.id to UnassignedStaffDisposition.REST }
+    vm1.saveStagedShifts(dutyDate, unassignedForAdmin)
     vm1.addLeave(
       staff = dutyStaff[4],
       leaveType = LeaveType.CL,
