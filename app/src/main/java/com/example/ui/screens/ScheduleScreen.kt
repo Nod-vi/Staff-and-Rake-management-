@@ -692,8 +692,8 @@ private fun ScheduleViewModeToggleBar(
       verticalAlignment = Alignment.CenterVertically
     ) {
       val options = listOf(
-        false to "Daily Shift Board",
-        true to "Weekly Calendar Grid"
+        false to "Daily Shifts",
+        true to "Weekly Calendar"
       )
       options.forEach { (isWeekly, label) ->
         val selected = showWeeklyCalendarGrid == isWeekly
@@ -711,7 +711,7 @@ private fun ScheduleViewModeToggleBar(
             .weight(1f)
             .heightIn(min = 48.dp)
             .clickable { onSelectMode(isWeekly) }
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 8.dp, vertical = 10.dp)
             .testTag(if (isWeekly) "view_mode_weekly_calendar" else "view_mode_daily_board"),
           contentAlignment = Alignment.Center
         ) {
@@ -720,7 +720,9 @@ private fun ScheduleViewModeToggleBar(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
           )
         }

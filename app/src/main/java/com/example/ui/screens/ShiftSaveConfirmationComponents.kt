@@ -85,6 +85,7 @@ internal enum class ShiftSaveAction {
   SEND_FOR_APPROVAL
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ShiftSaveActionBar(
   isApprovalWorkflow: Boolean,
@@ -138,52 +139,50 @@ internal fun ShiftSaveActionBar(
         .padding(horizontal = 14.dp, vertical = 10.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-      Row(
+      FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          modifier = Modifier.weight(1f)
-        ) {
-          Text(
-            text = "Assigned: $assignedSlotCount slots",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-          when {
-            hasUnsavedEdits -> {
-              GlassPillBadge(
-                text = "UNSAVED",
-                tintColor = SafetyAmberContainer.copy(alpha = 0.8f),
-                textColor = SafetyAmberOnContainer,
-                borderColor = SafetyAmber
-              )
-            }
-            !isApprovalWorkflow && isSaved -> {
-              GlassPillBadge(
-                text = stringResource(R.string.shifts_saved_badge),
-                tintColor = SignalEmeraldContainer.copy(alpha = 0.8f),
-                textColor = SignalEmeraldOnContainer,
-                borderColor = SignalEmerald
-              )
-            }
-            isApprovalWorkflow && hasPendingDraft -> {
-              GlassPillBadge(
-                text = stringResource(R.string.shifts_sent_badge),
-                tintColor = DepotTealContainer.copy(alpha = 0.8f),
-                textColor = DepotTealOnContainer,
-                borderColor = DepotTeal
-              )
-            }
+        Text(
+          text = "Assigned: $assignedSlotCount slots",
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          softWrap = false,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.align(Alignment.CenterVertically)
+        )
+        when {
+          hasUnsavedEdits -> {
+            GlassPillBadge(
+              text = "UNSAVED",
+              tintColor = SafetyAmberContainer.copy(alpha = 0.8f),
+              textColor = SafetyAmberOnContainer,
+              borderColor = SafetyAmber,
+              modifier = Modifier.align(Alignment.CenterVertically)
+            )
+          }
+          !isApprovalWorkflow && isSaved -> {
+            GlassPillBadge(
+              text = stringResource(R.string.shifts_saved_badge),
+              tintColor = SignalEmeraldContainer.copy(alpha = 0.8f),
+              textColor = SignalEmeraldOnContainer,
+              borderColor = SignalEmerald,
+              modifier = Modifier.align(Alignment.CenterVertically)
+            )
+          }
+          isApprovalWorkflow && hasPendingDraft -> {
+            GlassPillBadge(
+              text = stringResource(R.string.shifts_sent_badge),
+              tintColor = DepotTealContainer.copy(alpha = 0.8f),
+              textColor = DepotTealOnContainer,
+              borderColor = DepotTeal,
+              modifier = Modifier.align(Alignment.CenterVertically)
+            )
           }
         }
-
         GlassPillBadge(
           text = if (unassignedCount == 0) {
             stringResource(R.string.shifts_all_staff_accounted)
@@ -196,7 +195,8 @@ internal fun ShiftSaveActionBar(
             SafetyAmberContainer.copy(alpha = 0.78f)
           },
           textColor = if (unassignedCount == 0) SignalEmeraldOnContainer else SafetyAmberOnContainer,
-          borderColor = if (unassignedCount == 0) SignalEmerald else SafetyAmber
+          borderColor = if (unassignedCount == 0) SignalEmerald else SafetyAmber,
+          modifier = Modifier.align(Alignment.CenterVertically)
         )
       }
 
