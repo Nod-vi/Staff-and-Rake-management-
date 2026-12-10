@@ -152,4 +152,49 @@ class RoleAccessPolicyTest {
     assertTrue(RoleAccessPolicy.resolve(UserRole.JE, emptyMap(), afterReset).canManageDefectJobCard)
     assertTrue(RoleAccessPolicy.resolve(UserRole.TECHNICIAN, emptyMap(), afterReset).canManageDefectJobCard)
   }
+
+  @Test
+  fun storemateDefaultsGrantEditWithApprovalForRakesAndDraftScheduleOnly() {
+    val storeAccess = RoleAccessPolicy.resolve(UserRole.STOREMATE, emptyMap())
+    assertEquals(MenuAccessLevel.EDIT_WITH_APPROVAL, storeAccess.accessFor(DepotMenuItem.RAKES))
+    assertTrue(storeAccess.canViewRakes)
+    assertTrue(storeAccess.canEditRakes)
+    assertFalse(storeAccess.canDeleteRakes)
+    assertTrue(storeAccess.canDraftRakeSchedules)
+    assertFalse(storeAccess.canDirectEditRakeSchedules)
+    assertFalse(storeAccess.canApproveRakeDrafts)
+
+    val supAccess = RoleAccessPolicy.resolve(UserRole.SUPERVISOR, emptyMap())
+    assertTrue(supAccess.canDirectEditRakeSchedules)
+    assertTrue(supAccess.canApproveRakeDrafts)
+    assertFalse(supAccess.canDraftRakeSchedules)
+
+    val techAccess = RoleAccessPolicy.resolve(UserRole.TECHNICIAN, emptyMap())
+    assertEquals(MenuAccessLevel.READ_ONLY, techAccess.accessFor(DepotMenuItem.RAKES))
+    assertFalse(techAccess.canEditRakes)
+    assertFalse(techAccess.canDraftRakeSchedules)
+    assertFalse(techAccess.canDirectEditRakeSchedules)
+    assertFalse(techAccess.canApproveRakeDrafts)
+  }
+
+  @Test
+  fun storemateAlwaysHasDutiesShareAccessEvenWithReadOnlyDutiesDefault() {
+    val storeDefault = RoleAccessPolicy.resolve(UserRole.STOREMATE, emptyMap())
+    assertEquals(MenuAccessLevel.READ_ONLY, storeDefault.accessFor(DepotMenuItem.DUTIES))
+    assertTrue(storeDefault.canViewDuties)
+    assertTrue(storeDefault.canExportDuties)
+
+    val hiddenDutiesOverride = RoleAccessPolicy.withRoleOverride(
+      current = emptyMap(),
+      role = UserRole.STOREMATE,
+      menuLevels = mapOf(DepotMenuItem.DUTIES to MenuAccessLevel.NONE)
+    )
+    val storeHiddenDuties = RoleAccessPolicy.resolve(UserRole.STOREMATE, hiddenDutiesOverride)
+    assertFalse(storeHiddenDuties.canViewDuties)
+    assertFalse(storeHiddenDuties.canExportDuties)
+
+    val techDefault = RoleAccessPolicy.resolve(UserRole.TECHNICIAN, emptyMap())
+    assertEquals(MenuAccessLevel.READ_ONLY, techDefault.accessFor(DepotMenuItem.DUTIES))
+    assertFalse(techDefault.canExportDuties)
+  }
 }

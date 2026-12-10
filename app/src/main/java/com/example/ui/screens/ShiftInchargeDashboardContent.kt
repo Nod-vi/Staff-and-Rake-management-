@@ -116,8 +116,10 @@ fun ShiftInchargeDashboardContent(
   depotSettings: DepotSettings = DepotSettings(),
   rakes: List<com.example.model.RakeFormation> = emptyList(),
   rakeSchedules: List<com.example.model.DailyRakeScheduleRecord> = emptyList(),
+  rakeDrafts: List<com.example.model.RakeScheduleApprovalRequest> = emptyList(),
   onlineDefects: List<com.example.model.OnlineDefectRecord> = emptyList(),
   canEditRakeSchedule: Boolean = false,
+  canApproveRakeDrafts: Boolean = false,
   canArchiveDefectsToJobCard: Boolean = false,
   isBusy: Boolean = false,
   onSelectShiftIncharge: (String, StaffMember?) -> Unit = { _, _ -> },
@@ -158,6 +160,10 @@ fun ShiftInchargeDashboardContent(
       assignments = assignments,
       leaves = leaves
     )
+  }
+
+  val pendingRakeDraftsCount = remember(rakeDrafts) {
+    rakeDrafts.count { it.statusEnum == com.example.model.DutyDraftStatus.PENDING }
   }
 
   val liveShiftKey = remember(snapshot.activeShiftAssignmentDate, snapshot.activeShift) {
@@ -558,12 +564,28 @@ fun ShiftInchargeDashboardContent(
         }
       }
 
+      if (canApproveRakeDrafts && pendingRakeDraftsCount > 0 && onOpenRakeSchedule != null) {
+        item(key = "si_pending_rake_drafts") {
+          PendingApprovalsBannerCard(
+            pendingLeavesCount = 0,
+            pendingDraftsCount = 0,
+            pendingLapUpdatesCount = 0,
+            pendingRakeDraftsCount = pendingRakeDraftsCount,
+            onOpenLeaveTab = {},
+            onOpenShiftsTab = {},
+            onOpenRakeSchedule = onOpenRakeSchedule
+          )
+        }
+      }
+
       // 1c. Saved Today's Rake Maintenance Schedule Board
       item(key = "si_today_rake_schedule") {
         DashboardTodayScheduleCard(
           rakeSchedules = rakeSchedules,
           rakes = rakes,
           onlineDefects = onlineDefects,
+          rakeDrafts = rakeDrafts,
+          currentActorUid = currentActorUid,
           date = nowDateTime.toLocalDate(),
           canEditSchedule = canEditRakeSchedule,
           canChangeRoadNumbers = true,

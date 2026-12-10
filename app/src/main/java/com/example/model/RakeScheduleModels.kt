@@ -303,6 +303,52 @@ data class DailyRakeScheduleRecord(
     }
 }
 
+@Keep
+@IgnoreExtraProperties
+data class RakeScheduleApprovalRequest(
+  @DocumentId val id: String = "",
+  val depotId: String = "ppio_main",
+  val scheduleDate: String = "",
+  val status: String = DutyDraftStatus.PENDING.name,
+  val roads: Map<String, RoadScheduleEntry> = emptyMap(),
+  val remarks: String = "",
+  val submittedByUid: String = "",
+  val submittedByName: String = "",
+  val reviewedByUid: String = "",
+  val reviewedByName: String = "",
+  val reviewNotes: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+  @get:Exclude val statusEnum: DutyDraftStatus get() = DutyDraftStatus.fromRaw(status)
+
+  @get:Exclude
+  val assignedRoadCount: Int
+    get() = MaintenanceRoad.entries.count { road ->
+      roads[road.name]?.rakeId?.isNotBlank() == true
+    }
+
+  @get:Exclude
+  val assignedPrimaryRoadCount: Int
+    get() = MaintenanceRoad.primaryRoads.count { road ->
+      roads[road.name]?.rakeId?.isNotBlank() == true
+    }
+
+  @get:Exclude
+  val hasExtensionRoad: Boolean
+    get() = roads[MaintenanceRoad.ROAD_4.name]?.rakeId?.isNotBlank() == true
+
+  @get:Exclude
+  val roadCountSummary: String
+    get() = if (hasExtensionRoad) "$assignedPrimaryRoadCount/3+Ext" else "$assignedPrimaryRoadCount/3"
+
+  @get:Exclude
+  val totalScheduledItems: Int
+    get() = MaintenanceRoad.entries.sumOf { road ->
+      roads[road.name]?.scheduledItemCount ?: 0
+    }
+}
+
 object RakeScheduleEngine {
 
   const val STANDARD_PIT_COACHES_PER_ROAD = 12

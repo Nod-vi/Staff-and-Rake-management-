@@ -28,6 +28,7 @@ import com.example.model.RakeCoach
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
+import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.RoadScheduleEntry
 import com.example.model.RoleAccessPolicy
 import com.example.model.RoleInvite
@@ -140,11 +141,25 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       .snapshots(MetadataChanges.INCLUDE)
       .map { snap -> snap.metadata.isFromCache to snap.metadata.hasPendingWrites() }
       .catch { emit(true to false) }
+    val rakeDraftsMetaFlow = depotRef.collection("rakeDrafts")
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.metadata.isFromCache to snap.metadata.hasPendingWrites() }
+      .catch { emit(true to false) }
+    val rakeSchedulesMetaFlow = depotRef.collection("rakeSchedules")
+      .snapshots(MetadataChanges.INCLUDE)
+      .map { snap -> snap.metadata.isFromCache to snap.metadata.hasPendingWrites() }
+      .catch { emit(true to false) }
 
     emitAll(
-      combine(staffMetaFlow, assignmentsMetaFlow, leavesMetaFlow) { staffMeta, assignMeta, leaveMeta ->
-        val isFromCache = staffMeta.first || assignMeta.first || leaveMeta.first
-        val hasPendingWrites = staffMeta.second || assignMeta.second || leaveMeta.second
+      combine(
+        staffMetaFlow,
+        assignmentsMetaFlow,
+        leavesMetaFlow,
+        rakeDraftsMetaFlow,
+        rakeSchedulesMetaFlow
+      ) { staffMeta, assignMeta, leaveMeta, rakeDraftMeta, rakeSchedMeta ->
+        val isFromCache = staffMeta.first || assignMeta.first || leaveMeta.first || rakeDraftMeta.first || rakeSchedMeta.first
+        val hasPendingWrites = staffMeta.second || assignMeta.second || leaveMeta.second || rakeDraftMeta.second || rakeSchedMeta.second
         FirestoreCacheSnapshotState(
           isFromCache = isFromCache,
           hasPendingWrites = hasPendingWrites,
@@ -1537,6 +1552,209 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     }
   }
 
+  override fun observeRakeDrafts(depotId: String): Flow<List<RakeScheduleApprovalRequest>> = flow {
+    requireAuthUid()
+    val col = db.collection("depots").document(depotId).collection("rakeDrafts")
+    emitAll(
+      col.snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { doc ->
+            runCatching { doc.toSafeRakeScheduleApprovalRequest() }
+              .onFailure { android.util.Log.w("FirestoreRosterRepo", "Skipping malformed rakeDraft doc ${doc.id}", it) }
+              .getOrNull()
+          }.sortedWith(
+            compareBy<RakeScheduleApprovalRequest>(
+              { it.statusEnum != DutyDraftStatus.PENDING },
+              { it.scheduleDate }
+            )
+          )
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, col.path)
+          throw error
+        }
+    )
+  }
+
+  override suspend fun submitRakeDraft(draft: RakeScheduleApprovalRequest): String {
+    val authUid = requireAuthUid()
+    val cleanDate = draft.scheduleDate.trim().take(10)
+    val cleanName = draft.submittedByName.trim().ifBlank { "Storemate" }.take(100)
+    val cleanRemarks = draft.remarks.trim().take(300)
+    val serializedRoads = LinkedHashMap<String, Map<String, Any>>()
+    MaintenanceRoad.entries.forEach { road ->
+      val entry = draft.roads[road.name] ?: return@forEach
+      if (entry.rakeId.isNotBlank() && entry.rakeName.isNotBlank()) {
+        serializedRoads[road.name] = entry.toFirestoreMap(road)
+      }
+    }
+    fun buildCreatePayload(): Map<String, Any> = mapOf(
+      "depotId" to depotId,
+      "userId" to depotId,
+      "scheduleDate" to cleanDate,
+      "date" to cleanDate,
+      "status" to DutyDraftStatus.PENDING.name,
+      "roads" to serializedRoads,
+      "remarks" to cleanRemarks,
+      "submittedByUid" to authUid,
+      "submittedByName" to cleanName,
+      "reviewedByUid" to "",
+      "reviewedByName" to "",
+      "reviewNotes" to "",
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp()
+    )
+    fun buildUpdatePayload(): Map<String, Any> = mapOf(
+      "status" to DutyDraftStatus.PENDING.name,
+      "roads" to serializedRoads,
+      "remarks" to cleanRemarks,
+      "submittedByName" to cleanName,
+      "reviewedByUid" to "",
+      "reviewedByName" to "",
+      "reviewNotes" to "",
+      "updatedAt" to FieldValue.serverTimestamp()
+    )
+    fun newDraftId(): String = "rake_draft_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+
+    var activeId = draft.id.takeIf { it.isNotBlank() } ?: newDraftId()
+    var docRef = depotDoc().collection("rakeDrafts").document(activeId)
+    try {
+      suspend fun executeSubmit(forceFreshDoc: Boolean = false): String {
+        if (forceFreshDoc) {
+          activeId = newDraftId()
+          docRef = depotDoc().collection("rakeDrafts").document(activeId)
+          docRef.set(buildCreatePayload())
+            .awaitLocalOrServer(OperationType.CREATE, docRef.path, timeoutMs = 8_000L)
+          return activeId
+        }
+        val exists = draft.id.isNotBlank() && docRef.existsOfflineAware()
+        if (exists) {
+          try {
+            docRef.update(buildUpdatePayload())
+              .awaitLocalOrServer(OperationType.UPDATE, docRef.path, timeoutMs = 8_000L)
+            return activeId
+          } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+              docRef.set(buildCreatePayload())
+                .awaitLocalOrServer(OperationType.CREATE, docRef.path, timeoutMs = 8_000L)
+              return activeId
+            }
+            throw e
+          }
+        } else {
+          docRef.set(buildCreatePayload())
+            .awaitLocalOrServer(OperationType.CREATE, docRef.path, timeoutMs = 8_000L)
+          return activeId
+        }
+      }
+
+      return try {
+        executeSubmit(forceFreshDoc = false)
+      } catch (e: FirebaseFirestoreException) {
+        if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          runCatching { auth.currentUser?.getIdToken(true)?.await() }
+          // If updating an existing doc failed (e.g., already approved or owned by another UID), create a clean pending draft
+          executeSubmit(forceFreshDoc = draft.id.isNotBlank())
+        } else {
+          throw e
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun approveRakeDraft(
+    draft: RakeScheduleApprovalRequest,
+    reviewerUid: String,
+    reviewerName: String,
+    existingScheduleDocPresent: Boolean
+  ) {
+    val authUid = requireAuthUid()
+    val effectiveReviewerUid = reviewerUid.trim().take(128).ifBlank { authUid }
+    val cleanReviewerName = reviewerName.trim().ifBlank { "Supervisor" }.take(100)
+    val cleanDate = draft.scheduleDate.trim().take(10)
+    val scheduleRef = depotDoc().collection("rakeSchedules").document(cleanDate)
+    val draftRef = depotDoc().collection("rakeDrafts").document(draft.id)
+
+    val serializedRoads = LinkedHashMap<String, Map<String, Any>>()
+    MaintenanceRoad.entries.forEach { road ->
+      val entry = draft.roads[road.name] ?: return@forEach
+      if (entry.rakeId.isNotBlank() && entry.rakeName.isNotBlank()) {
+        serializedRoads[road.name] = entry.toFirestoreMap(road)
+      }
+    }
+    val cleanRemarks = draft.remarks.trim().take(300)
+
+    try {
+      val serverExists = runCatching {
+        withTimeoutOrNull(2_000L) { scheduleRef.get(Source.SERVER).await().exists() }
+      }.getOrNull()
+      val scheduleExists = serverExists ?: (existingScheduleDocPresent || scheduleRef.existsOfflineAware())
+      val batch = db.batch()
+      val scheduleUpdateFields = mapOf(
+        "userId" to depotId,
+        "date" to cleanDate,
+        "roads" to serializedRoads,
+        "remarks" to cleanRemarks,
+        "updatedByUid" to effectiveReviewerUid,
+        "updatedByName" to cleanReviewerName,
+        "updatedAt" to FieldValue.serverTimestamp()
+      )
+      if (scheduleExists) {
+        batch.update(scheduleRef, scheduleUpdateFields)
+      } else {
+        batch.set(scheduleRef, scheduleUpdateFields + ("createdAt" to FieldValue.serverTimestamp()))
+      }
+      batch.update(
+        draftRef,
+        mapOf(
+          "status" to DutyDraftStatus.APPROVED.name,
+          "reviewedByUid" to effectiveReviewerUid,
+          "reviewedByName" to cleanReviewerName,
+          "reviewNotes" to "Approved and published to Today's Schedule.",
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      )
+      batch.commit().awaitLocalOrServer(OperationType.WRITE, draftRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, draftRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun rejectRakeDraft(
+    draftId: String,
+    reviewerUid: String,
+    reviewerName: String,
+    notes: String
+  ) {
+    val authUid = requireAuthUid()
+    val effectiveReviewerUid = reviewerUid.trim().take(128).ifBlank { authUid }
+    val docRef = depotDoc().collection("rakeDrafts").document(draftId)
+    try {
+      docRef.update(
+        mapOf(
+          "status" to DutyDraftStatus.REJECTED.name,
+          "reviewedByUid" to effectiveReviewerUid,
+          "reviewedByName" to reviewerName.trim().ifBlank { "Supervisor" }.take(100),
+          "reviewNotes" to notes.trim().take(300),
+          "updatedAt" to FieldValue.serverTimestamp()
+        )
+      ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+      throw e
+    }
+  }
+
   override fun observeOnlineDefects(depotId: String): Flow<List<OnlineDefectRecord>> = flow {
     requireAuthUid()
     val col = db.collection("depots").document(depotId).collection("onlineDefects")
@@ -2661,41 +2879,73 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
 
   override suspend fun submitDutyDraft(draft: DutyApprovalRequest): String {
     val uid = requireAuthUid()
-    val id = draft.id.takeIf { it.isNotBlank() }
-      ?: "draft_${UUID.randomUUID().toString().replace("-", "").take(14)}"
-    val docRef = depotDoc().collection("dutyDrafts").document(id)
+    val serializedSlots = draft.proposedSlots.map { it.toFirestoreMap() }
+    val serializedDispositions = draft.unassignedDispositions.map { it.toFirestoreMap() }
+    val cleanName = draft.submittedByName.trim().ifBlank { "Storemate" }.take(100)
+    fun buildCreatePayload(): Map<String, Any> = mapOf(
+      "depotId" to depotId,
+      "dutyDate" to draft.dutyDate,
+      "status" to DutyDraftStatus.PENDING.name,
+      "submittedByUid" to uid,
+      "submittedByName" to cleanName,
+      "reviewedByUid" to "",
+      "reviewedByName" to "",
+      "reviewNotes" to "",
+      "proposedSlots" to serializedSlots,
+      "unassignedDispositions" to serializedDispositions,
+      "createdAt" to FieldValue.serverTimestamp(),
+      "updatedAt" to FieldValue.serverTimestamp()
+    )
+    fun buildUpdatePayload(): Map<String, Any> = mapOf(
+      "proposedSlots" to serializedSlots,
+      "unassignedDispositions" to serializedDispositions,
+      "submittedByName" to cleanName,
+      "updatedAt" to FieldValue.serverTimestamp()
+    )
+    fun newDraftId(): String = "draft_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+
+    var activeId = draft.id.takeIf { it.isNotBlank() } ?: newDraftId()
+    var docRef = depotDoc().collection("dutyDrafts").document(activeId)
     try {
-      val exists = docRef.existsOfflineAware()
-      val serializedSlots = draft.proposedSlots.map { it.toFirestoreMap() }
-      val serializedDispositions = draft.unassignedDispositions.map { it.toFirestoreMap() }
-      if (exists) {
-        docRef.update(
-          mapOf(
-            "proposedSlots" to serializedSlots,
-            "unassignedDispositions" to serializedDispositions,
-            "submittedByName" to draft.submittedByName.trim().take(100),
-            "updatedAt" to FieldValue.serverTimestamp()
-          )
-        ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)
-      } else {
-        docRef.set(
-          mapOf(
-            "depotId" to depotId,
-            "dutyDate" to draft.dutyDate,
-            "status" to DutyDraftStatus.PENDING.name,
-            "submittedByUid" to uid,
-            "submittedByName" to draft.submittedByName.trim().take(100),
-            "reviewedByUid" to "",
-            "reviewedByName" to "",
-            "reviewNotes" to "",
-            "proposedSlots" to serializedSlots,
-            "unassignedDispositions" to serializedDispositions,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-          )
-        ).awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      suspend fun executeSubmit(forceFreshDoc: Boolean = false): String {
+        if (forceFreshDoc) {
+          activeId = newDraftId()
+          docRef = depotDoc().collection("dutyDrafts").document(activeId)
+          docRef.set(buildCreatePayload())
+            .awaitLocalOrServer(OperationType.CREATE, docRef.path, timeoutMs = 8_000L)
+          return activeId
+        }
+        val exists = draft.id.isNotBlank() && docRef.existsOfflineAware()
+        if (exists) {
+          try {
+            docRef.update(buildUpdatePayload())
+              .awaitLocalOrServer(OperationType.UPDATE, docRef.path, timeoutMs = 8_000L)
+            return activeId
+          } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+              docRef.set(buildCreatePayload())
+                .awaitLocalOrServer(OperationType.CREATE, docRef.path, timeoutMs = 8_000L)
+              return activeId
+            }
+            throw e
+          }
+        } else {
+          docRef.set(buildCreatePayload())
+            .awaitLocalOrServer(OperationType.CREATE, docRef.path, timeoutMs = 8_000L)
+          return activeId
+        }
       }
-      return id
+
+      return try {
+        executeSubmit(forceFreshDoc = false)
+      } catch (e: FirebaseFirestoreException) {
+        if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+          runCatching { auth.currentUser?.getIdToken(true)?.await() }
+          executeSubmit(forceFreshDoc = draft.id.isNotBlank())
+        } else {
+          throw e
+        }
+      }
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -3372,22 +3622,23 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     )
   }
 
-  private fun DocumentSnapshot.toSafeDailyRakeScheduleRecord(): DailyRakeScheduleRecord {
-    val data = getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
-    val rawRoads = data["roads"] as? Map<*, *>
+  private fun parseSafeRoadsMap(rawRoadsAny: Any?): Map<String, RoadScheduleEntry> {
     val safeRoads = LinkedHashMap<String, RoadScheduleEntry>()
-    rawRoads?.forEach { (k, v) ->
-      val rawKey = k.asSafeString().trim()
-      val roadMap = v as? Map<*, *> ?: return@forEach
-      if (rawKey.isBlank()) return@forEach
-      val resolvedRoad = MaintenanceRoad.fromKey(rawKey)
-      val canonicalKey = resolvedRoad?.name ?: rawKey
+    fun parseEntry(rawKey: String, roadMap: Map<*, *>) {
+      val keyCandidate = rawKey.trim().ifBlank {
+        roadMap["road"].asSafeString().trim()
+          .ifBlank { roadMap["roadKey"].asSafeString().trim() }
+          .ifBlank { roadMap["id"].asSafeString().trim() }
+      }
+      if (keyCandidate.isBlank()) return
+      val resolvedRoad = MaintenanceRoad.fromKey(keyCandidate)
+      val canonicalKey = resolvedRoad?.name ?: keyCandidate
       // Never let a legacy extension alias overwrite an already-parsed canonical ROAD_4 entry
       if (resolvedRoad == MaintenanceRoad.ROAD_4 &&
-        !rawKey.equals(MaintenanceRoad.ROAD_4.name, ignoreCase = true) &&
+        !keyCandidate.equals(MaintenanceRoad.ROAD_4.name, ignoreCase = true) &&
         safeRoads.containsKey(MaintenanceRoad.ROAD_4.name)
       ) {
-        return@forEach
+        return
       }
       val rawExtensionOf = sequenceOf(
         roadMap["extensionOf"].asSafeString(),
@@ -3397,7 +3648,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
         roadMap["extensionRoad"].asSafeString(),
         roadMap["baseRoad"].asSafeString()
       ).firstOrNull { it.isNotBlank() }
-        ?: MaintenanceRoad.inferExtensionTargetFromKey(rawKey)?.name
+        ?: MaintenanceRoad.inferExtensionTargetFromKey(keyCandidate)?.name
         ?: MaintenanceRoad.inferExtensionTargetFromKey(roadMap["road"].asSafeString())?.name
         ?: ""
       val normalizedExtensionOf = if (resolvedRoad?.isExtension == true) {
@@ -3420,14 +3671,67 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
         extensionOf = normalizedExtensionOf
       )
     }
+
+    when (rawRoadsAny) {
+      is Map<*, *> -> {
+        rawRoadsAny.forEach { (k, v) ->
+          val roadMap = v as? Map<*, *> ?: return@forEach
+          parseEntry(k.asSafeString(), roadMap)
+        }
+      }
+      is List<*> -> {
+        rawRoadsAny.forEachIndexed { idx, v ->
+          val roadMap = v as? Map<*, *> ?: return@forEachIndexed
+          val fallbackKey = MaintenanceRoad.entries.getOrNull(idx)?.name.orEmpty()
+          parseEntry(roadMap["road"].asSafeString().ifBlank { fallbackKey }, roadMap)
+        }
+      }
+      else -> return emptyMap()
+    }
+    return safeRoads
+  }
+
+  private fun DocumentSnapshot.toSafeDailyRakeScheduleRecord(): DailyRakeScheduleRecord {
+    val data = getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
     return DailyRakeScheduleRecord(
       id = id,
       userId = data["userId"].asSafeString(),
       date = data["date"].asSafeString(id),
-      roads = safeRoads,
+      roads = parseSafeRoadsMap(data["roads"]),
       remarks = data["remarks"].asSafeString(),
       updatedByUid = data["updatedByUid"].asSafeString(),
       updatedByName = data["updatedByName"].asSafeString(),
+      createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
+      updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
+    )
+  }
+
+  private fun DocumentSnapshot.toSafeRakeScheduleApprovalRequest(): RakeScheduleApprovalRequest {
+    val data = getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+    val resolvedDate = sequenceOf(
+      data["scheduleDate"].asSafeString(),
+      data["date"].asSafeString(),
+      data["targetDate"].asSafeString(),
+      data["dutyDate"].asSafeString()
+    ).firstOrNull { it.isNotBlank() }.orEmpty()
+    val resolvedDepot = data["depotId"].asSafeString().ifBlank { data["userId"].asSafeString(depotId) }
+    val resolvedRemarks = sequenceOf(
+      data["remarks"].asSafeString(),
+      data["note"].asSafeString(),
+      data["notes"].asSafeString()
+    ).firstOrNull { it.isNotBlank() }.orEmpty()
+    return RakeScheduleApprovalRequest(
+      id = id,
+      depotId = resolvedDepot,
+      scheduleDate = resolvedDate,
+      status = data["status"].asSafeString(DutyDraftStatus.PENDING.name),
+      roads = parseSafeRoadsMap(data["roads"]),
+      remarks = resolvedRemarks,
+      submittedByUid = data["submittedByUid"].asSafeString(),
+      submittedByName = data["submittedByName"].asSafeString(),
+      reviewedByUid = data["reviewedByUid"].asSafeString(),
+      reviewedByName = data["reviewedByName"].asSafeString(),
+      reviewNotes = data["reviewNotes"].asSafeString(),
       createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
       updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
     )

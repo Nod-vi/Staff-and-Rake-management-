@@ -10,6 +10,7 @@ import com.example.data.FileStagedShiftDraftStorage
 import com.example.data.FirestoreCacheSnapshotState
 import com.example.data.LocalRosterRepository
 import com.example.data.RosterRepository
+import com.example.data.StagedRakeScheduleDraft
 import com.example.data.StagedShiftDraftSnapshot
 import com.example.data.StagedShiftDraftStorage
 import com.example.domain.LeaveBalanceEngine
@@ -49,6 +50,7 @@ import com.example.model.RakeFormation
 import com.example.model.RakePositionEngine
 import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
+import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.RakeScheduleEngine
 import com.example.model.RoadScheduleEntry
 import com.example.model.ResolvedRoleAccess
@@ -146,22 +148,29 @@ class RosterViewModel(
   // Unsaved emergency override audit logs keyed by dutyDate (YYYY-MM-DD), persisted locally across restarts
   private val _stagedOverridesByDate = MutableStateFlow(initialPersistedStagedSnapshot.overridesByDate)
 
+  // Unsaved / locally staged rake schedule edits keyed by scheduleDate (YYYY-MM-DD), persisted locally across restarts
+  private val _stagedRakeSchedulesByDate = MutableStateFlow(initialPersistedStagedSnapshot.rakeSchedulesByDate)
+  val stagedRakeSchedulesByDate: StateFlow<Map<String, StagedRakeScheduleDraft>> = _stagedRakeSchedulesByDate.asStateFlow()
+
   // Duty dates explicitly saved during this session (cleared immediately when any new edit is staged)
   private val _recentlySavedShiftDates = MutableStateFlow<Set<String>>(emptySet())
   val recentlySavedShiftDates: StateFlow<Set<String>> = _recentlySavedShiftDates.asStateFlow()
 
   private fun updateStagedState(
     drafts: Map<String, List<DraftSlotEntry>> = _stagedDraftsByDate.value,
-    overrides: Map<String, List<EmergencyOverrideLog>> = _stagedOverridesByDate.value
+    overrides: Map<String, List<EmergencyOverrideLog>> = _stagedOverridesByDate.value,
+    rakeSchedules: Map<String, StagedRakeScheduleDraft> = _stagedRakeSchedulesByDate.value
   ) {
     _stagedDraftsByDate.value = drafts
     _stagedOverridesByDate.value = overrides
+    _stagedRakeSchedulesByDate.value = rakeSchedules
     val storage = stagedDraftStorage ?: return
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       storage.save(
         StagedShiftDraftSnapshot(
           draftsByDate = _stagedDraftsByDate.value,
-          overridesByDate = _stagedOverridesByDate.value
+          overridesByDate = _stagedOverridesByDate.value,
+          rakeSchedulesByDate = _stagedRakeSchedulesByDate.value
         )
       )
     }
@@ -513,6 +522,17 @@ class RosterViewModel(
     }
     .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+  // Storemate rake schedule approval drafts awaiting Supervisor/Full-Control approval
+  val rakeDraftsState: StateFlow<List<RakeScheduleApprovalRequest>> = _syncRetryTrigger
+    .flatMapLatest {
+      repository.observeRakeDrafts(depotId)
+        .catch { error ->
+          Log.w(TAG, "Error observing rake schedule drafts", unwrapFirestoreError(error))
+          emit(emptyList())
+        }
+    }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
   // Online Rake/Coach Defect Logs visible to signed-in depot staff; logged by Station Duty Staff & Shift Incharge+
   val onlineDefectsState: StateFlow<List<OnlineDefectRecord>> = _syncRetryTrigger
     .flatMapLatest {
@@ -644,6 +664,16 @@ class RosterViewModel(
         viewModelScope.launch {
           rakesState.collect { rakes ->
             localCacheRepository.mirrorCloudSnapshot(rakes = rakes)
+          }
+        }
+        viewModelScope.launch {
+          rakeSchedulesState.collect { schedules ->
+            localCacheRepository.mirrorCloudSnapshot(rakeSchedules = schedules)
+          }
+        }
+        viewModelScope.launch {
+          rakeDraftsState.collect { rakeDrafts ->
+            localCacheRepository.mirrorCloudSnapshot(rakeDrafts = rakeDrafts)
           }
         }
       }
@@ -3152,6 +3182,39 @@ class RosterViewModel(
     }
   }
 
+  fun stageRakeScheduleEdit(
+    date: LocalDate,
+    roads: Map<MaintenanceRoad, RoadScheduleEntry>,
+    remarks: String
+  ) {
+    val access = currentAccess()
+    if (RakeScheduleEngine.isPastDateLocked(date, access.role)) return
+    if (!access.canDirectEditRakeSchedules && !access.canDraftRakeSchedules) return
+    val dateStr = RakeScheduleEngine.documentId(date)
+    val cleanRoads = RakeScheduleEngine.sanitizeAndDeduplicate(
+      rawRoads = roads,
+      allRakes = rakesState.value
+    )
+    val cleanRemarks = remarks.take(300)
+    val staged = StagedRakeScheduleDraft(
+      scheduleDate = dateStr,
+      roads = cleanRoads,
+      remarks = cleanRemarks
+    )
+    updateStagedState(
+      rakeSchedules = _stagedRakeSchedulesByDate.value + (dateStr to staged)
+    )
+  }
+
+  fun discardStagedRakeSchedule(date: LocalDate) {
+    val dateStr = RakeScheduleEngine.documentId(date)
+    if (!_stagedRakeSchedulesByDate.value.containsKey(dateStr)) return
+    updateStagedState(
+      rakeSchedules = _stagedRakeSchedulesByDate.value - dateStr
+    )
+    _actionStatus.value = "Discarded local rake schedule draft for $dateStr."
+  }
+
   fun saveDailyRakeSchedule(
     date: LocalDate,
     roads: Map<MaintenanceRoad, RoadScheduleEntry>,
@@ -3162,8 +3225,12 @@ class RosterViewModel(
       _actionStatus.value = "Past date schedules are locked. Only Admin can edit or clear past dates."
       return
     }
-    if (!access.canEditRakes) {
-      _actionStatus.value = "Edit or Full Control on Rake Manager is required to update Today's Schedule."
+    if (!access.canDirectEditRakeSchedules) {
+      if (access.canDraftRakeSchedules) {
+        submitRakeDraftForApproval(date, roads, remarks)
+      } else {
+        _actionStatus.value = "Full Control on Rake Manager is required to save Today's Schedule directly."
+      }
       return
     }
     val dateStr = RakeScheduleEngine.documentId(date)
@@ -3192,104 +3259,15 @@ class RosterViewModel(
             updatedByUid = _actorUid.value,
             updatedByName = _actorName.value
           )
-          // Keep affected RakeFormation records' last IA / IC / POH dates synced durably
-          val allSchedulesAfterSave = rakeSchedulesState.value
-            .filterNot { it.id == dateStr || it.date == dateStr } + record
-          val affectedRakeIds = buildSet {
-            cleanRoads.values.forEach { if (it.rakeId.isNotBlank()) add(it.rakeId.trim()) }
-            existingRecord?.roads?.values?.forEach { if (it.rakeId.isNotBlank()) add(it.rakeId.trim()) }
-          }
-          val rakesById = rakesState.value.associateBy { it.id.trim() }
-          affectedRakeIds.forEach { rakeId ->
-            val liveRake = rakesById[rakeId] ?: return@forEach
-            val newEntry = cleanRoads.values.firstOrNull { it.rakeId.trim() == rakeId }
-            val newTypes = newEntry?.itemSchedules?.values
-              ?.map { com.example.model.RakeScheduleType.fromRaw(it) }
-              ?.toSet()
-              ?: emptySet()
-            val otherSchedules = allSchedulesAfterSave.filterNot { it.id == dateStr || it.date == dateStr }
-            val recomputedWithoutDate = RakeScheduleEngine.computeLastMaintenanceDates(
-              rake = liveRake.copy(
-                lastIaDate = if (liveRake.lastIaDate == dateStr) "" else liveRake.lastIaDate,
-                lastIcDate = if (liveRake.lastIcDate == dateStr) "" else liveRake.lastIcDate,
-                lastPohDate = if (liveRake.lastPohDate == dateStr) "" else liveRake.lastPohDate,
-                lastMonthlyDate = if (liveRake.lastMonthlyDate == dateStr) "" else liveRake.lastMonthlyDate,
-                lastQuarterlyDate = if (liveRake.lastQuarterlyDate == dateStr) "" else liveRake.lastQuarterlyDate,
-                lastNinthMonthlyDate = if (liveRake.lastNinthMonthlyDate == dateStr) "" else liveRake.lastNinthMonthlyDate
-              ),
-              schedules = otherSchedules
-            )
-            val nextIa = if (com.example.model.RakeScheduleType.IA in newTypes) {
-              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastIaDate, dateStr)
-            } else if (liveRake.lastIaDate == dateStr) {
-              recomputedWithoutDate.lastIaDate
-            } else {
-              RakeScheduleEngine.normalizeIsoDate(liveRake.lastIaDate)
-            }
-            val hasIcSchedule = com.example.model.RakeScheduleType.IC in newTypes ||
-              com.example.model.RakeScheduleType.IC2 in newTypes
-            val nextIc = if (hasIcSchedule) {
-              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastIcDate, dateStr)
-            } else if (liveRake.lastIcDate == dateStr) {
-              recomputedWithoutDate.lastIcDate
-            } else {
-              RakeScheduleEngine.normalizeIsoDate(liveRake.lastIcDate)
-            }
-            val nextPoh = if (com.example.model.RakeScheduleType.POH in newTypes) {
-              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastPohDate, dateStr)
-            } else if (liveRake.lastPohDate == dateStr) {
-              recomputedWithoutDate.lastPohDate
-            } else {
-              RakeScheduleEngine.normalizeIsoDate(liveRake.lastPohDate)
-            }
-            val nextMonthly = if (com.example.model.RakeScheduleType.MONTHLY in newTypes) {
-              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastMonthlyDate, dateStr)
-            } else if (liveRake.lastMonthlyDate == dateStr) {
-              recomputedWithoutDate.lastMonthlyDate
-            } else {
-              RakeScheduleEngine.normalizeIsoDate(liveRake.lastMonthlyDate)
-            }
-            val nextQuarterly = if (com.example.model.RakeScheduleType.QUARTERLY in newTypes) {
-              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastQuarterlyDate, dateStr)
-            } else if (liveRake.lastQuarterlyDate == dateStr) {
-              recomputedWithoutDate.lastQuarterlyDate
-            } else {
-              RakeScheduleEngine.normalizeIsoDate(liveRake.lastQuarterlyDate)
-            }
-            val nextNinthMonthly = if (com.example.model.RakeScheduleType.NINTH_MONTHLY in newTypes) {
-              RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastNinthMonthlyDate, dateStr)
-            } else if (liveRake.lastNinthMonthlyDate == dateStr) {
-              recomputedWithoutDate.lastNinthMonthlyDate
-            } else {
-              RakeScheduleEngine.normalizeIsoDate(liveRake.lastNinthMonthlyDate)
-            }
-            if (nextIa != liveRake.lastIaDate ||
-              nextIc != liveRake.lastIcDate ||
-              nextPoh != liveRake.lastPohDate ||
-              nextMonthly != liveRake.lastMonthlyDate ||
-              nextQuarterly != liveRake.lastQuarterlyDate ||
-              nextNinthMonthly != liveRake.lastNinthMonthlyDate
-            ) {
-              runCatching {
-                repository.saveRakeFormation(
-                  rake = liveRake.copy(
-                    lastIaDate = nextIa,
-                    lastIcDate = nextIc,
-                    lastPohDate = nextPoh,
-                    lastMonthlyDate = nextMonthly,
-                    lastQuarterlyDate = nextQuarterly,
-                    lastNinthMonthlyDate = nextNinthMonthly
-                  ),
-                  existingDocPresent = true,
-                  updatedByUid = _actorUid.value,
-                  updatedByName = _actorName.value
-                )
-              }.onFailure { err ->
-                Log.w(TAG, "Non-fatal sync of last maintenance dates on rake $rakeId", err)
-              }
-            }
-          }
+          syncAffectedRakeLastMaintenanceDates(
+            dateStr = dateStr,
+            cleanRoads = cleanRoads,
+            existingRecord = existingRecord
+          )
         }
+        updateStagedState(
+          rakeSchedules = _stagedRakeSchedulesByDate.value - dateStr
+        )
         val primaryCount = MaintenanceRoad.primaryRoads.count { cleanRoads.containsKey(it.name) }
         val extEntry = cleanRoads[MaintenanceRoad.ROAD_4.name]
         val roadsLabel = if (extEntry != null) {
@@ -3305,6 +3283,279 @@ class RosterViewModel(
         _actionStatus.value = "Failed to save rake schedule: ${e.localizedMessage ?: "Error"}"
       } finally {
         _isBusy.value = false
+      }
+    }
+  }
+
+  fun submitRakeDraftForApproval(
+    date: LocalDate,
+    roads: Map<MaintenanceRoad, RoadScheduleEntry>,
+    remarks: String
+  ) {
+    val access = currentAccess()
+    if (RakeScheduleEngine.isPastDateLocked(date, access.role)) {
+      _actionStatus.value = "Past date schedules are locked. Only Admin can submit or edit past dates."
+      return
+    }
+    if (!access.canEditRakes) {
+      _actionStatus.value = "Edit permission on Rake Manager is required to draft Today's Schedule."
+      return
+    }
+    val dateStr = RakeScheduleEngine.documentId(date)
+    val cleanRoads = RakeScheduleEngine.sanitizeAndDeduplicate(
+      rawRoads = roads,
+      allRakes = rakesState.value
+    )
+    val cleanRemarks = remarks.trim().take(300)
+    if (cleanRoads.isEmpty() && cleanRemarks.isBlank()) {
+      _actionStatus.value = "Assign at least one road or add schedule remarks before sending for approval."
+      return
+    }
+    val existingPendingId = rakeDraftsState.value.firstOrNull {
+      RakeScheduleEngine.normalizeIsoDate(it.scheduleDate) == dateStr &&
+        it.statusEnum == DutyDraftStatus.PENDING &&
+        it.submittedByUid == _actorUid.value
+    }?.id.orEmpty()
+
+    val draft = RakeScheduleApprovalRequest(
+      id = existingPendingId,
+      depotId = depotId,
+      scheduleDate = dateStr,
+      status = DutyDraftStatus.PENDING.name,
+      roads = cleanRoads,
+      remarks = cleanRemarks,
+      submittedByUid = _actorUid.value,
+      submittedByName = _actorName.value
+    )
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.submitRakeDraft(draft)
+        }
+        updateStagedState(
+          rakeSchedules = _stagedRakeSchedulesByDate.value - dateStr
+        )
+        val primaryCount = MaintenanceRoad.primaryRoads.count { cleanRoads.containsKey(it.name) }
+        val extEntry = cleanRoads[MaintenanceRoad.ROAD_4.name]
+        val roadsLabel = if (extEntry != null) {
+          "$primaryCount/3 + ${extEntry.displayShortLabel(MaintenanceRoad.ROAD_4)}"
+        } else {
+          "$primaryCount/3 roads"
+        }
+        _actionStatus.value = "Sent $dateStr Rake Schedule ($roadsLabel) for Supervisor approval. Synced to server; live schedule updates after approval."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to send rake schedule draft: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun approveRakeDraft(draft: RakeScheduleApprovalRequest) {
+    val access = currentAccess()
+    if (!access.canApproveRakeDrafts) {
+      _actionStatus.value = "Full Control on Rake Manager is required to approve rake schedule drafts."
+      return
+    }
+    val dateStr = RakeScheduleEngine.normalizeIsoDate(draft.scheduleDate)
+    val date = runCatching { LocalDate.parse(dateStr) }.getOrNull() ?: return
+    if (RakeScheduleEngine.isPastDateLocked(date, access.role)) {
+      _actionStatus.value = "Past date schedules are locked. Only Admin can approve past-date schedule drafts."
+      return
+    }
+    val enumRoads = buildMap<MaintenanceRoad, RoadScheduleEntry> {
+      draft.roads.forEach { (k, entry) ->
+        val road = MaintenanceRoad.fromKey(k) ?: MaintenanceRoad.fromKey(entry.road) ?: return@forEach
+        if (entry.rakeId.isNotBlank()) put(road, entry)
+      }
+    }
+    val cleanRoads = RakeScheduleEngine.sanitizeAndDeduplicate(
+      rawRoads = enumRoads,
+      allRakes = rakesState.value
+    )
+    val existingSchedule = rakeSchedulesState.value.firstOrNull {
+      it.id == dateStr || it.date == dateStr
+    }
+    val cleanDraft = draft.copy(
+      scheduleDate = dateStr,
+      roads = cleanRoads,
+      remarks = draft.remarks.trim().take(300)
+    )
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.approveRakeDraft(
+            draft = cleanDraft,
+            reviewerUid = _actorUid.value,
+            reviewerName = _actorName.value,
+            existingScheduleDocPresent = existingSchedule != null
+          )
+          syncAffectedRakeLastMaintenanceDates(
+            dateStr = dateStr,
+            cleanRoads = cleanRoads,
+            existingRecord = existingSchedule
+          )
+        }
+        updateStagedState(
+          rakeSchedules = _stagedRakeSchedulesByDate.value - dateStr
+        )
+        val primaryCount = MaintenanceRoad.primaryRoads.count { cleanRoads.containsKey(it.name) }
+        val extEntry = cleanRoads[MaintenanceRoad.ROAD_4.name]
+        val roadsLabel = if (extEntry != null) {
+          "$primaryCount/3 + ${extEntry.displayShortLabel(MaintenanceRoad.ROAD_4)}"
+        } else {
+          "$primaryCount/3 roads"
+        }
+        _actionStatus.value = "Approved & published Rake Schedule for $dateStr ($roadsLabel)."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to approve rake schedule draft: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun rejectRakeDraft(draft: RakeScheduleApprovalRequest, notes: String = "Returned for revision") {
+    if (!currentAccess().canApproveRakeDrafts) {
+      _actionStatus.value = "Full Control on Rake Manager is required to return rake schedule drafts."
+      return
+    }
+    val cleanNotes = notes.trim().ifBlank { "Returned for revision" }.take(300)
+    val dateStr = RakeScheduleEngine.normalizeIsoDate(draft.scheduleDate).ifBlank { draft.scheduleDate }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.rejectRakeDraft(
+            draftId = draft.id,
+            reviewerUid = _actorUid.value,
+            reviewerName = _actorName.value,
+            notes = cleanNotes
+          )
+        }
+        _actionStatus.value = "Returned $dateStr Rake Schedule draft to ${draft.submittedByName.ifBlank { "Storemate" }}."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to return rake schedule draft: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  private suspend fun syncAffectedRakeLastMaintenanceDates(
+    dateStr: String,
+    cleanRoads: Map<String, RoadScheduleEntry>,
+    existingRecord: DailyRakeScheduleRecord?
+  ) {
+    val savedRecord = DailyRakeScheduleRecord(
+      id = dateStr,
+      userId = depotId,
+      date = dateStr,
+      roads = cleanRoads,
+      remarks = existingRecord?.remarks.orEmpty()
+    )
+    val allSchedulesAfterSave = rakeSchedulesState.value
+      .filterNot { it.id == dateStr || it.date == dateStr } + savedRecord
+    val affectedRakeIds = buildSet {
+      cleanRoads.values.forEach { if (it.rakeId.isNotBlank()) add(it.rakeId.trim()) }
+      existingRecord?.roads?.values?.forEach { if (it.rakeId.isNotBlank()) add(it.rakeId.trim()) }
+    }
+    val rakesById = rakesState.value.associateBy { it.id.trim() }
+    affectedRakeIds.forEach { rakeId ->
+      val liveRake = rakesById[rakeId] ?: return@forEach
+      val newEntry = cleanRoads.values.firstOrNull { it.rakeId.trim() == rakeId }
+      val newTypes = newEntry?.itemSchedules?.values
+        ?.map { com.example.model.RakeScheduleType.fromRaw(it) }
+        ?.toSet()
+        ?: emptySet()
+      val otherSchedules = allSchedulesAfterSave.filterNot { it.id == dateStr || it.date == dateStr }
+      val recomputedWithoutDate = RakeScheduleEngine.computeLastMaintenanceDates(
+        rake = liveRake.copy(
+          lastIaDate = if (liveRake.lastIaDate == dateStr) "" else liveRake.lastIaDate,
+          lastIcDate = if (liveRake.lastIcDate == dateStr) "" else liveRake.lastIcDate,
+          lastPohDate = if (liveRake.lastPohDate == dateStr) "" else liveRake.lastPohDate,
+          lastMonthlyDate = if (liveRake.lastMonthlyDate == dateStr) "" else liveRake.lastMonthlyDate,
+          lastQuarterlyDate = if (liveRake.lastQuarterlyDate == dateStr) "" else liveRake.lastQuarterlyDate,
+          lastNinthMonthlyDate = if (liveRake.lastNinthMonthlyDate == dateStr) "" else liveRake.lastNinthMonthlyDate
+        ),
+        schedules = otherSchedules
+      )
+      val nextIa = if (com.example.model.RakeScheduleType.IA in newTypes) {
+        RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastIaDate, dateStr)
+      } else if (liveRake.lastIaDate == dateStr) {
+        recomputedWithoutDate.lastIaDate
+      } else {
+        RakeScheduleEngine.normalizeIsoDate(liveRake.lastIaDate)
+      }
+      val hasIcSchedule = com.example.model.RakeScheduleType.IC in newTypes ||
+        com.example.model.RakeScheduleType.IC2 in newTypes
+      val nextIc = if (hasIcSchedule) {
+        RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastIcDate, dateStr)
+      } else if (liveRake.lastIcDate == dateStr) {
+        recomputedWithoutDate.lastIcDate
+      } else {
+        RakeScheduleEngine.normalizeIsoDate(liveRake.lastIcDate)
+      }
+      val nextPoh = if (com.example.model.RakeScheduleType.POH in newTypes) {
+        RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastPohDate, dateStr)
+      } else if (liveRake.lastPohDate == dateStr) {
+        recomputedWithoutDate.lastPohDate
+      } else {
+        RakeScheduleEngine.normalizeIsoDate(liveRake.lastPohDate)
+      }
+      val nextMonthly = if (com.example.model.RakeScheduleType.MONTHLY in newTypes) {
+        RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastMonthlyDate, dateStr)
+      } else if (liveRake.lastMonthlyDate == dateStr) {
+        recomputedWithoutDate.lastMonthlyDate
+      } else {
+        RakeScheduleEngine.normalizeIsoDate(liveRake.lastMonthlyDate)
+      }
+      val nextQuarterly = if (com.example.model.RakeScheduleType.QUARTERLY in newTypes) {
+        RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastQuarterlyDate, dateStr)
+      } else if (liveRake.lastQuarterlyDate == dateStr) {
+        recomputedWithoutDate.lastQuarterlyDate
+      } else {
+        RakeScheduleEngine.normalizeIsoDate(liveRake.lastQuarterlyDate)
+      }
+      val nextNinthMonthly = if (com.example.model.RakeScheduleType.NINTH_MONTHLY in newTypes) {
+        RakeScheduleEngine.maxIsoDate(recomputedWithoutDate.lastNinthMonthlyDate, dateStr)
+      } else if (liveRake.lastNinthMonthlyDate == dateStr) {
+        recomputedWithoutDate.lastNinthMonthlyDate
+      } else {
+        RakeScheduleEngine.normalizeIsoDate(liveRake.lastNinthMonthlyDate)
+      }
+      if (nextIa != liveRake.lastIaDate ||
+        nextIc != liveRake.lastIcDate ||
+        nextPoh != liveRake.lastPohDate ||
+        nextMonthly != liveRake.lastMonthlyDate ||
+        nextQuarterly != liveRake.lastQuarterlyDate ||
+        nextNinthMonthly != liveRake.lastNinthMonthlyDate
+      ) {
+        runCatching {
+          repository.saveRakeFormation(
+            rake = liveRake.copy(
+              lastIaDate = nextIa,
+              lastIcDate = nextIc,
+              lastPohDate = nextPoh,
+              lastMonthlyDate = nextMonthly,
+              lastQuarterlyDate = nextQuarterly,
+              lastNinthMonthlyDate = nextNinthMonthly
+            ),
+            existingDocPresent = true,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }.onFailure { err ->
+          Log.w(TAG, "Non-fatal sync of last maintenance dates on rake $rakeId", err)
+        }
       }
     }
   }

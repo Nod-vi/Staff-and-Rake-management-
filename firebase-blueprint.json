@@ -441,6 +441,32 @@
       },
       "required": ["userId", "date", "roads", "remarks", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
     },
+    "RakeScheduleApprovalRequest": {
+      "title": "RakeScheduleApprovalRequest",
+      "description": "Storemate Today's Rake Schedule draft submitted under Edit-with-Approval workflow awaiting Supervisor/Full-Control approval before publishing to rakeSchedules",
+      "type": "object",
+      "properties": {
+        "depotId": { "type": "string", "description": "Depot workspace ID (ppio_main)" },
+        "userId": { "type": "string", "description": "Optional alias for depot workspace ID (ppio_main)" },
+        "scheduleDate": { "type": "string", "description": "Target schedule ISO date YYYY-MM-DD" },
+        "date": { "type": "string", "description": "Optional alias for target schedule ISO date YYYY-MM-DD" },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED"],
+          "description": "Approval workflow state"
+        },
+        "roads": { "type": "object", "description": "Map of ROAD_1, ROAD_2, ROAD_3, and optional ROAD_4 (extension) to proposed road maintenance schedule entries" },
+        "remarks": { "type": "string", "description": "Optional overall maintenance day remarks" },
+        "submittedByUid": { "type": "string", "description": "Submitter Firebase Auth UID" },
+        "submittedByName": { "type": "string", "description": "Submitter display name" },
+        "reviewedByUid": { "type": "string", "description": "Approving/returning supervisor UID" },
+        "reviewedByName": { "type": "string", "description": "Approving/returning supervisor display name" },
+        "reviewNotes": { "type": "string", "description": "Optional approval or return feedback remarks" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scheduleDate", "status", "roads", "submittedByUid", "submittedByName", "createdAt", "updatedAt"]
+    },
     "ShiftHandoverRecord": {
       "title": "ShiftHandoverRecord",
       "description": "Digital shift handover notes left by the outgoing ShiftIncharge for the incoming shift; accessible strictly to ShiftIncharge, SSE, and Admin",
@@ -565,7 +591,11 @@
     },
     "/depots/{depotId}/rakeSchedules/{scheduleDate}": {
       "schema": { "$ref": "#/entities/DailyRakeScheduleRecord" },
-      "description": "Shared daily Road 1, Road 2, Road 3 rake maintenance schedules viewable by all signed-in depot staff and editable by roles with RAKES edit or full control"
+      "description": "Shared daily Road 1, Road 2, Road 3 rake maintenance schedules viewable by all signed-in depot staff and directly editable by roles with RAKES full control"
+    },
+    "/depots/{depotId}/rakeDrafts/{draftId}": {
+      "schema": { "$ref": "#/entities/RakeScheduleApprovalRequest" },
+      "description": "Storemate rake maintenance schedule drafts submitted with Edit-with-Approval awaiting Supervisor/Full-Control review"
     },
     "/depots/{depotId}/shiftHandovers/{handoverId}": {
       "schema": { "$ref": "#/entities/ShiftHandoverRecord" },

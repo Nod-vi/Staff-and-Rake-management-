@@ -49,8 +49,8 @@ enum class DepotMenuItem(
     RAKES -> when (level) {
       MenuAccessLevel.NONE -> "Hidden from navigation"
       MenuAccessLevel.READ_ONLY -> "View & copy rake formations only"
-      MenuAccessLevel.EDIT_WITH_APPROVAL -> "Create, edit & reverse rake formations (no delete)"
-      MenuAccessLevel.FULL_CONTROL -> "Create, edit, reverse & delete rake formations"
+      MenuAccessLevel.EDIT_WITH_APPROVAL -> "Edit rake formations (no delete) & draft Today's Schedule for approval"
+      MenuAccessLevel.FULL_CONTROL -> "Create, edit, reverse, delete formations & approve/publish Today's Schedule"
     }
     DEFECTS -> when (level) {
       MenuAccessLevel.NONE -> "Hidden from navigation"
@@ -144,7 +144,8 @@ data class ResolvedRoleAccess(
 
   // Tomorrow's Duties
   val canViewDuties: Boolean get() = dutiesAccess.isAccessible
-  val canExportDuties: Boolean get() = dutiesAccess.isEditableWithApprovalOrAbove
+  val canExportDuties: Boolean
+    get() = (role == UserRole.STOREMATE && canViewDuties) || dutiesAccess.isEditableWithApprovalOrAbove
   val hasFullDutiesControl: Boolean get() = dutiesAccess.isFullControl
 
   // Leave & Weekly Rest
@@ -164,6 +165,9 @@ data class ResolvedRoleAccess(
   val canViewRakes: Boolean get() = rakesAccess.isAccessible
   val canEditRakes: Boolean get() = rakesAccess.isEditableWithApprovalOrAbove
   val canDeleteRakes: Boolean get() = rakesAccess.isFullControl
+  val canDirectEditRakeSchedules: Boolean get() = rakesAccess.isFullControl
+  val canDraftRakeSchedules: Boolean get() = rakesAccess == MenuAccessLevel.EDIT_WITH_APPROVAL
+  val canApproveRakeDrafts: Boolean get() = rakesAccess.isFullControl
 
   // Online Defects (Station Duty Staff also gain log access via OnlineDefectEngine)
   val canViewDefects: Boolean get() = defectsAccess.isAccessible
@@ -234,7 +238,7 @@ object RoleAccessPolicy {
         DepotMenuItem.DUTIES -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.LEAVE -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.PERMISSIONS -> MenuAccessLevel.NONE
-        DepotMenuItem.RAKES -> MenuAccessLevel.READ_ONLY
+        DepotMenuItem.RAKES -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.DEFECTS -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.STAFF -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.USERS -> MenuAccessLevel.NONE

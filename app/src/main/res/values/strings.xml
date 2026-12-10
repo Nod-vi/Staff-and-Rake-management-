@@ -322,4 +322,20 @@
     <string name="shifts_unassigned_select_remaining">Mark All (%1$d/%2$d)</string>
     <string name="shifts_preview_draft_button">Preview</string>
     <string name="shifts_exit_preview_button">Exit Preview</string>
+    <string name="rake_schedule_draft_button">Send for Approval</string>
+    <string name="rake_schedule_draft_update_button">Update &amp; Resend</string>
+    <string name="rake_schedule_draft_sent_button">Sent for Approval</string>
+    <string name="rake_schedule_draft_mode_badge">Edit with Approval</string>
+    <string name="rake_schedule_draft_pending_badge">Pending Approval</string>
+    <string name="rake_schedule_draft_returned_badge">Returned for Revision</string>
+    <string name="rake_schedule_draft_mode_notice">Approval Mode: Assign roads, rakes, schedules, directions &amp; remarks, then tap Send for Approval. Live schedule updates only after Supervisor approval.</string>
+    <string name="rake_schedule_pending_panel_title">Pending Rake Schedule Drafts (%1$d)</string>
+    <string name="rake_schedule_preview_draft_btn">Preview</string>
+    <string name="rake_schedule_exit_preview_btn">Exit Preview</string>
+    <string name="rake_schedule_open_draft_date_btn">Open Date</string>
+    <string name="rake_schedule_approve_draft_btn">Approve &amp; Publish</string>
+    <string name="rake_schedule_return_draft_btn">Return</string>
+    <string name="rake_schedule_send_supervisor_approval_btn">Send for Supervisor Approval</string>
+    <string name="rake_schedule_discard_draft_btn">Discard</string>
+    <string name="rake_schedule_saved_button">Saved</string>
 </resources>

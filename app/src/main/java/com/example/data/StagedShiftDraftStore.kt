@@ -3,24 +3,55 @@ package com.example.data
 import android.content.Context
 import com.example.model.DraftSlotEntry
 import com.example.model.EmergencyOverrideLog
+import com.example.model.MaintenanceRoad
+import com.example.model.RakeCategory
+import com.example.model.RoadScheduleEntry
+import com.example.model.ScheduleGranularity
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
 
 /**
- * Snapshot of locally staged (unsaved) shift assignments and emergency overrides,
- * keyed by dutyDate (YYYY-MM-DD).
+ * Locally staged (unsent / unsaved) daily rake schedule for a single date (YYYY-MM-DD).
+ * Persisted on-device so Storemate (Edit with Approval) and Supervisors never lose in-progress
+ * Road 1/2/3/Ext assignments when switching tabs or reopening the app before submitting.
+ */
+data class StagedRakeScheduleDraft(
+  val scheduleDate: String = "",
+  val roads: Map<String, RoadScheduleEntry> = emptyMap(),
+  val remarks: String = ""
+) {
+  val assignedRoadCount: Int
+    get() = MaintenanceRoad.entries.count { road ->
+      roads[road.name]?.rakeId?.isNotBlank() == true
+    }
+
+  val assignedPrimaryRoadCount: Int
+    get() = MaintenanceRoad.primaryRoads.count { road ->
+      roads[road.name]?.rakeId?.isNotBlank() == true
+    }
+
+  val hasExtensionRoad: Boolean
+    get() = roads[MaintenanceRoad.ROAD_4.name]?.rakeId?.isNotBlank() == true
+
+  val roadCountSummary: String
+    get() = if (hasExtensionRoad) "$assignedPrimaryRoadCount/3+Ext" else "$assignedPrimaryRoadCount/3"
+}
+
+/**
+ * Snapshot of locally staged (unsaved) shift assignments, emergency overrides, and rake schedules,
+ * keyed by date (YYYY-MM-DD).
  *
- * These entries live strictly on-device until the user explicitly taps Save Shifts
- * (or Supervisor approves a Storemate's draft), ensuring partial shift edits survive
- * app restarts without prematurely appearing in Duties or Dashboard.
+ * These entries live strictly on-device until the user explicitly taps Save or Send for Approval,
+ * ensuring partial edits survive tab switches and app restarts.
  */
 data class StagedShiftDraftSnapshot(
   val draftsByDate: Map<String, List<DraftSlotEntry>> = emptyMap(),
-  val overridesByDate: Map<String, List<EmergencyOverrideLog>> = emptyMap()
+  val overridesByDate: Map<String, List<EmergencyOverrideLog>> = emptyMap(),
+  val rakeSchedulesByDate: Map<String, StagedRakeScheduleDraft> = emptyMap()
 ) {
   val isEmpty: Boolean
-    get() = draftsByDate.isEmpty() && overridesByDate.isEmpty()
+    get() = draftsByDate.isEmpty() && overridesByDate.isEmpty() && rakeSchedulesByDate.isEmpty()
 }
 
 interface StagedShiftDraftStorage {
@@ -29,7 +60,7 @@ interface StagedShiftDraftStorage {
 }
 
 /**
- * Disk-backed atomic JSON store for locally staged shift drafts.
+ * Disk-backed atomic JSON store for locally staged shift & rake schedule drafts.
  * Uses pure-Kotlin JSON serialization so it runs identically on Android and pure-JVM tests.
  */
 class FileStagedShiftDraftStorage(
@@ -98,7 +129,8 @@ class FileStagedShiftDraftStorage(
       }
       return StagedShiftDraftSnapshot(
         draftsByDate = snapshot.draftsByDate.filterKeys(::keepDate),
-        overridesByDate = snapshot.overridesByDate.filterKeys(::keepDate)
+        overridesByDate = snapshot.overridesByDate.filterKeys(::keepDate),
+        rakeSchedulesByDate = snapshot.rakeSchedulesByDate.filterKeys(::keepDate)
       )
     }
   }
@@ -112,7 +144,7 @@ object StagedShiftDraftCodec {
   fun encode(snapshot: StagedShiftDraftSnapshot): String {
     val sb = StringBuilder(512)
     sb.append('{')
-    sb.append("\"version\":1,")
+    sb.append("\"version\":2,")
     sb.append("\"draftsByDate\":{")
     snapshot.draftsByDate.entries.forEachIndexed { idx, (dateKey, slots) ->
       if (idx > 0) sb.append(',')
@@ -134,6 +166,13 @@ object StagedShiftDraftCodec {
         appendOverrideLog(sb, log)
       }
       sb.append(']')
+    }
+    sb.append("},\"rakeSchedulesByDate\":{")
+    snapshot.rakeSchedulesByDate.entries.forEachIndexed { idx, (dateKey, draft) ->
+      if (idx > 0) sb.append(',')
+      appendJsonString(sb, dateKey)
+      sb.append(':')
+      appendRakeScheduleDraft(sb, draft)
     }
     sb.append("}}")
     return sb.toString()
@@ -191,9 +230,45 @@ object StagedShiftDraftCodec {
       }
     }
 
+    val rakeSchedulesMap = LinkedHashMap<String, StagedRakeScheduleDraft>()
+    val rawRakeSchedules = root["rakeSchedulesByDate"] as? Map<*, *>
+    rawRakeSchedules?.forEach { (k, v) ->
+      val dateKey = k as? String ?: return@forEach
+      val obj = v as? Map<*, *> ?: return@forEach
+      val roadsObj = obj["roads"] as? Map<*, *>
+      val parsedRoads = LinkedHashMap<String, RoadScheduleEntry>()
+      roadsObj?.forEach { (rk, rv) ->
+        val roadKey = (rk as? String)?.trim().orEmpty()
+        val rObj = rv as? Map<*, *> ?: return@forEach
+        if (roadKey.isBlank()) return@forEach
+        val resolvedRoad = MaintenanceRoad.fromKey(roadKey)
+        val canonicalKey = resolvedRoad?.name ?: roadKey
+        parsedRoads[canonicalKey] = RoadScheduleEntry(
+          road = canonicalKey,
+          rakeId = rObj.str("rakeId"),
+          rakeName = rObj.str("rakeName"),
+          rakeCategory = rObj.str("rakeCategory").ifBlank { RakeCategory.EMU_3PHASE_12CAR.name },
+          coachCount = rObj.longVal("coachCount"),
+          granularity = rObj.str("granularity").ifBlank { ScheduleGranularity.BASIC_UNIT_WISE.name },
+          itemSchedules = rObj.strMap("itemSchedules"),
+          itemLabels = rObj.strMap("itemLabels"),
+          remarks = rObj.str("remarks"),
+          startEnd = rObj.str("startEnd"),
+          finishEnd = rObj.str("finishEnd"),
+          extensionOf = rObj.str("extensionOf")
+        )
+      }
+      rakeSchedulesMap[dateKey] = StagedRakeScheduleDraft(
+        scheduleDate = obj.str("scheduleDate").ifBlank { dateKey },
+        roads = parsedRoads,
+        remarks = obj.str("remarks")
+      )
+    }
+
     return StagedShiftDraftSnapshot(
       draftsByDate = draftsMap,
-      overridesByDate = overridesMap
+      overridesByDate = overridesMap,
+      rakeSchedulesByDate = rakeSchedulesMap
     )
   }
 
@@ -223,6 +298,50 @@ object StagedShiftDraftCodec {
     appendField(sb, "staffName", log.staffName)
     appendField(sb, "conflictSummary", log.conflictSummary)
     appendField(sb, "reason", log.reason)
+    sb.append('}')
+  }
+
+  private fun appendRakeScheduleDraft(sb: StringBuilder, draft: StagedRakeScheduleDraft) {
+    sb.append('{')
+    appendField(sb, "scheduleDate", draft.scheduleDate, first = true)
+    appendField(sb, "remarks", draft.remarks)
+    sb.append(",\"roads\":{")
+    draft.roads.entries.forEachIndexed { idx, (roadKey, entry) ->
+      if (idx > 0) sb.append(',')
+      appendJsonString(sb, roadKey)
+      sb.append(':')
+      appendRoadEntry(sb, entry)
+    }
+    sb.append("}}")
+  }
+
+  private fun appendRoadEntry(sb: StringBuilder, entry: RoadScheduleEntry) {
+    sb.append('{')
+    appendField(sb, "road", entry.road, first = true)
+    appendField(sb, "rakeId", entry.rakeId)
+    appendField(sb, "rakeName", entry.rakeName)
+    appendField(sb, "rakeCategory", entry.rakeCategory)
+    sb.append(",\"coachCount\":").append(entry.coachCount)
+    appendField(sb, "granularity", entry.granularity)
+    appendField(sb, "remarks", entry.remarks)
+    appendField(sb, "startEnd", entry.startEnd)
+    appendField(sb, "finishEnd", entry.finishEnd)
+    appendField(sb, "extensionOf", entry.extensionOf)
+    sb.append(",\"itemSchedules\":")
+    appendStringMap(sb, entry.itemSchedules)
+    sb.append(",\"itemLabels\":")
+    appendStringMap(sb, entry.itemLabels)
+    sb.append('}')
+  }
+
+  private fun appendStringMap(sb: StringBuilder, map: Map<String, String>) {
+    sb.append('{')
+    map.entries.forEachIndexed { idx, (k, v) ->
+      if (idx > 0) sb.append(',')
+      appendJsonString(sb, k)
+      sb.append(':')
+      appendJsonString(sb, v)
+    }
     sb.append('}')
   }
 
@@ -257,6 +376,17 @@ object StagedShiftDraftCodec {
   }
 
   private fun Map<*, *>.str(key: String): String = (this[key] as? String).orEmpty()
+
+  private fun Map<*, *>.strMap(key: String): Map<String, String> {
+    val raw = this[key] as? Map<*, *> ?: return emptyMap()
+    val out = LinkedHashMap<String, String>()
+    raw.forEach { (k, v) ->
+      val ks = k as? String ?: return@forEach
+      val vs = v as? String ?: v?.toString().orEmpty()
+      out[ks] = vs
+    }
+    return out
+  }
 
   private fun Map<*, *>.longVal(key: String): Long = when (val v = this[key]) {
     is Number -> v.toLong()

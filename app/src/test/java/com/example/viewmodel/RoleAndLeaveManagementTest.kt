@@ -884,6 +884,73 @@ class RoleAndLeaveManagementTest {
     }
     assertEquals("", repo.observeStaff(DepotRoleManager.SHARED_DEPOT_ID).first().first { it.id == targetStaff.id }.trainingCourse)
   }
+
+  @Test
+  fun storemateRakeSchedule_stagesPersistsSubmitsForApprovalAndPublishesOnApprove(): Unit = runBlocking {
+    val repo = LocalRosterRepository(context)
+    repo.seedDefaultRosterIfEmpty()
+
+    val vm = createManagedViewModel {
+      RosterViewModel(
+        repository = repo,
+        depotId = DepotRoleManager.SHARED_DEPOT_ID,
+        initialActorUid = "storemate_1",
+        initialActorName = "STOREMATE USER",
+        actorEmail = "",
+        isCloudMode = false,
+        initialRole = UserRole.STOREMATE
+      )
+    }
+    awaitMainAndCondition { vm.rakesState.value.isNotEmpty() }
+
+    val targetDate = LocalDate.of(2026, 12, 10)
+    val dateKey = targetDate.toString()
+    val sampleRake = vm.rakesState.value.first()
+    val stagedRoads = mapOf(
+      com.example.model.MaintenanceRoad.ROAD_1 to com.example.model.RoadScheduleEntry(
+        road = com.example.model.MaintenanceRoad.ROAD_1.name,
+        rakeId = sampleRake.id,
+        rakeName = sampleRake.rakeName,
+        rakeCategory = sampleRake.category,
+        coachCount = sampleRake.carCount.toLong(),
+        itemSchedules = mapOf("unit_1" to "TRIP"),
+        itemLabels = mapOf("unit_1" to "U1"),
+        remarks = "Staged by Storemate"
+      )
+    )
+
+    // 1. Storemate stages a rake schedule edit locally
+    vm.stageRakeScheduleEdit(targetDate, stagedRoads, "Morning pit plan")
+    assertTrue(vm.stagedRakeSchedulesByDate.value.containsKey(dateKey))
+    assertEquals(1, vm.stagedRakeSchedulesByDate.value[dateKey]?.assignedRoadCount)
+    assertEquals("Morning pit plan", vm.stagedRakeSchedulesByDate.value[dateKey]?.remarks)
+
+    // 2. Storemate submits the staged schedule for Supervisor approval
+    vm.submitRakeDraftForApproval(targetDate, stagedRoads, "Morning pit plan")
+    awaitMainAndCondition {
+      !vm.isBusy.value &&
+        vm.rakeDraftsState.value.any { it.scheduleDate == dateKey && it.statusEnum == DutyDraftStatus.PENDING }
+    }
+    // Staged draft clears once submitted, and pending draft is visible
+    assertFalse(vm.stagedRakeSchedulesByDate.value.containsKey(dateKey))
+    val pendingDraft = vm.rakeDraftsState.value.first { it.scheduleDate == dateKey && it.statusEnum == DutyDraftStatus.PENDING }
+    assertEquals("storemate_1", pendingDraft.submittedByUid)
+    assertEquals(sampleRake.id, pendingDraft.roads[com.example.model.MaintenanceRoad.ROAD_1.name]?.rakeId)
+
+    // 3. Supervisor approves the rake schedule draft and publishes it into rakeSchedules
+    vm.updateSessionActor("sup_1", "VENKATA KRISHNA", UserRole.SUPERVISOR)
+    vm.approveRakeDraft(pendingDraft)
+    awaitMainAndCondition {
+      !vm.isBusy.value &&
+        vm.rakeSchedulesState.value.any { it.date == dateKey }
+    }
+    val published = vm.rakeSchedulesState.value.first { it.date == dateKey }
+    assertEquals(sampleRake.id, published.roads[com.example.model.MaintenanceRoad.ROAD_1.name]?.rakeId)
+    assertEquals(
+      DutyDraftStatus.APPROVED,
+      vm.rakeDraftsState.value.first { it.id == pendingDraft.id }.statusEnum
+    )
+  }
 }
 
 

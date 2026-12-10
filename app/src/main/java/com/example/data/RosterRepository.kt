@@ -17,6 +17,7 @@ import com.example.model.DailyRakeScheduleRecord
 import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
+import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.ShiftHandoverRecord
 import com.example.model.ShiftSlotAssignment
 import com.example.model.ShuntingInstructionRecord
@@ -107,6 +108,21 @@ interface RosterRepository {
     updatedByUid: String,
     updatedByName: String
   ): String
+
+  fun observeRakeDrafts(depotId: String): Flow<List<RakeScheduleApprovalRequest>>
+  suspend fun submitRakeDraft(draft: RakeScheduleApprovalRequest): String
+  suspend fun approveRakeDraft(
+    draft: RakeScheduleApprovalRequest,
+    reviewerUid: String,
+    reviewerName: String,
+    existingScheduleDocPresent: Boolean
+  )
+  suspend fun rejectRakeDraft(
+    draftId: String,
+    reviewerUid: String,
+    reviewerName: String,
+    notes: String
+  )
 
   fun observeOnlineDefects(depotId: String): Flow<List<OnlineDefectRecord>>
   suspend fun addOnlineDefect(defect: OnlineDefectRecord): String

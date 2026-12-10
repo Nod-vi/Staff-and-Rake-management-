@@ -3,6 +3,9 @@ package com.example.data
 import com.example.model.DraftSlotEntry
 import com.example.model.DutyArea
 import com.example.model.EmergencyOverrideLog
+import com.example.model.MaintenanceRoad
+import com.example.model.RakeCategory
+import com.example.model.RoadScheduleEntry
 import com.example.model.ShiftType
 import com.example.model.SlotRoleType
 import org.junit.Assert.assertEquals
@@ -140,6 +143,81 @@ class StagedShiftDraftStoreTest {
       file.writeText("{not valid json")
       val restored = FileStagedShiftDraftStorage(file).load()
       assertTrue(restored.isEmpty)
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun saveAndReload_retainsStagedRakeSchedulesAcrossRestartAndPrunesOldDates() {
+    val tempDir = Files.createTempDirectory("staged_rake_drafts_test").toFile()
+    try {
+      val file = File(tempDir, "staged_shift_drafts_rake.json")
+      val storage1 = FileStagedShiftDraftStorage(file)
+
+      val road1Entry = RoadScheduleEntry(
+        road = MaintenanceRoad.ROAD_1.name,
+        rakeId = "rake_vb_1",
+        rakeName = "VB-16",
+        rakeCategory = RakeCategory.VANDE_BHARAT.name,
+        coachCount = 16L,
+        itemSchedules = mapOf("unit_1" to "TRIP", "unit_2" to "IA"),
+        itemLabels = mapOf("unit_1" to "DTC1-MC1", "unit_2" to "TC1-MC2"),
+        remarks = "Brake pad check\nRoad 1",
+        startEnd = "HYB",
+        finishEnd = "SC"
+      )
+      val extEntry = RoadScheduleEntry(
+        road = MaintenanceRoad.ROAD_4.name,
+        rakeId = "rake_memu_2",
+        rakeName = "MEMU-12",
+        rakeCategory = RakeCategory.MEMU_3PHASE_12CAR.name,
+        coachCount = 12L,
+        itemSchedules = mapOf("u1" to "IC"),
+        itemLabels = mapOf("u1" to "12345-12346"),
+        remarks = "Shunt before 08:00",
+        startEnd = "SC",
+        finishEnd = "KZJ",
+        extensionOf = MaintenanceRoad.ROAD_1.name
+      )
+      val rakeDraftRecent = StagedRakeScheduleDraft(
+        scheduleDate = "2026-12-08",
+        roads = mapOf(
+          MaintenanceRoad.ROAD_1.name to road1Entry,
+          MaintenanceRoad.ROAD_4.name to extEntry
+        ),
+        remarks = "Night pit attention required"
+      )
+      val rakeDraftOld = StagedRakeScheduleDraft(
+        scheduleDate = "2026-10-01",
+        roads = mapOf(MaintenanceRoad.ROAD_2.name to road1Entry.copy(road = MaintenanceRoad.ROAD_2.name)),
+        remarks = "Old draft"
+      )
+      val snapshot = StagedShiftDraftSnapshot(
+        rakeSchedulesByDate = mapOf(
+          "2026-12-08" to rakeDraftRecent,
+          "2026-10-01" to rakeDraftOld
+        )
+      )
+
+      storage1.save(snapshot)
+      assertTrue(file.exists())
+
+      val restored = FileStagedShiftDraftStorage(file).load()
+      assertEquals(snapshot, restored)
+      val restoredRecent = restored.rakeSchedulesByDate["2026-12-08"]
+      assertEquals(2, restoredRecent?.assignedRoadCount)
+      assertEquals(1, restoredRecent?.assignedPrimaryRoadCount)
+      assertEquals(true, restoredRecent?.hasExtensionRoad)
+      assertEquals(MaintenanceRoad.ROAD_1.name, restoredRecent?.roads?.get(MaintenanceRoad.ROAD_4.name)?.extensionOf)
+      assertEquals("Brake pad check\nRoad 1", restoredRecent?.roads?.get(MaintenanceRoad.ROAD_1.name)?.remarks)
+
+      val pruned = FileStagedShiftDraftStorage.pruneOlderThan(
+        snapshot = restored,
+        cutoffDate = LocalDate.of(2026, 11, 7)
+      )
+      assertFalse(pruned.rakeSchedulesByDate.containsKey("2026-10-01"))
+      assertTrue(pruned.rakeSchedulesByDate.containsKey("2026-12-08"))
     } finally {
       tempDir.deleteRecursively()
     }

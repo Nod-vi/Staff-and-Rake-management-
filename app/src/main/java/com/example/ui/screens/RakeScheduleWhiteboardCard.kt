@@ -42,12 +42,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.StagedRakeScheduleDraft
 import com.example.model.DailyRakeScheduleRecord
+import com.example.model.DutyDraftStatus
 import com.example.model.MaintenanceRoad
 import com.example.model.OnlineDefectEngine
 import com.example.model.OnlineDefectRecord
 import com.example.model.RakeCategory
 import com.example.model.RakeFormation
+import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.RakeScheduleEngine
 import com.example.model.RakeScheduleType
 import com.example.model.RoadScheduleEntry
@@ -161,8 +164,12 @@ fun DashboardTodayScheduleCard(
   rakeSchedules: List<DailyRakeScheduleRecord>,
   rakes: List<RakeFormation>,
   onlineDefects: List<OnlineDefectRecord> = emptyList(),
+  rakeDrafts: List<RakeScheduleApprovalRequest> = emptyList(),
+  stagedRakeSchedulesByDate: Map<String, StagedRakeScheduleDraft> = emptyMap(),
+  currentActorUid: String = "",
   date: LocalDate = LocalDate.now(),
   canEditSchedule: Boolean = false,
+  canDraftSchedule: Boolean = false,
   canChangeRoadNumbers: Boolean = false,
   canArchiveDefectsToJobCard: Boolean = false,
   isBusy: Boolean = false,
@@ -186,13 +193,64 @@ fun DashboardTodayScheduleCard(
       }
     }
   }
-  val updatedFooter = remember(savedRecord?.updatedAt, savedRecord?.updatedByName) {
+  val pendingDraft = remember(rakeDrafts, docId, canDraftSchedule, canEditSchedule, currentActorUid) {
+    if (!canDraftSchedule && !canEditSchedule) {
+      null
+    } else {
+      val pendingForDate = rakeDrafts
+        .filter { it.scheduleDate == docId && it.statusEnum == DutyDraftStatus.PENDING }
+        .sortedByDescending { (it.updatedAt ?: it.createdAt)?.seconds ?: 0L }
+      if (canDraftSchedule && currentActorUid.isNotBlank()) {
+        pendingForDate.firstOrNull { it.submittedByUid == currentActorUid } ?: pendingForDate.firstOrNull()
+      } else {
+        pendingForDate.firstOrNull()
+      }
+    }
+  }
+  val pendingDraftRoads = remember(pendingDraft) {
+    buildMap<MaintenanceRoad, RoadScheduleEntry> {
+      MaintenanceRoad.entries.forEach { road ->
+        val entry = pendingDraft?.roads?.get(road.name)
+        if (entry != null && entry.rakeId.isNotBlank()) {
+          put(road, entry)
+        }
+      }
+    }
+  }
+  val stagedDraft = remember(stagedRakeSchedulesByDate, docId, canDraftSchedule) {
+    if (!canDraftSchedule) null
+    else stagedRakeSchedulesByDate[docId]?.takeIf { it.assignedRoadCount > 0 }
+  }
+  val stagedDraftRoads = remember(stagedDraft) {
+    buildMap<MaintenanceRoad, RoadScheduleEntry> {
+      MaintenanceRoad.entries.forEach { road ->
+        val entry = stagedDraft?.roads?.get(road.name)
+        if (entry != null && entry.rakeId.isNotBlank()) {
+          put(road, entry)
+        }
+      }
+    }
+  }
+  val updatedFooter = remember(savedRecord?.updatedAt, savedRecord?.updatedByName, pendingDraft, stagedDraft) {
     val rec = savedRecord ?: return@remember null
     val ts = rec.updatedAt?.toDate()?.let {
       SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(it)
     }
     val by = rec.updatedByName.ifBlank { "Depot Control" }
-    if (ts != null) "Saved by $by · $ts" else "Saved by $by"
+    val base = if (ts != null) "Saved by $by · $ts" else "Saved by $by"
+    when {
+      pendingDraft != null -> "$base · Pending draft awaiting approval"
+      stagedDraft != null -> "$base · Local draft staged"
+      else -> base
+    }
+  }
+  val pendingDraftFooter = remember(pendingDraft?.updatedAt, pendingDraft?.createdAt, pendingDraft?.submittedByName) {
+    val draft = pendingDraft ?: return@remember null
+    val ts = (draft.updatedAt ?: draft.createdAt)?.toDate()?.let {
+      SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(it)
+    }
+    val by = draft.submittedByName.ifBlank { "Storemate" }
+    if (ts != null) "PENDING APPROVAL · Sent by $by · $ts" else "PENDING APPROVAL · Sent by $by"
   }
 
   var inspectingRakeTarget by remember { mutableStateOf<ScheduledRakeDialogTarget?>(null) }
@@ -219,11 +277,48 @@ fun DashboardTodayScheduleCard(
       },
       actionLabel = when {
         onOpenScheduleTab == null -> null
+        canEditSchedule && pendingDraft != null -> "Review Draft"
         canEditSchedule -> "Edit Schedule"
+        canDraftSchedule && (pendingDraft != null || stagedDraft != null) -> "Update Draft"
+        canDraftSchedule -> "Draft Schedule"
         else -> "Open Schedule"
       },
       onActionClick = onOpenScheduleTab,
       modifier = modifier.testTag("dashboard_today_schedule_card")
+    )
+  } else if (pendingDraftRoads.isNotEmpty()) {
+    TodayScheduleWhiteboardCard(
+      date = date,
+      roads = pendingDraftRoads,
+      rakesById = rakesById,
+      dayRemarks = pendingDraft?.remarks.orEmpty(),
+      onlineDefects = onlineDefects,
+      onClickScheduledRake = { target -> inspectingRakeTarget = target },
+      footerUpdatedText = pendingDraftFooter,
+      secondaryActionLabel = null,
+      onSecondaryActionClick = null,
+      actionLabel = when {
+        onOpenScheduleTab == null -> null
+        canEditSchedule -> "Review Draft"
+        else -> "Update Draft"
+      },
+      onActionClick = onOpenScheduleTab,
+      modifier = modifier.testTag("dashboard_today_schedule_pending_draft_card")
+    )
+  } else if (stagedDraftRoads.isNotEmpty()) {
+    TodayScheduleWhiteboardCard(
+      date = date,
+      roads = stagedDraftRoads,
+      rakesById = rakesById,
+      dayRemarks = stagedDraft?.remarks.orEmpty(),
+      onlineDefects = onlineDefects,
+      onClickScheduledRake = { target -> inspectingRakeTarget = target },
+      footerUpdatedText = "LOCAL DRAFT STAGED · Open Rake Manager to Send for Approval",
+      secondaryActionLabel = null,
+      onSecondaryActionClick = null,
+      actionLabel = if (onOpenScheduleTab != null) "Send for Approval" else null,
+      onActionClick = onOpenScheduleTab,
+      modifier = modifier.testTag("dashboard_today_schedule_staged_draft_card")
     )
   } else {
     Surface(
@@ -262,7 +357,11 @@ fun DashboardTodayScheduleCard(
                 .testTag("dashboard_today_schedule_open_btn")
             ) {
               Text(
-                text = if (canEditSchedule) "Set Schedule" else "View Rakes",
+                text = when {
+                  canEditSchedule -> "Set Schedule"
+                  canDraftSchedule -> "Draft Schedule"
+                  else -> "View Rakes"
+                },
                 fontWeight = FontWeight.Bold
               )
             }

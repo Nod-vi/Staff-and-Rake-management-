@@ -32,9 +32,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
@@ -43,11 +45,13 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Train
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,13 +98,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.StagedRakeScheduleDraft
 import com.example.domain.RakeFormationEngine
 import com.example.model.CoachRole
 import com.example.model.DailyRakeScheduleRecord
+import com.example.model.DutyDraftStatus
 import com.example.model.MaintenanceRoad
 import com.example.model.RakeCategory
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
+import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.RakeScheduleEngine
 import com.example.model.RakeScheduleType
 import com.example.model.RoadScheduleEntry
@@ -149,11 +156,22 @@ private val RakeSchedDayFormatter: DateTimeFormatter = DateTimeFormatter.ofPatte
 fun RakeScheduleTabContent(
   rakes: List<RakeFormation>,
   rakeSchedules: List<DailyRakeScheduleRecord>,
+  rakeDrafts: List<RakeScheduleApprovalRequest> = emptyList(),
+  stagedRakeSchedulesByDate: Map<String, StagedRakeScheduleDraft> = emptyMap(),
   canEdit: Boolean,
+  canDirectEditSchedule: Boolean = canEdit,
+  canDraftSchedule: Boolean = false,
+  canApproveRakeDrafts: Boolean = canEdit,
   canChangeRoadNumbers: Boolean = false,
   isAdmin: Boolean = false,
+  currentActorUid: String = "",
   isBusy: Boolean,
+  onStageRakeSchedule: ((LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit)? = null,
+  onDiscardStagedRakeSchedule: ((LocalDate) -> Unit)? = null,
   onSaveSchedule: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit,
+  onSubmitRakeDraft: ((LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit)? = null,
+  onApproveRakeDraft: ((RakeScheduleApprovalRequest) -> Unit)? = null,
+  onRejectRakeDraft: ((RakeScheduleApprovalRequest, String) -> Unit)? = null,
   onReassignScheduleRoads: ((LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String?) -> Unit)? = null,
   onNotifyMessage: (String) -> Unit,
   modifier: Modifier = Modifier
@@ -166,7 +184,9 @@ fun RakeScheduleTabContent(
   }
   val isPastDate = remember(activeDate, today) { activeDate.isBefore(today) }
   val isPastDateLockedForUser = isPastDate && !isAdmin
-  val effectiveCanEdit = canEdit && !isPastDateLockedForUser
+  val effectiveCanDirectEdit = canDirectEditSchedule && !isPastDateLockedForUser
+  val effectiveCanDraft = canDraftSchedule && !canDirectEditSchedule && !isPastDateLockedForUser
+  val effectiveCanEdit = effectiveCanDirectEdit || effectiveCanDraft
   val effectiveCanChangeRoadNumbers = canChangeRoadNumbers && !isPastDateLockedForUser
 
   val activeDocId = remember(activeDate) { RakeScheduleEngine.documentId(activeDate) }
@@ -174,6 +194,48 @@ fun RakeScheduleTabContent(
     rakeSchedules.firstOrNull { it.id == activeDocId || it.date == activeDocId }
   }
   val rakesById = remember(rakes) { rakes.associateBy { it.id.trim() } }
+
+  val pendingRakeDrafts = remember(rakeDrafts) {
+    rakeDrafts
+      .filter { it.statusEnum == DutyDraftStatus.PENDING }
+      .sortedBy { RakeScheduleEngine.normalizeIsoDate(it.scheduleDate).ifBlank { it.scheduleDate } }
+  }
+  val myPendingDraftForDate = remember(rakeDrafts, activeDocId, currentActorUid) {
+    rakeDrafts.firstOrNull {
+      RakeScheduleEngine.normalizeIsoDate(it.scheduleDate) == activeDocId &&
+        it.statusEnum == DutyDraftStatus.PENDING &&
+        (currentActorUid.isBlank() || it.submittedByUid == currentActorUid)
+    } ?: rakeDrafts.firstOrNull {
+      RakeScheduleEngine.normalizeIsoDate(it.scheduleDate) == activeDocId &&
+        it.statusEnum == DutyDraftStatus.PENDING
+    }
+  }
+  val myLatestDraftForDate = remember(rakeDrafts, activeDocId, currentActorUid) {
+    rakeDrafts
+      .filter {
+        RakeScheduleEngine.normalizeIsoDate(it.scheduleDate) == activeDocId &&
+          (currentActorUid.isBlank() || it.submittedByUid == currentActorUid)
+      }
+      .maxByOrNull { it.updatedAt?.seconds ?: 0L }
+  }
+  val activeStoremateDraft = remember(effectiveCanDraft, myPendingDraftForDate, myLatestDraftForDate, savedRecord) {
+    if (!effectiveCanDraft) {
+      null
+    } else if (myPendingDraftForDate != null) {
+      myPendingDraftForDate
+    } else {
+      val latest = myLatestDraftForDate
+      if (
+        latest != null &&
+        latest.statusEnum == DutyDraftStatus.REJECTED &&
+        (savedRecord == null || (latest.updatedAt?.seconds ?: 0L) >= (savedRecord.updatedAt?.seconds ?: 0L))
+      ) {
+        latest
+      } else {
+        null
+      }
+    }
+  }
 
   var draftRoads by remember { mutableStateOf<Map<MaintenanceRoad, RoadScheduleEntry>>(emptyMap()) }
   var draftRemarks by remember { mutableStateOf("") }
@@ -183,15 +245,46 @@ fun RakeScheduleTabContent(
   var showDatePicker by remember { mutableStateOf(false) }
   var showChangeRoadsDialog by remember { mutableStateOf(false) }
   var showShareDialog by remember { mutableStateOf(false) }
+  var previewingDraftId by remember { mutableStateOf<String?>(null) }
+  var rejectingDraft by remember { mutableStateOf<RakeScheduleApprovalRequest?>(null) }
+  var rejectNotesText by remember { mutableStateOf("") }
 
-  val savedScheduleDates = remember(rakeSchedules) {
+  val previewingDraft = remember(pendingRakeDrafts, previewingDraftId, activeDocId) {
+    previewingDraftId?.let { pid ->
+      pendingRakeDrafts.firstOrNull {
+        it.id == pid && RakeScheduleEngine.normalizeIsoDate(it.scheduleDate) == activeDocId
+      }
+    }
+  }
+
+  val savedScheduleDates = remember(rakeSchedules, rakeDrafts, stagedRakeSchedulesByDate, effectiveCanDraft, canApproveRakeDrafts) {
+    val entriesByIso = LinkedHashMap<String, String>()
     rakeSchedules
       .filter { it.assignedRoadCount > 0 || it.remarks.isNotBlank() }
-      .mapNotNull { rec ->
+      .forEach { rec ->
         val iso = RakeScheduleEngine.normalizeIsoDate(rec.date.ifBlank { rec.id })
-        if (iso.isBlank()) null else iso to rec.roadCountSummary
+        if (iso.isNotBlank()) {
+          entriesByIso[iso] = rec.roadCountSummary
+        }
       }
-      .distinctBy { it.first }
+    if (effectiveCanDraft || canApproveRakeDrafts) {
+      rakeDrafts
+        .filter { it.statusEnum == DutyDraftStatus.PENDING && (it.assignedRoadCount > 0 || it.remarks.isNotBlank()) }
+        .forEach { draft ->
+          val iso = RakeScheduleEngine.normalizeIsoDate(draft.scheduleDate)
+          if (iso.isNotBlank()) {
+            entriesByIso[iso] = "${draft.roadCountSummary} · Pending"
+          }
+        }
+    }
+    stagedRakeSchedulesByDate.forEach { (rawIso, staged) ->
+      val iso = RakeScheduleEngine.normalizeIsoDate(staged.scheduleDate.ifBlank { rawIso })
+      if (iso.isNotBlank() && (staged.assignedRoadCount > 0 || staged.remarks.isNotBlank())) {
+        entriesByIso[iso] = "${staged.roadCountSummary} · Draft"
+      }
+    }
+    entriesByIso.entries
+      .map { it.key to it.value }
       .sortedByDescending { it.first }
   }
 
@@ -206,55 +299,177 @@ fun RakeScheduleTabContent(
     }
   }
 
-  LaunchedEffect(activeDocId, savedRecord?.updatedAt?.seconds, savedRoadsMap, savedRecord?.remarks) {
-    draftRoads = savedRoadsMap
-    draftRemarks = savedRecord?.remarks.orEmpty()
-    pendingExtensionParent = savedRoadsMap[MaintenanceRoad.ROAD_4]?.extensionOfRoad ?: MaintenanceRoad.ROAD_1
+  val baselineRoadsMap = remember(savedRoadsMap, activeStoremateDraft) {
+    if (activeStoremateDraft != null) {
+      buildMap<MaintenanceRoad, RoadScheduleEntry> {
+        MaintenanceRoad.entries.forEach { road ->
+          val entry = activeStoremateDraft.roads[road.name]
+          if (entry != null && entry.rakeId.isNotBlank()) {
+            put(road, entry)
+          }
+        }
+      }
+    } else {
+      savedRoadsMap
+    }
+  }
+  val baselineRemarks = remember(savedRecord?.remarks, activeStoremateDraft) {
+    activeStoremateDraft?.remarks ?: savedRecord?.remarks.orEmpty()
   }
 
-  val hasUnsavedChanges = remember(draftRoads, draftRemarks, savedRoadsMap, savedRecord) {
-    val savedRem = savedRecord?.remarks.orEmpty()
-    if (draftRemarks.trim() != savedRem.trim()) return@remember true
-    MaintenanceRoad.entries.any { road ->
-      val d = draftRoads[road]
-      val s = savedRoadsMap[road]
-      d?.rakeId != s?.rakeId ||
-        d?.itemSchedules != s?.itemSchedules ||
-        d?.startEnd?.trim().orEmpty() != s?.startEnd?.trim().orEmpty() ||
-        d?.finishEnd?.trim().orEmpty() != s?.finishEnd?.trim().orEmpty() ||
-        d?.remarks?.trim().orEmpty() != s?.remarks?.trim().orEmpty() ||
-        d?.extensionOf?.trim().orEmpty() != s?.extensionOf?.trim().orEmpty()
+  val stagedForDate = stagedRakeSchedulesByDate[activeDocId]
+  val stagedRoadsMap = remember(stagedForDate) {
+    if (stagedForDate == null) {
+      emptyMap()
+    } else {
+      buildMap<MaintenanceRoad, RoadScheduleEntry> {
+        MaintenanceRoad.entries.forEach { road ->
+          val entry = stagedForDate.roads[road.name]
+          if (entry != null && entry.rakeId.isNotBlank()) {
+            put(road, entry)
+          }
+        }
+      }
     }
   }
 
-  val occupiedRoadsCount = remember(draftRoads) {
-    MaintenanceRoad.entries.count { draftRoads[it]?.rakeId?.isNotBlank() == true }
+  LaunchedEffect(
+    activeDocId,
+    stagedForDate,
+    savedRecord?.updatedAt?.seconds,
+    activeStoremateDraft?.id,
+    activeStoremateDraft?.status,
+    activeStoremateDraft?.updatedAt?.seconds,
+    baselineRoadsMap,
+    baselineRemarks
+  ) {
+    if (stagedForDate != null) {
+      draftRoads = stagedRoadsMap
+      draftRemarks = stagedForDate.remarks
+      pendingExtensionParent = stagedRoadsMap[MaintenanceRoad.ROAD_4]?.extensionOfRoad ?: MaintenanceRoad.ROAD_1
+    } else {
+      draftRoads = baselineRoadsMap
+      draftRemarks = baselineRemarks
+      pendingExtensionParent = baselineRoadsMap[MaintenanceRoad.ROAD_4]?.extensionOfRoad ?: MaintenanceRoad.ROAD_1
+    }
   }
-  val occupiedPrimaryRoadsCount = remember(draftRoads) {
-    MaintenanceRoad.primaryRoads.count { draftRoads[it]?.rakeId?.isNotBlank() == true }
+
+  fun commitDraftChange(
+    newRoads: Map<MaintenanceRoad, RoadScheduleEntry>,
+    newRemarks: String = draftRemarks
+  ) {
+    draftRoads = newRoads
+    draftRemarks = newRemarks
+    if (effectiveCanEdit) {
+      onStageRakeSchedule?.invoke(activeDate, newRoads, newRemarks)
+    }
   }
-  val assignedExtensionEntry = remember(draftRoads) {
-    draftRoads[MaintenanceRoad.ROAD_4]?.takeIf { it.rakeId.isNotBlank() }
+
+  fun roadsMatch(a: Map<MaintenanceRoad, RoadScheduleEntry>, b: Map<MaintenanceRoad, RoadScheduleEntry>): Boolean =
+    MaintenanceRoad.entries.none { road ->
+      val da = a[road]
+      val db = b[road]
+      da?.rakeId != db?.rakeId ||
+        da?.itemSchedules != db?.itemSchedules ||
+        da?.startEnd?.trim().orEmpty() != db?.startEnd?.trim().orEmpty() ||
+        da?.finishEnd?.trim().orEmpty() != db?.finishEnd?.trim().orEmpty() ||
+        da?.remarks?.trim().orEmpty() != db?.remarks?.trim().orEmpty() ||
+        da?.extensionOf?.trim().orEmpty() != db?.extensionOf?.trim().orEmpty()
+    }
+
+  val hasUnsavedChanges = remember(draftRoads, draftRemarks, savedRoadsMap, savedRecord) {
+    val savedRem = savedRecord?.remarks.orEmpty()
+    draftRemarks.trim() != savedRem.trim() || !roadsMatch(draftRoads, savedRoadsMap)
   }
-  val totalCoachesOnRoads = remember(draftRoads, rakesById) {
+
+  val hasUnsentLocalStaged = remember(stagedForDate, draftRoads, draftRemarks, baselineRoadsMap, baselineRemarks) {
+    stagedForDate != null && (draftRemarks.trim() != baselineRemarks.trim() || !roadsMatch(draftRoads, baselineRoadsMap))
+  }
+
+  val pendingDraftRoadsMap = remember(myPendingDraftForDate) {
+    buildMap<MaintenanceRoad, RoadScheduleEntry> {
+      MaintenanceRoad.entries.forEach { road ->
+        val entry = myPendingDraftForDate?.roads?.get(road.name)
+        if (entry != null && entry.rakeId.isNotBlank()) {
+          put(road, entry)
+        }
+      }
+    }
+  }
+  val isPendingDraftSentUnchanged = remember(
+    effectiveCanDraft,
+    myPendingDraftForDate,
+    draftRoads,
+    draftRemarks,
+    pendingDraftRoadsMap
+  ) {
+    effectiveCanDraft &&
+      myPendingDraftForDate != null &&
+      draftRemarks.trim() == myPendingDraftForDate.remarks.trim() &&
+      roadsMatch(draftRoads, pendingDraftRoadsMap)
+  }
+
+  val effectiveDisplayRoads = remember(previewingDraft, draftRoads) {
+    if (previewingDraft != null) {
+      buildMap<MaintenanceRoad, RoadScheduleEntry> {
+        MaintenanceRoad.entries.forEach { road ->
+          val entry = previewingDraft.roads[road.name]
+          if (entry != null && entry.rakeId.isNotBlank()) {
+            put(road, entry)
+          }
+        }
+      }
+    } else {
+      draftRoads
+    }
+  }
+  val effectiveDisplayRemarks = previewingDraft?.remarks ?: draftRemarks
+  val allowBoardEditing = effectiveCanEdit && previewingDraft == null
+
+  val occupiedRoadsCount = remember(effectiveDisplayRoads) {
+    MaintenanceRoad.entries.count { effectiveDisplayRoads[it]?.rakeId?.isNotBlank() == true }
+  }
+  val occupiedPrimaryRoadsCount = remember(effectiveDisplayRoads) {
+    MaintenanceRoad.primaryRoads.count { effectiveDisplayRoads[it]?.rakeId?.isNotBlank() == true }
+  }
+  val assignedExtensionEntry = remember(effectiveDisplayRoads) {
+    effectiveDisplayRoads[MaintenanceRoad.ROAD_4]?.takeIf { it.rakeId.isNotBlank() }
+  }
+  val totalCoachesOnRoads = remember(effectiveDisplayRoads, rakesById) {
     MaintenanceRoad.entries.sumOf { road ->
-      val entry = draftRoads[road] ?: return@sumOf 0
+      val entry = effectiveDisplayRoads[road] ?: return@sumOf 0
       if (entry.rakeId.isBlank()) 0
       else rakesById[entry.rakeId.trim()]?.carCount ?: entry.coachCount.toInt()
     }
   }
-  val totalScheduledItems = remember(draftRoads) {
-    draftRoads.values.sumOf { it.scheduledItemCount }
+  val totalScheduledItems = remember(effectiveDisplayRoads) {
+    effectiveDisplayRoads.values.sumOf { it.scheduledItemCount }
+  }
+  val hasDraftContent = draftRoads.isNotEmpty() || draftRemarks.isNotBlank()
+  val rejectedDraftForDate = remember(myLatestDraftForDate, myPendingDraftForDate) {
+    myLatestDraftForDate?.takeIf {
+      it.statusEnum == DutyDraftStatus.REJECTED && myPendingDraftForDate == null
+    }
   }
 
-  LazyColumn(
-    modifier = modifier
-      .widthIn(max = 760.dp)
-      .fillMaxSize()
-      .testTag("rake_schedule_list"),
-    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp)
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    horizontalAlignment = Alignment.CenterHorizontally
   ) {
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth(),
+      contentAlignment = Alignment.TopCenter
+    ) {
+      LazyColumn(
+        modifier = Modifier
+          .widthIn(max = 760.dp)
+          .fillMaxSize()
+          .testTag("rake_schedule_list"),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
     // Hero Date, Road Capacity Summary & Actions Card
     item(key = "rake_schedule_hero") {
       GlassTile(
@@ -479,6 +694,42 @@ fun RakeScheduleTabContent(
                 textColor = SafetyAmberOnContainer,
                 borderColor = SafetyAmber
               )
+            } else if (effectiveCanDraft) {
+              GlassPillBadge(
+                text = stringResource(R.string.rake_schedule_draft_mode_badge).uppercase(),
+                tintColor = DepotTealContainer.copy(alpha = 0.85f),
+                textColor = DepotTealOnContainer,
+                borderColor = DepotTeal
+              )
+              if (isPendingDraftSentUnchanged) {
+                GlassPillBadge(
+                  text = stringResource(R.string.rake_schedule_draft_pending_badge).uppercase(),
+                  tintColor = SignalEmeraldContainer.copy(alpha = 0.90f),
+                  textColor = SignalEmeraldOnContainer,
+                  borderColor = SignalEmerald
+                )
+              } else if (myLatestDraftForDate?.statusEnum == DutyDraftStatus.REJECTED && myPendingDraftForDate == null) {
+                GlassPillBadge(
+                  text = stringResource(R.string.rake_schedule_draft_returned_badge).uppercase(),
+                  tintColor = SignalCrimsonContainer.copy(alpha = 0.90f),
+                  textColor = SignalCrimsonOnContainer,
+                  borderColor = SignalCrimson
+                )
+              } else if (myPendingDraftForDate != null || hasUnsavedChanges) {
+                GlassPillBadge(
+                  text = "DRAFT READY TO SEND",
+                  tintColor = SafetyAmberContainer.copy(alpha = 0.90f),
+                  textColor = SafetyAmberOnContainer,
+                  borderColor = SafetyAmber
+                )
+              } else if (savedRecord != null) {
+                GlassPillBadge(
+                  text = stringResource(R.string.rake_schedule_saved_badge),
+                  tintColor = SignalEmeraldContainer.copy(alpha = 0.90f),
+                  textColor = SignalEmeraldOnContainer,
+                  borderColor = SignalEmerald
+                )
+              }
             } else if (hasUnsavedChanges) {
               GlassPillBadge(
                 text = "UNSAVED CHANGES",
@@ -530,6 +781,40 @@ fun RakeScheduleTabContent(
                 )
               }
             }
+          } else if (effectiveCanDraft) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = DepotTealContainer.copy(alpha = 0.48f),
+              border = BorderStroke(1.dp, DepotTeal.copy(alpha = 0.35f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rake_schedule_draft_mode_notice")
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                Text(
+                  text = stringResource(R.string.rake_schedule_draft_mode_notice),
+                  style = MaterialTheme.typography.bodySmall,
+                  fontWeight = FontWeight.Medium,
+                  color = DepotTealOnContainer
+                )
+                val rejectedDraft = myLatestDraftForDate?.takeIf {
+                  it.statusEnum == DutyDraftStatus.REJECTED && myPendingDraftForDate == null
+                }
+                if (rejectedDraft != null && rejectedDraft.reviewNotes.isNotBlank()) {
+                  Text(
+                    text = "Returned by ${rejectedDraft.reviewedByName.ifBlank { "Supervisor" }}: ${rejectedDraft.reviewNotes}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = SignalCrimson
+                  )
+                }
+              }
+            }
           }
 
           // Action Row
@@ -538,7 +823,7 @@ fun RakeScheduleTabContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            if (effectiveCanEdit) {
+            if (effectiveCanDirectEdit && previewingDraft == null) {
               Button(
                 onClick = { onSaveSchedule(activeDate, draftRoads, draftRemarks) },
                 enabled = !isBusy,
@@ -558,7 +843,45 @@ fun RakeScheduleTabContent(
                   fontWeight = FontWeight.Bold
                 )
               }
-            } else if (effectiveCanChangeRoadNumbers && hasUnsavedChanges) {
+            } else if (effectiveCanDraft) {
+              val hasDraftContent = draftRoads.isNotEmpty() || draftRemarks.isNotBlank()
+              Button(
+                onClick = {
+                  onSubmitRakeDraft?.invoke(activeDate, draftRoads, draftRemarks)
+                    ?: onSaveSchedule(activeDate, draftRoads, draftRemarks)
+                },
+                enabled = !isBusy && !isPendingDraftSentUnchanged && hasDraftContent,
+                colors = if (isPendingDraftSentUnchanged) {
+                  ButtonDefaults.buttonColors(
+                    containerColor = SignalEmeraldContainer,
+                    contentColor = SignalEmeraldOnContainer,
+                    disabledContainerColor = SignalEmeraldContainer.copy(alpha = 0.88f),
+                    disabledContentColor = SignalEmeraldOnContainer
+                  )
+                } else {
+                  ButtonDefaults.buttonColors()
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("rake_schedule_send_approval_btn")
+              ) {
+                Icon(
+                  imageVector = if (isPendingDraftSentUnchanged) Icons.Default.CheckCircle else Icons.AutoMirrored.Filled.Send,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = when {
+                    isPendingDraftSentUnchanged -> stringResource(R.string.rake_schedule_draft_sent_button)
+                    myPendingDraftForDate != null -> stringResource(R.string.rake_schedule_draft_update_button)
+                    else -> stringResource(R.string.rake_schedule_draft_button)
+                  },
+                  fontWeight = FontWeight.Bold
+                )
+              }
+            } else if (effectiveCanChangeRoadNumbers && hasUnsavedChanges && previewingDraft == null) {
               Button(
                 onClick = {
                   onReassignScheduleRoads?.invoke(activeDate, draftRoads, draftRemarks)
@@ -583,7 +906,7 @@ fun RakeScheduleTabContent(
               }
             }
 
-            if (effectiveCanChangeRoadNumbers && occupiedRoadsCount > 0) {
+            if (effectiveCanChangeRoadNumbers && occupiedRoadsCount > 0 && previewingDraft == null) {
               OutlinedButton(
                 onClick = { showChangeRoadsDialog = true },
                 enabled = !isBusy,
@@ -623,7 +946,7 @@ fun RakeScheduleTabContent(
               Text(stringResource(R.string.rake_schedule_share_button))
             }
 
-            if (effectiveCanEdit && (draftRoads.isNotEmpty() || draftRemarks.isNotBlank())) {
+            if (allowBoardEditing && (draftRoads.isNotEmpty() || draftRemarks.isNotBlank())) {
               OutlinedButton(
                 onClick = { showClearConfirm = true },
                 enabled = !isBusy,
@@ -648,14 +971,123 @@ fun RakeScheduleTabContent(
       }
     }
 
+    // Dedicated Storemate Draft Status Card (matches Shifts tab's StoremateDraftStatusCard)
+    if (effectiveCanDraft) {
+      item(key = "storemate_rake_draft_status_banner") {
+        StoremateRakeDraftStatusCard(
+          activeDate = activeDate,
+          hasUnsentLocalStaged = hasUnsentLocalStaged,
+          isPendingDraftSentUnchanged = isPendingDraftSentUnchanged,
+          pendingDraft = myPendingDraftForDate,
+          rejectedDraft = rejectedDraftForDate,
+          occupiedRoadsCount = occupiedRoadsCount,
+          hasDraftContent = hasDraftContent,
+          isBusy = isBusy,
+          onSubmitForApproval = {
+            onSubmitRakeDraft?.invoke(activeDate, draftRoads, draftRemarks)
+              ?: onSaveSchedule(activeDate, draftRoads, draftRemarks)
+          },
+          onDiscardLocal = {
+            if (onDiscardStagedRakeSchedule != null) {
+              onDiscardStagedRakeSchedule(activeDate)
+            } else {
+              draftRoads = baselineRoadsMap
+              draftRemarks = baselineRemarks
+            }
+          }
+        )
+      }
+    }
+
+    // Pending Storemate Rake Schedule Drafts Panel (visible to Full-Control Approvers)
+    if (canApproveRakeDrafts && pendingRakeDrafts.isNotEmpty()) {
+      item(key = "rake_schedule_pending_drafts_panel") {
+        PendingRakeDraftsApprovalPanel(
+          pendingDrafts = pendingRakeDrafts,
+          activeDocId = activeDocId,
+          previewingDraftId = previewingDraftId,
+          isAdmin = isAdmin,
+          isBusy = isBusy,
+          onOpenDate = { iso ->
+            if (iso.isNotBlank()) activeDateIso = iso
+          },
+          onTogglePreview = { draft ->
+            val draftDate = RakeScheduleEngine.normalizeIsoDate(draft.scheduleDate).ifBlank { draft.scheduleDate }
+            if (previewingDraftId == draft.id) {
+              previewingDraftId = null
+            } else {
+              if (draftDate.isNotBlank()) activeDateIso = draftDate
+              previewingDraftId = draft.id
+            }
+          },
+          onApproveDraft = { draft ->
+            if (previewingDraftId == draft.id) previewingDraftId = null
+            onApproveRakeDraft?.invoke(draft)
+          },
+          onRequestReturnDraft = { draft ->
+            rejectingDraft = draft
+            rejectNotesText = ""
+          }
+        )
+      }
+    }
+
+    // Preview Mode Banner when Supervisor/Approver is inspecting a Storemate draft
+    if (previewingDraft != null) {
+      item(key = "rake_schedule_preview_banner") {
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = RailwayCobaltContainer.copy(alpha = 0.85f),
+          border = BorderStroke(1.dp, RailwayCobalt.copy(alpha = 0.55f)),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("rake_schedule_preview_banner")
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Default.NotificationsActive,
+              contentDescription = null,
+              tint = RailwayCobalt,
+              modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Previewing ${previewingDraft.submittedByName.ifBlank { "Storemate" }}'s Draft",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = RailwayCobaltOnContainer
+              )
+              Text(
+                text = "Board below shows the pending submission (${previewingDraft.roadCountSummary}). Tap Exit Preview to resume live editing.",
+                style = MaterialTheme.typography.bodySmall,
+                color = RailwayCobaltOnContainer
+              )
+            }
+            TextButton(
+              onClick = { previewingDraftId = null },
+              modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+              Text(stringResource(R.string.rake_schedule_exit_preview_btn), fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+    }
+
     // Live Depot Whiteboard Preview (mirrors physical shed "TODAY'S SCHEDULE" board)
     if (occupiedRoadsCount > 0) {
       item(key = "rake_schedule_whiteboard") {
         TodayScheduleWhiteboardCard(
           date = activeDate,
-          roads = draftRoads,
+          roads = effectiveDisplayRoads,
           rakesById = rakesById,
-          dayRemarks = draftRemarks
+          dayRemarks = effectiveDisplayRemarks
         )
       }
     }
@@ -663,7 +1095,7 @@ fun RakeScheduleTabContent(
     // Four Road Cards (Road 1, Road 2, Road 3, plus optional Road Extension of Road 1/2/3)
     MaintenanceRoad.entries.forEach { road ->
       item(key = "maintenance_road_${road.name}") {
-        val entry = draftRoads[road]
+        val entry = effectiveDisplayRoads[road]
         val liveRake = entry?.rakeId?.trim()?.let { rakesById[it] }
         val activeExtensionParent = if (road.isExtension) {
           entry?.extensionOfRoad ?: pendingExtensionParent
@@ -674,17 +1106,17 @@ fun RakeScheduleTabContent(
           road = road,
           entry = entry,
           liveRake = liveRake,
-          allDraftRoads = draftRoads,
+          allDraftRoads = effectiveDisplayRoads,
           extensionParent = activeExtensionParent,
-          canEdit = effectiveCanEdit,
-          canChangeRoadNumbers = effectiveCanChangeRoadNumbers,
+          canEdit = allowBoardEditing,
+          canChangeRoadNumbers = effectiveCanChangeRoadNumbers && previewingDraft == null,
           isBusy = isBusy,
           onSelectExtensionParent = { chosenParent ->
             pendingExtensionParent = chosenParent
             val current = draftRoads[road]
             if (current != null && current.rakeId.isNotBlank()) {
               val updated = draftRoads + (road to current.copy(extensionOf = chosenParent.name))
-              draftRoads = updated
+              commitDraftChange(updated)
               if (!effectiveCanEdit && effectiveCanChangeRoadNumbers) {
                 onReassignScheduleRoads?.invoke(activeDate, updated, draftRemarks)
               }
@@ -692,11 +1124,11 @@ fun RakeScheduleTabContent(
           },
           onOpenRakePicker = { pickingRoad = road },
           onClearRoad = {
-            draftRoads = draftRoads - road
+            commitDraftChange(draftRoads - road)
           },
           onMoveOrSwapRoad = { targetRoad ->
             val updated = RakeScheduleEngine.moveOrSwapRoad(draftRoads, road, targetRoad)
-            draftRoads = updated
+            commitDraftChange(updated)
             updated[MaintenanceRoad.ROAD_4]?.takeIf { it.rakeId.isNotBlank() }?.let { ext ->
               pendingExtensionParent = ext.extensionOfRoad
             }
@@ -706,10 +1138,15 @@ fun RakeScheduleTabContent(
               val swapped = updated[road]?.rakeId?.isNotBlank() == true
               val fromLabel = entry?.displayLabel(road) ?: road.label
               val toLabel = updated[targetRoad]?.displayLabel(targetRoad) ?: targetRoad.label
-              val msg = if (swapped) {
-                "Swapped $fromLabel ↔ $toLabel. Tap Save Schedule to publish."
+              val actionHint = if (effectiveCanDraft) {
+                "Tap Send for Approval to submit."
               } else {
-                "Moved rake to $toLabel. Tap Save Schedule to publish."
+                "Tap Save Schedule to publish."
+              }
+              val msg = if (swapped) {
+                "Swapped $fromLabel ↔ $toLabel. $actionHint"
+              } else {
+                "Moved rake to $toLabel. $actionHint"
               }
               onNotifyMessage(msg)
             }
@@ -722,7 +1159,7 @@ fun RakeScheduleTabContent(
             } else {
               updatedSchedules[targetKey] = selectedType.name
             }
-            draftRoads = draftRoads + (road to current.copy(itemSchedules = updatedSchedules))
+            commitDraftChange(draftRoads + (road to current.copy(itemSchedules = updatedSchedules)))
           },
           onApplyAll = { targetKeys, scheduleType ->
             val current = draftRoads[road] ?: return@MaintenanceRoadCard
@@ -731,20 +1168,22 @@ fun RakeScheduleTabContent(
             } else {
               targetKeys.associateWith { scheduleType.name }
             }
-            draftRoads = draftRoads + (road to current.copy(itemSchedules = updatedSchedules))
+            commitDraftChange(draftRoads + (road to current.copy(itemSchedules = updatedSchedules)))
           },
           onDirectionChange = { startEnd, finishEnd ->
             val current = draftRoads[road] ?: return@MaintenanceRoadCard
-            draftRoads = draftRoads + (
-              road to current.copy(
-                startEnd = startEnd.trim().take(20),
-                finishEnd = finishEnd.trim().take(20)
+            commitDraftChange(
+              draftRoads + (
+                road to current.copy(
+                  startEnd = startEnd.trim().take(20),
+                  finishEnd = finishEnd.trim().take(20)
+                )
               )
             )
           },
           onRoadRemarksChange = { newNote ->
             val current = draftRoads[road] ?: return@MaintenanceRoadCard
-            draftRoads = draftRoads + (road to current.copy(remarks = newNote.take(200)))
+            commitDraftChange(draftRoads + (road to current.copy(remarks = newNote.take(200))))
           }
         )
       }
@@ -767,10 +1206,10 @@ fun RakeScheduleTabContent(
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold
           )
-          if (effectiveCanEdit) {
+          if (allowBoardEditing) {
             OutlinedTextField(
               value = draftRemarks,
-              onValueChange = { draftRemarks = it.take(300) },
+              onValueChange = { commitDraftChange(draftRoads, it.take(300)) },
               placeholder = {
                 Text(stringResource(R.string.rake_schedule_day_remarks_placeholder))
               },
@@ -783,7 +1222,7 @@ fun RakeScheduleTabContent(
             )
           } else {
             Text(
-              text = draftRemarks.ifBlank { "No depot schedule remarks recorded." },
+              text = effectiveDisplayRemarks.ifBlank { "No depot schedule remarks recorded." },
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -809,6 +1248,38 @@ fun RakeScheduleTabContent(
 
     item(key = "rake_schedule_bottom_spacer") {
       Spacer(modifier = Modifier.height(24.dp))
+    }
+      }
+    }
+
+    if (allowBoardEditing) {
+      RakeScheduleActionBar(
+        isApprovalWorkflow = effectiveCanDraft,
+        hasPendingDraft = myPendingDraftForDate != null,
+        isPendingDraftSentUnchanged = isPendingDraftSentUnchanged,
+        hasUnsavedEdits = if (effectiveCanDraft) hasUnsentLocalStaged else (hasUnsavedChanges || hasUnsentLocalStaged),
+        isSaved = savedRecord != null && !hasUnsavedChanges,
+        occupiedRoadsCount = occupiedRoadsCount,
+        scheduledItemsCount = totalScheduledItems,
+        hasDraftContent = hasDraftContent,
+        isBusy = isBusy,
+        onPrimaryAction = {
+          if (effectiveCanDraft) {
+            onSubmitRakeDraft?.invoke(activeDate, draftRoads, draftRemarks)
+              ?: onSaveSchedule(activeDate, draftRoads, draftRemarks)
+          } else {
+            onSaveSchedule(activeDate, draftRoads, draftRemarks)
+          }
+        },
+        onDiscard = {
+          if (onDiscardStagedRakeSchedule != null && stagedForDate != null) {
+            onDiscardStagedRakeSchedule(activeDate)
+          } else {
+            draftRoads = baselineRoadsMap
+            draftRemarks = baselineRemarks
+          }
+        }
+      )
     }
   }
 
@@ -866,11 +1337,11 @@ fun RakeScheduleTabContent(
           finishEnd = preservedFinishEnd,
           extensionOf = preservedExtensionOf
         )
-        draftRoads = draftRoads + (road to newEntry)
+        commitDraftChange(draftRoads + (road to newEntry))
         pickingRoad = null
       },
       onClearSelection = {
-        draftRoads = draftRoads - road
+        commitDraftChange(draftRoads - road)
         pickingRoad = null
       },
       onDismiss = { pickingRoad = null }
@@ -889,15 +1360,18 @@ fun RakeScheduleTabContent(
       },
       text = {
         Text(
-          text = "This clears all scheduled roads (including any road extension) from your current draft. Tap Save Schedule afterwards to update the shared depot board.",
+          text = if (effectiveCanDraft) {
+            "This clears all scheduled roads from your local draft. Add roads and tap Send for Approval when ready."
+          } else {
+            "This clears all scheduled roads (including any road extension) from your current draft. Tap Save Schedule afterwards to update the shared depot board."
+          },
           style = MaterialTheme.typography.bodyMedium
         )
       },
       confirmButton = {
         Button(
           onClick = {
-            draftRoads = emptyMap()
-            draftRemarks = ""
+            commitDraftChange(emptyMap(), "")
             showClearConfirm = false
           },
           colors = ButtonDefaults.buttonColors(containerColor = SignalCrimson),
@@ -950,7 +1424,7 @@ fun RakeScheduleTabContent(
     }
   }
 
-  if (showChangeRoadsDialog && effectiveCanChangeRoadNumbers && occupiedRoadsCount > 0) {
+  if (showChangeRoadsDialog && effectiveCanChangeRoadNumbers && occupiedRoadsCount > 0 && previewingDraft == null) {
     ChangeScheduleRoadsDialog(
       date = activeDate,
       initialRoads = draftRoads,
@@ -969,22 +1443,289 @@ fun RakeScheduleTabContent(
   if (showShareDialog) {
     RakeScheduleShareDialog(
       activeDate = activeDate,
-      draftRoads = draftRoads,
+      draftRoads = effectiveDisplayRoads,
       rakes = rakes,
-      draftRemarks = draftRemarks,
-      canEdit = effectiveCanEdit,
+      draftRemarks = effectiveDisplayRemarks,
+      canEdit = allowBoardEditing,
       onUpdateRoadDirection = { road, newStart, newFinish ->
         val current = draftRoads[road] ?: return@RakeScheduleShareDialog
-        draftRoads = draftRoads + (
-          road to current.copy(
-            startEnd = newStart.trim().take(20),
-            finishEnd = newFinish.trim().take(20)
+        commitDraftChange(
+          draftRoads + (
+            road to current.copy(
+              startEnd = newStart.trim().take(20),
+              finishEnd = newFinish.trim().take(20)
+            )
           )
         )
       },
       onNotifyError = onNotifyMessage,
       onDismiss = { showShareDialog = false }
     )
+  }
+
+  rejectingDraft?.let { targetDraft ->
+    val targetDate = RakeScheduleEngine.normalizeIsoDate(targetDraft.scheduleDate).ifBlank { targetDraft.scheduleDate }
+    AlertDialog(
+      onDismissRequest = { rejectingDraft = null },
+      containerColor = GlassPopupSurface,
+      title = {
+        Text(
+          text = "Return $targetDate Schedule Draft?",
+          fontWeight = FontWeight.Bold
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "Optional feedback for ${targetDraft.submittedByName.ifBlank { "Storemate" }}:",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          OutlinedTextField(
+            value = rejectNotesText,
+            onValueChange = { rejectNotesText = it.take(300) },
+            placeholder = { Text("e.g. Swap Road 1 and Road 2 rakes") },
+            minLines = 2,
+            maxLines = 4,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("rake_draft_reject_notes_input")
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (previewingDraftId == targetDraft.id) previewingDraftId = null
+            onRejectRakeDraft?.invoke(targetDraft, rejectNotesText)
+            rejectingDraft = null
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = SignalCrimson),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("rake_draft_confirm_reject_btn")
+        ) {
+          Text("Return Draft", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { rejectingDraft = null },
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("Cancel")
+        }
+      }
+    )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PendingRakeDraftsApprovalPanel(
+  pendingDrafts: List<RakeScheduleApprovalRequest>,
+  activeDocId: String,
+  previewingDraftId: String?,
+  isAdmin: Boolean,
+  isBusy: Boolean,
+  onOpenDate: (String) -> Unit,
+  onTogglePreview: (RakeScheduleApprovalRequest) -> Unit,
+  onApproveDraft: (RakeScheduleApprovalRequest) -> Unit,
+  onRequestReturnDraft: (RakeScheduleApprovalRequest) -> Unit
+) {
+  val today = remember { LocalDate.now() }
+  GlassTile(
+    shape = RoundedCornerShape(22.dp),
+    topColor = GlassSurfaceBright,
+    bottomColor = GlassSurfaceMid,
+    tintColor = SafetyAmberContainer.copy(alpha = 0.25f),
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("rake_schedule_pending_drafts_panel")
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Default.NotificationsActive,
+          contentDescription = null,
+          tint = SafetyAmber,
+          modifier = Modifier.size(20.dp)
+        )
+        Text(
+          text = stringResource(R.string.rake_schedule_pending_panel_title, pendingDrafts.size),
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = SafetyAmberOnContainer
+        )
+      }
+
+      pendingDrafts.forEach { draft ->
+        val draftDate = RakeScheduleEngine.normalizeIsoDate(draft.scheduleDate).ifBlank { draft.scheduleDate }
+        val parsedDate = remember(draftDate) { runCatching { LocalDate.parse(draftDate) }.getOrNull() }
+        val isPastDraftLocked = parsedDate != null && parsedDate.isBefore(today) && !isAdmin
+        val isPreviewingThis = previewingDraftId == draft.id && draftDate == activeDocId
+        val roadSummaryLine = remember(draft.roads) {
+          MaintenanceRoad.entries.mapNotNull { road ->
+            draft.roads[road.name]?.takeIf { it.rakeId.isNotBlank() }?.let { entry ->
+              "${entry.displayShortLabel(road)}: ${entry.rakeName}"
+            }
+          }.joinToString(" · ").ifBlank { "No roads assigned" }
+        }
+        Surface(
+          shape = RoundedCornerShape(16.dp),
+          color = GlassSurfaceBright,
+          border = BorderStroke(
+            width = if (isPreviewingThis) 1.5.dp else 1.dp,
+            color = if (isPreviewingThis) RailwayCobalt else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("rake_draft_card_${draft.id}")
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Schedule Date: $draftDate",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold
+                )
+                Text(
+                  text = "From ${draft.submittedByName.ifBlank { "Storemate" }} · ${draft.roadCountSummary} (${draft.totalScheduledItems} scheduled)",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                  onClick = { onTogglePreview(draft) },
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("rake_draft_preview_btn_${draft.id}")
+                ) {
+                  Text(
+                    text = if (isPreviewingThis) {
+                      stringResource(R.string.rake_schedule_exit_preview_btn)
+                    } else {
+                      stringResource(R.string.rake_schedule_preview_draft_btn)
+                    }
+                  )
+                }
+                if (draftDate != activeDocId) {
+                  TextButton(
+                    onClick = { onOpenDate(draftDate) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                  ) {
+                    Text(stringResource(R.string.rake_schedule_open_draft_date_btn))
+                  }
+                }
+              }
+            }
+
+            Text(
+              text = roadSummaryLine,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface
+            )
+
+            if (draft.remarks.isNotBlank()) {
+              Text(
+                text = "Note: ${draft.remarks}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+
+            if (isPastDraftLocked) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Lock,
+                  contentDescription = null,
+                  tint = SignalCrimson,
+                  modifier = Modifier.size(16.dp)
+                )
+                Text(
+                  text = "Past-date draft can only be approved by Admin.",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = SignalCrimson
+                )
+              }
+            }
+
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Button(
+                onClick = { onApproveDraft(draft) },
+                enabled = !isBusy && !isPastDraftLocked,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = SignalEmerald,
+                  contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("rake_draft_approve_btn_${draft.id}")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Check,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = stringResource(R.string.rake_schedule_approve_draft_btn),
+                  fontWeight = FontWeight.Bold
+                )
+              }
+
+              OutlinedButton(
+                onClick = { onRequestReturnDraft(draft) },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.55f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = SignalCrimson),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("rake_draft_reject_btn_${draft.id}")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Close,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(stringResource(R.string.rake_schedule_return_draft_btn))
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 

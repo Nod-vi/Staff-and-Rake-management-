@@ -36,7 +36,14 @@ service cloud.firestore {
     function callerRole() {
       return !isSignedIn() ? ''
         : isBootstrapAdmin() ? 'ADMIN'
-        : userRoleOf(request.auth.uid);
+        : exists(roleDocPath(request.auth.uid))
+          ? get(roleDocPath(request.auth.uid)).data.get('role', 'TECHNICIAN')
+          : (('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             exists(inviteDocPathForAuthEmail())
+               ? get(inviteDocPathForAuthEmail()).data.get('role', 'TECHNICIAN')
+               : 'TECHNICIAN');
     }
 
     function isAdmin() {
@@ -67,7 +74,7 @@ service cloud.firestore {
             : 'READ_ONLY'
           )
         : role == 'STOREMATE' ? (
-            menu in ['SCHEDULE', 'LEAVE', 'DEFECTS'] ? 'EDIT_WITH_APPROVAL'
+            menu in ['SCHEDULE', 'LEAVE', 'DEFECTS', 'RAKES'] ? 'EDIT_WITH_APPROVAL'
             : menu in ['PERMISSIONS', 'USERS'] ? 'NONE'
             : 'READ_ONLY'
           )
@@ -145,10 +152,7 @@ service cloud.firestore {
     }
 
     function rakesMenuLevel(role) {
-      let ov = settingsMenuOverride(role, 'RAKES');
-      return ov in ['NONE', 'READ_ONLY', 'EDIT_WITH_APPROVAL', 'FULL_CONTROL']
-        ? ov
-        : (role in ['SUPERVISOR', 'SSE', 'JE', 'SHIFT_INCHARGE'] ? 'FULL_CONTROL' : 'READ_ONLY');
+      return resolvedRoleMenuLevel(role, 'RAKES');
     }
 
     function canCreateRakeScheduleDoc(scheduleDate) {
@@ -157,7 +161,7 @@ service cloud.firestore {
         role == 'ADMIN' ||
         (
           !isPastDepotDate(scheduleDate) &&
-          rakesMenuLevel(role) in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']
+          rakesMenuLevel(role) == 'FULL_CONTROL'
         )
       );
     }
@@ -170,7 +174,7 @@ service cloud.firestore {
           !isPastDepotDate(scheduleDate) &&
           (
             role in ['SHIFT_INCHARGE', 'SSE'] ||
-            rakesMenuLevel(role) in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']
+            rakesMenuLevel(role) == 'FULL_CONTROL'
           )
         )
       );
@@ -316,7 +320,10 @@ service cloud.firestore {
 
     // Indian Railways depot date in IST (UTC+05:30) for back-date & upcoming leave checks
     function serverDateIso() {
-      return isoDateOf(istTimestamp());
+      let t = request.time + duration.value(330, 'm');
+      let m = t.month();
+      let d = t.day();
+      return string(t.year()) + '-' + (m < 10 ? '0' : '') + string(m) + '-' + (d < 10 ? '0' : '') + string(d);
     }
 
     function isPastDepotDate(dateStr) {
@@ -846,13 +853,12 @@ service cloud.firestore {
 
     function isValidRoadScheduleEntry(e, k) {
       return e is map &&
-             e.keys().size() <= 16 &&
              e.road == k &&
              e.rakeId is string && e.rakeId != '' &&
              e.rakeName is string && e.rakeName != '' &&
              e.coachCount is int && e.coachCount >= 1 && e.coachCount <= 24 &&
              e.granularity == (e.rakeCategory == 'EMU_CONV_9CAR' ? 'COACH_WISE' : 'BASIC_UNIT_WISE') &&
-             e.itemSchedules is map && e.itemLabels is map && e.remarks is string;
+             e.itemSchedules is map;
     }
 
     function isValidExtRoadEntry(e, k) {
@@ -883,6 +889,105 @@ service cloud.firestore {
              (!('createdAt' in inc) || inc.createdAt == null || (inc.createdAt is timestamp && inc.createdAt <= request.time)) &&
              inc.updatedAt is timestamp && inc.updatedAt <= request.time &&
              inc.diff(ext).affectedKeys().hasOnly(['userId', 'date', 'roads', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']);
+    }
+
+    function isEmptyOrNull(val) {
+      return val == null || val == '';
+    }
+
+    function isValidDraftTimestampOrEmpty(val) {
+      return val == null || val is string || val is int || val is timestamp;
+    }
+
+    function isValidDraftId(draftId) {
+      return draftId is string && draftId.size() >= 1 && draftId.size() <= 200;
+    }
+
+    function rakeDraftDateOf(data) {
+      return ('scheduleDate' in data && data.scheduleDate is string && data.scheduleDate != '')
+        ? data.scheduleDate
+        : (('date' in data && data.date is string && data.date != '')
+          ? data.date
+          : (('targetDate' in data && data.targetDate is string && data.targetDate != '')
+            ? data.targetDate
+            : (('dutyDate' in data && data.dutyDate is string) ? data.dutyDate : '')));
+    }
+
+    function isValidRakeDraftOptionalStrings(data) {
+      return (!('remarks' in data) || data.remarks == null || (data.remarks is string && data.remarks.size() <= 1000)) &&
+             (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 1000)) &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 1000)) &&
+             (!('submittedByName' in data) || data.submittedByName == null || (data.submittedByName is string && data.submittedByName.size() <= 100)) &&
+             (!('submittedByRole' in data) || data.submittedByRole == null || (data.submittedByRole is string && data.submittedByRole.size() <= 40)) &&
+             (!('reviewedByUid' in data) || isEmptyOrNull(data.reviewedByUid) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+             (!('reviewedByName' in data) || isEmptyOrNull(data.reviewedByName) || (data.reviewedByName is string && data.reviewedByName.size() <= 100)) &&
+             (!('reviewNotes' in data) || isEmptyOrNull(data.reviewNotes) || (data.reviewNotes is string && data.reviewNotes.size() <= 1000));
+    }
+
+    function hasClearedReviewFields(data) {
+      return (!('reviewedByUid' in data) || isEmptyOrNull(data.reviewedByUid)) &&
+             (!('reviewedByName' in data) || isEmptyOrNull(data.reviewedByName)) &&
+             (!('reviewNotes' in data) || isEmptyOrNull(data.reviewNotes));
+    }
+
+    function isValidRakeDraftFields(data, depotId) {
+      return (!('depotId' in data) || data.depotId == null || data.depotId == depotId) &&
+             (!('userId' in data) || data.userId == null || data.userId == depotId) &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             data.submittedByUid is string && data.submittedByUid.size() >= 1 && data.submittedByUid.size() <= 128 &&
+             (!('roads' in data) || ((data.roads is map || data.roads is list) && data.roads.size() <= 8)) &&
+             isValidRakeDraftOptionalStrings(data);
+    }
+
+    function canCreateRakeDraft() {
+      let inc = request.resource.data;
+      let role = callerRole();
+      let lvl = role == '' ? 'NONE' : resolvedRoleMenuLevel(role, 'RAKES');
+      let draftDate = rakeDraftDateOf(inc);
+      return (draftDate == '' || (isValidDateString(draftDate) && (role == 'ADMIN' || !isPastDepotDate(draftDate)))) &&
+             lvl in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL'];
+    }
+
+    function canApproveOrRejectRakeDraft() {
+      let inc = request.resource.data;
+      let ext = resource.data;
+      let role = callerRole();
+      let draftDate = rakeDraftDateOf(inc);
+      return inc.status in ['APPROVED', 'REJECTED'] &&
+             inc.submittedByUid == ext.submittedByUid &&
+             (!('depotId' in ext) || inc.get('depotId', ext.depotId) == ext.depotId) &&
+             (!('userId' in ext) || inc.get('userId', ext.userId) == ext.userId) &&
+             (!('scheduleDate' in ext) || inc.get('scheduleDate', ext.scheduleDate) == ext.scheduleDate) &&
+             (!('date' in ext) || inc.get('date', ext.date) == ext.date) &&
+             role != '' &&
+             (role == 'ADMIN' || ((draftDate == '' || !isPastDepotDate(draftDate)) && resolvedRoleMenuLevel(role, 'RAKES') == 'FULL_CONTROL'));
+    }
+
+    function canAuthorUpdateRakeDraft() {
+      let inc = request.resource.data;
+      let ext = resource.data;
+      let role = callerRole();
+      let draftDate = rakeDraftDateOf(inc);
+      return inc.status == 'PENDING' &&
+             ext.submittedByUid == request.auth.uid &&
+             inc.submittedByUid == request.auth.uid &&
+             ext.status in ['PENDING', 'REJECTED'] &&
+             hasClearedReviewFields(inc) &&
+             (!('depotId' in ext) || inc.get('depotId', ext.depotId) == ext.depotId) &&
+             (!('userId' in ext) || inc.get('userId', ext.userId) == ext.userId) &&
+             (!('scheduleDate' in ext) || inc.get('scheduleDate', ext.scheduleDate) == ext.scheduleDate) &&
+             (!('date' in ext) || inc.get('date', ext.date) == ext.date) &&
+             role != '' &&
+             (role == 'ADMIN' || ((draftDate == '' || !isPastDepotDate(draftDate)) && resolvedRoleMenuLevel(role, 'RAKES') in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL']));
+    }
+
+    function canDeleteRakeDraft() {
+      let role = callerRole();
+      let lvl = role == '' ? 'NONE' : resolvedRoleMenuLevel(role, 'RAKES');
+      return lvl == 'FULL_CONTROL' ||
+             (lvl in ['EDIT_WITH_APPROVAL', 'FULL_CONTROL'] &&
+              existing().submittedByUid == request.auth.uid &&
+              existing().status == 'PENDING');
     }
 
     function isShiftHandoverAndShuntingEnabled() {
@@ -1388,7 +1493,7 @@ service cloud.firestore {
       }
 
       match /rakeSchedules/{scheduleDate} {
-        // Viewable by all signed-in depot staff in Rakes > Today's Schedule; current & future editable by authorized roles, past dates strictly ADMIN-only
+        // Viewable by all signed-in depot staff in Rakes > Today's Schedule; current & future directly editable by FULL_CONTROL roles, past dates strictly ADMIN-only
         allow list: if isSignedIn() && isSharedDepot(depotId);
         allow get: if isSignedIn() && isSharedDepot(depotId) && isValidDateString(scheduleDate);
         allow delete: if isSharedDepot(depotId) &&
@@ -1405,6 +1510,32 @@ service cloud.firestore {
                          isValidDateString(scheduleDate) &&
                          canUpdateRakeScheduleDoc(scheduleDate) &&
                          isValidRakeScheduleUpdate(incoming(), existing(), depotId, scheduleDate);
+      }
+
+      match /rakeDrafts/{draftId} {
+        // Viewable by signed-in depot staff; submittable by RAKES Edit-with-Approval/Full-Control roles; approvable/returnable by Full-Control roles
+        allow list: if isSignedIn() && isSharedDepot(depotId);
+        allow get: if isSignedIn() && isSharedDepot(depotId) && isValidDraftId(draftId);
+        allow create: if isSignedIn() &&
+                         isSharedDepot(depotId) &&
+                         isValidDraftId(draftId) &&
+                         incoming().submittedByUid == request.auth.uid &&
+                         incoming().status == 'PENDING' &&
+                         hasClearedReviewFields(incoming()) &&
+                         (!('createdAt' in incoming()) || isValidDraftTimestampOrEmpty(incoming().createdAt)) &&
+                         (!('updatedAt' in incoming()) || isValidDraftTimestampOrEmpty(incoming().updatedAt)) &&
+                         isValidRakeDraftFields(incoming(), depotId) &&
+                         canCreateRakeDraft();
+        allow update: if isSignedIn() &&
+                         isSharedDepot(depotId) &&
+                         isValidDraftId(draftId) &&
+                         (!('updatedAt' in incoming()) || isValidDraftTimestampOrEmpty(incoming().updatedAt)) &&
+                         isValidRakeDraftFields(incoming(), depotId) &&
+                         (incoming().status == 'PENDING' ? canAuthorUpdateRakeDraft() : canApproveOrRejectRakeDraft());
+        allow delete: if isSignedIn() &&
+                         isSharedDepot(depotId) &&
+                         isValidDraftId(draftId) &&
+                         canDeleteRakeDraft();
       }
 
       match /shiftHandovers/{handoverId} {

@@ -24,11 +24,14 @@ import com.example.model.LeaveStatus
 import com.example.model.LeaveType
 import com.example.model.MaintenanceRoad
 import com.example.model.OnlineDefectRecord
+import com.example.model.RakeCategory
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
+import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.RoadScheduleEntry
 import com.example.model.RoleAccessPolicy
+import com.example.model.ScheduleGranularity
 import com.example.model.ShiftHandoverRecord
 import com.example.model.ShiftNotePriority
 import com.example.model.ShiftSlotAssignment
@@ -107,6 +110,7 @@ class LocalRosterRepository(
   private val _rakes = MutableStateFlow<List<RakeFormation>>(DefaultRakeFormations.all)
   private val _rakePositions = MutableStateFlow<List<RakePositionRecord>>(emptyList())
   private val _rakeSchedules = MutableStateFlow<List<DailyRakeScheduleRecord>>(emptyList())
+  private val _rakeDrafts = MutableStateFlow<List<RakeScheduleApprovalRequest>>(emptyList())
   private val _onlineDefects = MutableStateFlow<List<OnlineDefectRecord>>(emptyList())
   private val _shiftHandovers = MutableStateFlow<List<ShiftHandoverRecord>>(emptyList())
   private val _shuntingInstructions = MutableStateFlow<List<ShuntingInstructionRecord>>(emptyList())
@@ -514,6 +518,121 @@ class LocalRosterRepository(
       .sortedByDescending { it.date }
     persistToDisk()
     cleanDate
+  }
+
+  override fun observeRakeDrafts(depotId: String): Flow<List<RakeScheduleApprovalRequest>> =
+    _rakeDrafts.asStateFlow()
+
+  override suspend fun submitRakeDraft(draft: RakeScheduleApprovalRequest): String = mutex.withLock {
+    val now = Timestamp.now()
+    val id = draft.id.takeIf { it.isNotBlank() }
+      ?: "rake_draft_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+    val cleanDate = draft.scheduleDate.trim().take(10)
+    val cleanRoads = linkedMapOf<String, RoadScheduleEntry>()
+    MaintenanceRoad.entries.forEach { road ->
+      val entry = draft.roads[road.name] ?: return@forEach
+      if (entry.rakeId.isNotBlank() && entry.rakeName.isNotBlank()) {
+        cleanRoads[road.name] = entry.copy(
+          road = road.name,
+          rakeId = entry.rakeId.trim().take(128),
+          rakeName = entry.rakeName.trim().take(80),
+          remarks = entry.remarks.trim().take(200),
+          startEnd = entry.startEnd.trim().take(20),
+          finishEnd = entry.finishEnd.trim().take(20)
+        )
+      }
+    }
+    val existing = _rakeDrafts.value.firstOrNull { it.id == id }
+    val normalized = draft.copy(
+      id = id,
+      depotId = LOCAL_USER_ID,
+      scheduleDate = cleanDate,
+      status = DutyDraftStatus.PENDING.name,
+      roads = cleanRoads,
+      remarks = draft.remarks.trim().take(300),
+      reviewedByUid = "",
+      reviewedByName = "",
+      reviewNotes = "",
+      createdAt = existing?.createdAt ?: draft.createdAt ?: now,
+      updatedAt = now
+    )
+    _rakeDrafts.value = (listOf(normalized) + _rakeDrafts.value.filterNot { it.id == id })
+      .sortedWith(compareBy({ it.statusEnum != DutyDraftStatus.PENDING }, { it.scheduleDate }))
+    persistToDisk()
+    id
+  }
+
+  override suspend fun approveRakeDraft(
+    draft: RakeScheduleApprovalRequest,
+    reviewerUid: String,
+    reviewerName: String,
+    existingScheduleDocPresent: Boolean
+  ) {
+    mutex.withLock {
+      val now = Timestamp.now()
+      val cleanDate = draft.scheduleDate.trim().take(10)
+      val existingSchedule = _rakeSchedules.value.firstOrNull { it.id == cleanDate || it.date == cleanDate }
+      val cleanRoads = linkedMapOf<String, RoadScheduleEntry>()
+      MaintenanceRoad.entries.forEach { road ->
+        val entry = draft.roads[road.name] ?: return@forEach
+        if (entry.rakeId.isNotBlank() && entry.rakeName.isNotBlank()) {
+          cleanRoads[road.name] = entry.copy(road = road.name)
+        }
+      }
+      val savedSchedule = DailyRakeScheduleRecord(
+        id = cleanDate,
+        userId = LOCAL_USER_ID,
+        date = cleanDate,
+        roads = cleanRoads,
+        remarks = draft.remarks.trim().take(300),
+        updatedByUid = reviewerUid.trim().take(128).ifBlank { DepotRoleManager.ADMIN_ACCOUNT_ID },
+        updatedByName = reviewerName.trim().take(100).ifBlank { "Supervisor" },
+        createdAt = existingSchedule?.createdAt ?: now,
+        updatedAt = now
+      )
+      _rakeSchedules.value = (_rakeSchedules.value.filterNot { it.id == cleanDate || it.date == cleanDate } + savedSchedule)
+        .sortedByDescending { it.date }
+
+      _rakeDrafts.value = _rakeDrafts.value.map { existing ->
+        if (existing.id == draft.id) {
+          existing.copy(
+            status = DutyDraftStatus.APPROVED.name,
+            reviewedByUid = reviewerUid,
+            reviewedByName = reviewerName.trim().ifBlank { "Supervisor" },
+            reviewNotes = "Approved and published to Today's Schedule.",
+            updatedAt = now
+          )
+        } else {
+          existing
+        }
+      }
+      persistToDisk()
+    }
+  }
+
+  override suspend fun rejectRakeDraft(
+    draftId: String,
+    reviewerUid: String,
+    reviewerName: String,
+    notes: String
+  ) {
+    mutex.withLock {
+      val now = Timestamp.now()
+      _rakeDrafts.value = _rakeDrafts.value.map { existing ->
+        if (existing.id == draftId) {
+          existing.copy(
+            status = DutyDraftStatus.REJECTED.name,
+            reviewedByUid = reviewerUid,
+            reviewedByName = reviewerName.trim().ifBlank { "Supervisor" },
+            reviewNotes = notes.trim().take(300),
+            updatedAt = now
+          )
+        } else {
+          existing
+        }
+      }
+      persistToDisk()
+    }
   }
 
   override fun observeOnlineDefects(depotId: String): Flow<List<OnlineDefectRecord>> =
@@ -1483,7 +1602,9 @@ class LocalRosterRepository(
     dutyLocks: List<DutyDateLock>? = null,
     leaveAccounts: List<StaffLeaveAccount>? = null,
     dutyPermissions: List<DutyPermissionRecord>? = null,
-    rakes: List<RakeFormation>? = null
+    rakes: List<RakeFormation>? = null,
+    rakeSchedules: List<DailyRakeScheduleRecord>? = null,
+    rakeDrafts: List<RakeScheduleApprovalRequest>? = null
   ) {
     mutex.withLock {
       var changed = false
@@ -1533,6 +1654,17 @@ class LocalRosterRepository(
           _rakes.value = sorted
           changed = true
         }
+      }
+      if (rakeSchedules != null) {
+        val sorted = rakeSchedules.sortedByDescending { it.date }
+        if (_rakeSchedules.value != sorted) {
+          _rakeSchedules.value = sorted
+          changed = true
+        }
+      }
+      if (rakeDrafts != null && _rakeDrafts.value != rakeDrafts) {
+        _rakeDrafts.value = rakeDrafts
+        changed = true
       }
       if (changed) {
         persistToDisk()
@@ -2065,60 +2197,12 @@ class LocalRosterRepository(
           val o = schedArr.getJSONObject(idx)
           val date = o.optString("date", "")
           if (date.isBlank()) return@runCatching null
-          val roadsMap = linkedMapOf<String, RoadScheduleEntry>()
-          val roadsObj = o.optJSONObject("roads")
-          if (roadsObj != null) {
-            MaintenanceRoad.entries.forEach { road ->
-              val rObj = roadsObj.optJSONObject(road.name) ?: return@forEach
-              val rakeId = rObj.optString("rakeId", "")
-              val rakeName = rObj.optString("rakeName", "")
-              if (rakeId.isBlank() || rakeName.isBlank()) return@forEach
-              val itemSchedules = linkedMapOf<String, String>()
-              val sObj = rObj.optJSONObject("itemSchedules")
-              if (sObj != null) {
-                val keys = sObj.keys()
-                while (keys.hasNext()) {
-                  val k = keys.next()
-                  val v = sObj.optString(k, "")
-                  if (k.isNotBlank() && v.isNotBlank()) itemSchedules[k] = v
-                }
-              }
-              val itemLabels = linkedMapOf<String, String>()
-              val lObj = rObj.optJSONObject("itemLabels")
-              if (lObj != null) {
-                val keys = lObj.keys()
-                while (keys.hasNext()) {
-                  val k = keys.next()
-                  val v = lObj.optString(k, "")
-                  if (k.isNotBlank() && v.isNotBlank()) itemLabels[k] = v
-                }
-              }
-              roadsMap[road.name] = RoadScheduleEntry(
-                road = road.name,
-                rakeId = rakeId,
-                rakeName = rakeName,
-                rakeCategory = rObj.optString("rakeCategory", ""),
-                coachCount = rObj.optLong("coachCount", 0L),
-                granularity = rObj.optString("granularity", ""),
-                itemSchedules = itemSchedules,
-                itemLabels = itemLabels,
-                remarks = rObj.optString("remarks", ""),
-                startEnd = rObj.optString("startEnd", ""),
-                finishEnd = rObj.optString("finishEnd", ""),
-                extensionOf = if (road.isExtension) {
-                  MaintenanceRoad.normalizeExtensionTarget(rObj.optString("extensionOf", "")).name
-                } else {
-                  ""
-                }
-              )
-            }
-          }
           val updatedSec = o.optLong("updatedSec", 0L)
           DailyRakeScheduleRecord(
             id = date,
             userId = LOCAL_USER_ID,
             date = date,
-            roads = roadsMap,
+            roads = parseRoadsFromJson(o.optJSONObject("roads")),
             remarks = o.optString("remarks", ""),
             updatedByUid = o.optString("updatedByUid", ""),
             updatedByName = o.optString("updatedByName", ""),
@@ -2127,6 +2211,35 @@ class LocalRosterRepository(
         }.getOrNull()
       }.sortedByDescending { it.date }
     }.onFailure { Log.w(TAG, "Failed loading rakeSchedules section", it) }
+
+    runCatching {
+      val rakeDraftArr = root.optJSONArray("rakeDrafts") ?: JSONArray()
+      _rakeDrafts.value = (0 until rakeDraftArr.length()).mapNotNull { idx ->
+        runCatching {
+          val o = rakeDraftArr.getJSONObject(idx)
+          val id = o.optString("id", "")
+          val scheduleDate = o.optString("scheduleDate", "")
+          if (id.isBlank() || scheduleDate.isBlank()) return@runCatching null
+          val createdSec = o.optLong("createdSec", 0L)
+          val updatedSec = o.optLong("updatedSec", 0L)
+          RakeScheduleApprovalRequest(
+            id = id,
+            depotId = LOCAL_USER_ID,
+            scheduleDate = scheduleDate,
+            status = o.optString("status", DutyDraftStatus.PENDING.name),
+            roads = parseRoadsFromJson(o.optJSONObject("roads")),
+            remarks = o.optString("remarks", ""),
+            submittedByUid = o.optString("submittedByUid", ""),
+            submittedByName = o.optString("submittedByName", ""),
+            reviewedByUid = o.optString("reviewedByUid", ""),
+            reviewedByName = o.optString("reviewedByName", ""),
+            reviewNotes = o.optString("reviewNotes", ""),
+            createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
+            updatedAt = if (updatedSec > 0L) Timestamp(updatedSec, 0) else null
+          )
+        }.getOrNull()
+      }.sortedWith(compareBy({ it.statusEnum != DutyDraftStatus.PENDING }, { it.scheduleDate }))
+    }.onFailure { Log.w(TAG, "Failed loading rakeDrafts section", it) }
 
     runCatching {
       val defectsArr = root.optJSONArray("onlineDefects") ?: JSONArray()
@@ -2268,6 +2381,94 @@ class LocalRosterRepository(
       val value = array.optString(i, "")
       if (value.isNotBlank()) target.add(value)
     }
+  }
+
+  private fun parseRoadsFromJson(roadsObj: JSONObject?): Map<String, RoadScheduleEntry> {
+    if (roadsObj == null) return emptyMap()
+    val result = linkedMapOf<String, RoadScheduleEntry>()
+    val roadKeys = roadsObj.keys()
+    while (roadKeys.hasNext()) {
+      val roadKey = roadKeys.next()
+      val roadObj = roadsObj.optJSONObject(roadKey) ?: continue
+      val resolvedRoad = MaintenanceRoad.fromKey(roadKey)
+        ?: MaintenanceRoad.fromKey(roadObj.optString("road", ""))
+        ?: continue
+      val rakeId = roadObj.optString("rakeId", "").trim()
+      val rakeName = roadObj.optString("rakeName", "").trim()
+      if (rakeId.isBlank() || rakeName.isBlank()) continue
+      val schedMap = linkedMapOf<String, String>()
+      val schedObj = roadObj.optJSONObject("itemSchedules")
+      if (schedObj != null) {
+        val keys = schedObj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          val v = schedObj.optString(k, "")
+          if (k.isNotBlank() && v.isNotBlank()) schedMap[k] = v
+        }
+      }
+      val lblMap = linkedMapOf<String, String>()
+      val lblObj = roadObj.optJSONObject("itemLabels")
+      if (lblObj != null) {
+        val keys = lblObj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          val v = lblObj.optString(k, "")
+          if (k.isNotBlank() && v.isNotBlank()) lblMap[k] = v
+        }
+      }
+      val extRaw = roadObj.optString("extensionOf", "").ifBlank {
+        roadObj.optString("parentRoad", "").ifBlank {
+          MaintenanceRoad.inferExtensionTargetFromKey(roadKey)?.name.orEmpty()
+        }
+      }
+      result[resolvedRoad.name] = RoadScheduleEntry(
+        road = resolvedRoad.name,
+        rakeId = rakeId,
+        rakeName = rakeName,
+        rakeCategory = roadObj.optString("rakeCategory", RakeCategory.EMU_3PHASE_12CAR.name),
+        coachCount = roadObj.optLong("coachCount", 0L),
+        granularity = roadObj.optString("granularity", ScheduleGranularity.BASIC_UNIT_WISE.name),
+        itemSchedules = schedMap,
+        itemLabels = lblMap,
+        remarks = roadObj.optString("remarks", ""),
+        startEnd = roadObj.optString("startEnd", ""),
+        finishEnd = roadObj.optString("finishEnd", ""),
+        extensionOf = if (resolvedRoad.isExtension) MaintenanceRoad.normalizeExtensionTarget(extRaw).name else ""
+      )
+    }
+    return result
+  }
+
+  private fun roadsToJsonObject(roads: Map<String, RoadScheduleEntry>): JSONObject {
+    val roadsObj = JSONObject()
+    MaintenanceRoad.entries.forEach { road ->
+      val entry = roads[road.name] ?: return@forEach
+      if (entry.rakeId.isBlank() || entry.rakeName.isBlank()) return@forEach
+      val schedObj = JSONObject()
+      entry.itemSchedules.forEach { (k, v) -> schedObj.put(k, v) }
+      val lblObj = JSONObject()
+      entry.itemLabels.forEach { (k, v) -> lblObj.put(k, v) }
+      roadsObj.put(
+        road.name,
+        JSONObject().apply {
+          put("road", road.name)
+          put("rakeId", entry.rakeId)
+          put("rakeName", entry.rakeName)
+          put("rakeCategory", entry.rakeCategory)
+          put("coachCount", entry.coachCount)
+          put("granularity", entry.granularity)
+          put("itemSchedules", schedObj)
+          put("itemLabels", lblObj)
+          put("remarks", entry.remarks)
+          put("startEnd", entry.startEnd)
+          put("finishEnd", entry.finishEnd)
+          if (road.isExtension) {
+            put("extensionOf", entry.extensionOfRoad.name)
+          }
+        }
+      )
+    }
+    return roadsObj
   }
 
   private fun ensureDefaultAdminCredentialSeeded() {
@@ -2662,37 +2863,11 @@ class LocalRosterRepository(
 
       val rakeSchedArr = JSONArray()
       _rakeSchedules.value.forEach { rec ->
-        val roadsObj = JSONObject()
-        rec.roads.forEach { (roadKey, entry) ->
-          val schedObj = JSONObject()
-          entry.itemSchedules.forEach { (k, v) -> schedObj.put(k, v) }
-          val lblObj = JSONObject()
-          entry.itemLabels.forEach { (k, v) -> lblObj.put(k, v) }
-          roadsObj.put(
-            roadKey,
-            JSONObject().apply {
-              put("road", roadKey)
-              put("rakeId", entry.rakeId)
-              put("rakeName", entry.rakeName)
-              put("rakeCategory", entry.rakeCategory)
-              put("coachCount", entry.coachCount)
-              put("granularity", entry.granularity)
-              put("itemSchedules", schedObj)
-              put("itemLabels", lblObj)
-              put("remarks", entry.remarks)
-              put("startEnd", entry.startEnd)
-              put("finishEnd", entry.finishEnd)
-              if (entry.extensionOf.isNotBlank()) {
-                put("extensionOf", entry.extensionOf)
-              }
-            }
-          )
-        }
         rakeSchedArr.put(
           JSONObject().apply {
             put("id", rec.id.ifBlank { rec.date })
             put("date", rec.date)
-            put("roads", roadsObj)
+            put("roads", roadsToJsonObject(rec.roads))
             put("remarks", rec.remarks)
             put("updatedByUid", rec.updatedByUid)
             put("updatedByName", rec.updatedByName)
@@ -2701,6 +2876,27 @@ class LocalRosterRepository(
         )
       }
       root.put("rakeSchedules", rakeSchedArr)
+
+      val rakeDraftArr = JSONArray()
+      _rakeDrafts.value.forEach { d ->
+        rakeDraftArr.put(
+          JSONObject().apply {
+            put("id", d.id)
+            put("scheduleDate", d.scheduleDate)
+            put("status", d.status)
+            put("roads", roadsToJsonObject(d.roads))
+            put("remarks", d.remarks)
+            put("submittedByUid", d.submittedByUid)
+            put("submittedByName", d.submittedByName)
+            put("reviewedByUid", d.reviewedByUid)
+            put("reviewedByName", d.reviewedByName)
+            put("reviewNotes", d.reviewNotes)
+            put("createdSec", d.createdAt?.seconds ?: 0L)
+            put("updatedSec", d.updatedAt?.seconds ?: 0L)
+          }
+        )
+      }
+      root.put("rakeDrafts", rakeDraftArr)
 
       val defectsArr = JSONArray()
       _onlineDefects.value.forEach { d ->

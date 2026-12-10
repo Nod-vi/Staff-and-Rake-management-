@@ -108,7 +108,10 @@ fun TomorrowsDutiesScreen(
   var baseTodayEpoch by rememberSaveable { mutableStateOf(LocalDate.now().toEpochDay()) }
   val baseToday = remember(baseTodayEpoch) { LocalDate.ofEpochDay(baseTodayEpoch) }
   var isExporting by remember { mutableStateOf(false) }
-  val canShowShareOptions = roleAccess.canExportDuties || (userRole == UserRole.TECHNICIAN && allowTechnicianShare)
+  val canShowShareOptions =
+    userRole == UserRole.STOREMATE ||
+      roleAccess.canExportDuties ||
+      (userRole == UserRole.TECHNICIAN && allowTechnicianShare)
 
   val isShiftInchargeOrAbove = roleAccess.canApproveDuties ||
     userRole == UserRole.ADMIN ||

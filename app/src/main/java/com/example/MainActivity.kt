@@ -636,10 +636,12 @@ private fun PpioRosterShell(
   val rakes by rosterViewModel.rakesState.collectAsStateWithLifecycle()
   val rakePositions by rosterViewModel.rakePositionsState.collectAsStateWithLifecycle()
   val rakeSchedules by rosterViewModel.rakeSchedulesState.collectAsStateWithLifecycle()
+  val rakeDrafts by rosterViewModel.rakeDraftsState.collectAsStateWithLifecycle()
   val onlineDefects by rosterViewModel.onlineDefectsState.collectAsStateWithLifecycle()
   val shiftHandovers by rosterViewModel.shiftHandoversState.collectAsStateWithLifecycle()
   val shuntingInstructions by rosterViewModel.shuntingInstructionsState.collectAsStateWithLifecycle()
   val stagedDraftsByDate by rosterViewModel.stagedDraftsByDate.collectAsStateWithLifecycle()
+  val stagedRakeSchedulesByDate by rosterViewModel.stagedRakeSchedulesByDate.collectAsStateWithLifecycle()
   val recentlySavedShiftDates by rosterViewModel.recentlySavedShiftDates.collectAsStateWithLifecycle()
   val isBusy by rosterViewModel.isBusy.collectAsStateWithLifecycle()
   val cacheSyncState by rosterViewModel.cacheSyncState.collectAsStateWithLifecycle()
@@ -1280,14 +1282,22 @@ private fun PpioRosterShell(
                   DepotTab.RAKES -> RakeManagerScreen(
                     rakes = rakes,
                     rakeSchedules = rakeSchedules,
+                    rakeDrafts = rakeDrafts,
+                    stagedRakeSchedulesByDate = stagedRakeSchedulesByDate,
                     openScheduleSignal = openRakeScheduleSignal,
                     userRole = activeRole,
                     roleAccess = resolvedRoleAccess,
+                    currentActorUid = displayedActorUid,
                     isBusy = isBusy,
                     onSaveRake = rosterViewModel::saveRakeFormation,
                     onReverseRake = rosterViewModel::reverseRakeFormation,
                     onDeleteRake = rosterViewModel::deleteRakeFormation,
                     onSaveRakeSchedule = rosterViewModel::saveDailyRakeSchedule,
+                    onSubmitRakeDraft = rosterViewModel::submitRakeDraftForApproval,
+                    onStageRakeSchedule = rosterViewModel::stageRakeScheduleEdit,
+                    onDiscardStagedRakeSchedule = rosterViewModel::discardStagedRakeSchedule,
+                    onApproveRakeDraft = rosterViewModel::approveRakeDraft,
+                    onRejectRakeDraft = rosterViewModel::rejectRakeDraft,
                     onReassignRakeScheduleRoads = rosterViewModel::reassignDailyRakeScheduleRoads,
                     onNotifyMessage = rosterViewModel::postStatusMessage
                   )
@@ -1340,6 +1350,8 @@ private fun PpioRosterShell(
                     leaves = leaves,
                     overrides = overrides,
                     dutyDrafts = dutyDrafts,
+                    rakeDrafts = rakeDrafts,
+                    stagedRakeSchedulesByDate = stagedRakeSchedulesByDate,
                     dutyLocks = dutyLocks,
                     leaveAccounts = leaveAccounts,
                     dutyPermissions = dutyPermissions,

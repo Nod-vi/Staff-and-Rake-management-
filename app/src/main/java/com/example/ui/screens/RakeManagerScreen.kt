@@ -106,20 +106,31 @@ private enum class RakeManagerSubTab {
 fun RakeManagerScreen(
   rakes: List<RakeFormation>,
   rakeSchedules: List<DailyRakeScheduleRecord> = emptyList(),
+  rakeDrafts: List<com.example.model.RakeScheduleApprovalRequest> = emptyList(),
+  stagedRakeSchedulesByDate: Map<String, com.example.data.StagedRakeScheduleDraft> = emptyMap(),
   openScheduleSignal: Int = 0,
   userRole: UserRole,
   roleAccess: com.example.model.ResolvedRoleAccess = com.example.model.RoleAccessPolicy.resolve(userRole, emptyMap()),
+  currentActorUid: String = "",
   isBusy: Boolean,
   onSaveRake: (RakeFormation, Boolean) -> Unit,
   onReverseRake: (RakeFormation) -> Unit,
   onDeleteRake: (RakeFormation) -> Unit,
+  onStageRakeSchedule: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit = { _, _, _ -> },
+  onDiscardStagedRakeSchedule: (LocalDate) -> Unit = {},
   onSaveRakeSchedule: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit = { _, _, _ -> },
+  onSubmitRakeDraft: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit = { _, _, _ -> },
+  onApproveRakeDraft: (com.example.model.RakeScheduleApprovalRequest) -> Unit = {},
+  onRejectRakeDraft: (com.example.model.RakeScheduleApprovalRequest, String) -> Unit = { _, _ -> },
   onReassignRakeScheduleRoads: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String?) -> Unit = { _, _, _ -> },
   onNotifyMessage: (String) -> Unit
 ) {
   val canEdit = roleAccess.canEditRakes
   val canDelete = roleAccess.canDeleteRakes
   val canChangeScheduleRoads = RakeScheduleEngine.canChangeScheduleRoads(userRole)
+  val pendingRakeDraftsCount = remember(rakeDrafts) {
+    rakeDrafts.count { it.statusEnum == com.example.model.DutyDraftStatus.PENDING }
+  }
   val clipboardManager = LocalClipboardManager.current
 
   var activeSubTabName by rememberSaveable { mutableStateOf(RakeManagerSubTab.FORMATIONS.name) }
@@ -131,9 +142,22 @@ fun RakeManagerScreen(
   val activeSubTab = remember(activeSubTabName) {
     RakeManagerSubTab.entries.firstOrNull { it.name == activeSubTabName } ?: RakeManagerSubTab.FORMATIONS
   }
-  val todayScheduleRoadsCount = remember(rakeSchedules) {
+  val todayScheduleRoadsCount = remember(rakeSchedules, rakeDrafts, stagedRakeSchedulesByDate, roleAccess, currentActorUid) {
     val todayId = RakeScheduleEngine.documentId(LocalDate.now())
-    rakeSchedules.firstOrNull { it.id == todayId || it.date == todayId }?.assignedRoadCount ?: 0
+    val publishedCount = rakeSchedules.firstOrNull { it.id == todayId || it.date == todayId }?.assignedRoadCount ?: 0
+    if (publishedCount > 0) {
+      publishedCount
+    } else if (roleAccess.canDraftRakeSchedules) {
+      val stagedCount = stagedRakeSchedulesByDate[todayId]?.assignedRoadCount ?: 0
+      val pendingCount = rakeDrafts.firstOrNull {
+        RakeScheduleEngine.normalizeIsoDate(it.scheduleDate) == todayId &&
+          it.statusEnum == com.example.model.DutyDraftStatus.PENDING &&
+          (currentActorUid.isBlank() || it.submittedByUid == currentActorUid)
+      }?.assignedRoadCount ?: 0
+      maxOf(stagedCount, pendingCount)
+    } else {
+      0
+    }
   }
 
   var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -241,12 +265,18 @@ fun RakeManagerScreen(
               modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
+            val baseScheduleLabel = if (todayScheduleRoadsCount > 0) {
+              "${stringResource(R.string.rake_subtab_schedule)} ($todayScheduleRoadsCount/3)"
+            } else {
+              stringResource(R.string.rake_subtab_schedule)
+            }
+            val scheduleTabLabel = if (roleAccess.canApproveRakeDrafts && pendingRakeDraftsCount > 0) {
+              "$baseScheduleLabel · $pendingRakeDraftsCount"
+            } else {
+              baseScheduleLabel
+            }
             Text(
-              text = if (todayScheduleRoadsCount > 0) {
-                "${stringResource(R.string.rake_subtab_schedule)} ($todayScheduleRoadsCount/3)"
-              } else {
-                stringResource(R.string.rake_subtab_schedule)
-              },
+              text = scheduleTabLabel,
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.Bold,
               color = if (scheduleSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -261,11 +291,22 @@ fun RakeManagerScreen(
       RakeScheduleTabContent(
         rakes = rakes,
         rakeSchedules = rakeSchedules,
+        rakeDrafts = rakeDrafts,
+        stagedRakeSchedulesByDate = stagedRakeSchedulesByDate,
         canEdit = canEdit,
+        canDirectEditSchedule = roleAccess.canDirectEditRakeSchedules,
+        canDraftSchedule = roleAccess.canDraftRakeSchedules,
+        canApproveRakeDrafts = roleAccess.canApproveRakeDrafts,
         canChangeRoadNumbers = canChangeScheduleRoads,
         isAdmin = userRole == UserRole.ADMIN,
+        currentActorUid = currentActorUid,
         isBusy = isBusy,
+        onStageRakeSchedule = onStageRakeSchedule,
+        onDiscardStagedRakeSchedule = onDiscardStagedRakeSchedule,
         onSaveSchedule = onSaveRakeSchedule,
+        onSubmitRakeDraft = onSubmitRakeDraft,
+        onApproveRakeDraft = onApproveRakeDraft,
+        onRejectRakeDraft = onRejectRakeDraft,
         onReassignScheduleRoads = onReassignRakeScheduleRoads,
         onNotifyMessage = onNotifyMessage,
         modifier = Modifier.weight(1f)
@@ -358,6 +399,13 @@ fun RakeManagerScreen(
               if (!canEdit) {
                 GlassPillBadge(
                   text = stringResource(R.string.rake_read_only_badge).uppercase(),
+                  tintColor = SafetyAmberContainer.copy(alpha = 0.85f),
+                  textColor = SafetyAmberOnContainer,
+                  borderColor = SafetyAmber
+                )
+              } else if (roleAccess.canDraftRakeSchedules && !roleAccess.canDirectEditRakeSchedules) {
+                GlassPillBadge(
+                  text = stringResource(R.string.rake_schedule_draft_mode_badge).uppercase(),
                   tintColor = SafetyAmberContainer.copy(alpha = 0.85f),
                   textColor = SafetyAmberOnContainer,
                   borderColor = SafetyAmber

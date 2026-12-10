@@ -537,15 +537,18 @@ fun ActivePermissionsSummaryCard(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PendingApprovalsBannerCard(
   pendingLeavesCount: Int,
   pendingDraftsCount: Int,
   pendingLapUpdatesCount: Int,
+  pendingRakeDraftsCount: Int = 0,
   onOpenLeaveTab: () -> Unit,
-  onOpenShiftsTab: () -> Unit
+  onOpenShiftsTab: () -> Unit,
+  onOpenRakeSchedule: (() -> Unit)? = null
 ) {
-  val total = pendingLeavesCount + pendingDraftsCount + pendingLapUpdatesCount
+  val total = pendingLeavesCount + pendingDraftsCount + pendingLapUpdatesCount + pendingRakeDraftsCount
   if (total == 0) return
 
   GlassTile(
@@ -573,16 +576,16 @@ fun PendingApprovalsBannerCard(
           color = SafetyAmberOnContainer
         )
       }
-      Row(
+      FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         if (pendingLeavesCount > 0 || pendingLapUpdatesCount > 0) {
           OutlinedButton(
             onClick = onOpenLeaveTab,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             modifier = Modifier
-              .weight(1f)
               .heightIn(min = 48.dp)
               .testTag("pending_approvals_open_leaves")
           ) {
@@ -598,14 +601,28 @@ fun PendingApprovalsBannerCard(
         if (pendingDraftsCount > 0) {
           OutlinedButton(
             onClick = onOpenShiftsTab,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             modifier = Modifier
-              .weight(1f)
               .heightIn(min = 48.dp)
               .testTag("pending_approvals_open_drafts")
           ) {
             Text(
               text = "Duty Drafts ($pendingDraftsCount)",
+              maxLines = 2,
+              textAlign = TextAlign.Center
+            )
+          }
+        }
+        if (pendingRakeDraftsCount > 0 && onOpenRakeSchedule != null) {
+          OutlinedButton(
+            onClick = onOpenRakeSchedule,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("pending_approvals_open_rake_drafts")
+          ) {
+            Text(
+              text = "Rake Drafts ($pendingRakeDraftsCount)",
               maxLines = 2,
               textAlign = TextAlign.Center
             )

@@ -71,6 +71,7 @@ import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
+import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.ShiftHandoverRecord
 import com.example.model.ShiftNotePriority
 import com.example.model.ShiftSlotAssignment
@@ -123,6 +124,8 @@ fun DashboardScreen(
   leaves: List<LeaveRecord>,
   overrides: List<EmergencyOverrideLog>,
   dutyDrafts: List<DutyApprovalRequest> = emptyList(),
+  rakeDrafts: List<RakeScheduleApprovalRequest> = emptyList(),
+  stagedRakeSchedulesByDate: Map<String, com.example.data.StagedRakeScheduleDraft> = emptyMap(),
   dutyLocks: List<DutyDateLock> = emptyList(),
   leaveAccounts: List<StaffLeaveAccount> = emptyList(),
   dutyPermissions: List<DutyPermissionRecord> = emptyList(),
@@ -207,8 +210,10 @@ fun DashboardScreen(
         depotSettings = depotSettings,
         rakes = rakes,
         rakeSchedules = rakeSchedules,
+        rakeDrafts = rakeDrafts,
         onlineDefects = onlineDefects,
-        canEditRakeSchedule = roleAccess.canEditRakes,
+        canEditRakeSchedule = roleAccess.canDirectEditRakeSchedules,
+        canApproveRakeDrafts = roleAccess.canApproveRakeDrafts,
         canArchiveDefectsToJobCard = OnlineDefectEngine.canArchiveToJobCard(roleAccess),
         isBusy = isBusy,
         onSelectShiftIncharge = onSelectShiftIncharge,
@@ -372,10 +377,12 @@ fun DashboardScreen(
 
   val pendingLeavesCount = remember(leaves) { leaves.count { it.statusEnum == LeaveStatus.PENDING } }
   val pendingDraftsCount = remember(dutyDrafts) { dutyDrafts.count { it.statusEnum == DutyDraftStatus.PENDING } }
+  val pendingRakeDraftsCount = remember(rakeDrafts) { rakeDrafts.count { it.statusEnum == DutyDraftStatus.PENDING } }
   val pendingLapUpdatesCount = remember(leaveAccounts) {
     leaveAccounts.count { it.pendingLapStatusEnum == LapUpdateStatus.PENDING }
   }
-  val pendingApprovalsTotal = pendingLeavesCount + pendingDraftsCount + pendingLapUpdatesCount
+  val pendingApprovalsTotal = pendingLeavesCount + pendingDraftsCount + pendingLapUpdatesCount +
+    (if (roleAccess.canApproveRakeDrafts) pendingRakeDraftsCount else 0)
 
   val weekStart = remember(selectedDate) {
     selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -561,14 +568,16 @@ fun DashboardScreen(
               }
             }
 
-            if (isSupervisorOrAdmin) {
+            if (isSupervisorOrAdmin || (roleAccess.canApproveRakeDrafts && pendingRakeDraftsCount > 0)) {
               item(key = "dash_pending_approvals", contentType = "pending_approvals") {
                 PendingApprovalsBannerCard(
-                  pendingLeavesCount = pendingLeavesCount,
-                  pendingDraftsCount = pendingDraftsCount,
-                  pendingLapUpdatesCount = pendingLapUpdatesCount,
+                  pendingLeavesCount = if (isSupervisorOrAdmin) pendingLeavesCount else 0,
+                  pendingDraftsCount = if (isSupervisorOrAdmin) pendingDraftsCount else 0,
+                  pendingLapUpdatesCount = if (isSupervisorOrAdmin) pendingLapUpdatesCount else 0,
+                  pendingRakeDraftsCount = if (roleAccess.canApproveRakeDrafts) pendingRakeDraftsCount else 0,
                   onOpenLeaveTab = onOpenLeaveTab,
-                  onOpenShiftsTab = onOpenShiftsTab
+                  onOpenShiftsTab = onOpenShiftsTab,
+                  onOpenRakeSchedule = onOpenRakeSchedule
                 )
               }
             }
@@ -579,8 +588,12 @@ fun DashboardScreen(
                 rakeSchedules = rakeSchedules,
                 rakes = rakes,
                 onlineDefects = onlineDefects,
+                rakeDrafts = rakeDrafts,
+                stagedRakeSchedulesByDate = stagedRakeSchedulesByDate,
+                currentActorUid = currentActorUid,
                 date = today,
-                canEditSchedule = roleAccess.canEditRakes,
+                canEditSchedule = roleAccess.canDirectEditRakeSchedules,
+                canDraftSchedule = roleAccess.canDraftRakeSchedules,
                 canChangeRoadNumbers = com.example.model.RakeScheduleEngine.canChangeScheduleRoads(userRole),
                 canArchiveDefectsToJobCard = OnlineDefectEngine.canArchiveToJobCard(roleAccess),
                 isBusy = isBusy,

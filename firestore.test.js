@@ -1802,7 +1802,7 @@ test("Rake Manager: all signed-in roles can read rakes; only Admin, Supervisor, 
   await assertSucceeds(storemateDepot.collection("rakes").get());
   await assertSucceeds(shiftInchargeDepot.collection("rakes").get());
 
-  // Technician and Storemate cannot create, update, or delete rakes
+  // Technician (READ_ONLY) cannot create, update, or delete rakes; Storemate (EDIT_WITH_APPROVAL) can edit but cannot delete
   await assertFails(
     techDepot.collection("rakes").doc("rake_tech_bad").set({
       ...validRakePayload,
@@ -1812,11 +1812,20 @@ test("Rake Manager: all signed-in roles can read rakes; only Admin, Supervisor, 
     })
   );
   await assertFails(
-    storemateDepot.collection("rakes").doc("rake_emu3p_1").update({
+    techDepot.collection("rakes").doc("rake_emu3p_1").update({
       remarks: "Unauthorized edit",
       updatedAt: serverTs(),
     })
   );
+  await assertSucceeds(
+    storemateDepot.collection("rakes").doc("rake_emu3p_1").update({
+      remarks: "Storemate formation edit with approval level",
+      updatedByUid: STOREMATE_UID,
+      updatedByName: "Depot Storemate",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(storemateDepot.collection("rakes").doc("rake_emu3p_1").delete());
   await assertFails(techDepot.collection("rakes").doc("rake_emu3p_1").delete());
 
   // Supervisor can update mutable fields, but cannot alter immutable userId or createdAt or send invalid category/empty coaches
@@ -4581,10 +4590,378 @@ test("Storemate dutyDrafts accept valid unassignedDispositions, reject oversized
   );
 });
 
+test("Storemate defaults to EDIT_WITH_APPROVAL for RAKES: cannot directly edit rakeSchedules, can submit/update PENDING rakeDrafts, and Supervisor can batch-approve or return", async () => {
+  await seedSharedDepotBase();
+  const unauthDepot = testEnv.unauthenticatedContext().firestore().collection("depots").doc(DEPOT_ID);
+  const storeDb = storemateContext().firestore();
+  const storeDepot = storeDb.collection("depots").doc(DEPOT_ID);
+  const supDb = supervisorContext().firestore();
+  const supDepot = supDb.collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
 
+  const targetDate = istDateOffset(1);
+  const pastDate = istDateOffset(-1);
+  const roadsPayload = {
+    ROAD_1: {
+      road: "ROAD_1",
+      rakeId: "rake_emu3p_1",
+      rakeName: "188396-188397",
+      rakeCategory: "EMU_3PHASE_12CAR",
+      coachCount: 12,
+      granularity: "BASIC_UNIT_WISE",
+      itemSchedules: { U_1: "IA", U_2: "TRIP" },
+      itemLabels: { U_1: "Unit 1", U_2: "Unit 2" },
+      remarks: "Storemate planned IA & Trip",
+    },
+  };
 
+  const makeDraftDoc = (date, uid, name, overrides = {}) => ({
+    depotId: DEPOT_ID,
+    userId: DEPOT_ID,
+    scheduleDate: date,
+    date,
+    status: "PENDING",
+    roads: roadsPayload,
+    remarks: "Draft schedule submitted for approval",
+    submittedByUid: uid,
+    submittedByName: name,
+    reviewedByUid: "",
+    reviewedByName: "",
+    reviewNotes: "",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+    ...overrides,
+  });
 
+  // Unauthenticated cannot read or create rakeDrafts
+  await assertFails(unauthDepot.collection("rakeDrafts").get());
+  await assertFails(
+    unauthDepot.collection("rakeDrafts").doc("rake_draft_unauth").set(
+      makeDraftDoc(targetDate, STOREMATE_UID, "Depot Storemate")
+    )
+  );
 
+  // Storemate can read rakeSchedules & rakeDrafts, CANNOT directly write rakeSchedules
+  await assertSucceeds(storeDepot.collection("rakeSchedules").get());
+  await assertSucceeds(storeDepot.collection("rakeDrafts").get());
+  await assertFails(
+    storeDepot.collection("rakeSchedules").doc(targetDate).set({
+      userId: DEPOT_ID,
+      date: targetDate,
+      roads: roadsPayload,
+      remarks: "Direct write attempt",
+      updatedByUid: STOREMATE_UID,
+      updatedByName: "Depot Storemate",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
 
+  // Technician (READ_ONLY by default) CANNOT create rakeDrafts
+  await assertFails(
+    techDepot.collection("rakeDrafts").doc("rake_draft_tech_denied").set(
+      makeDraftDoc(targetDate, TECH_UID, "P. RAM KUMAR")
+    )
+  );
 
+  // Storemate CANNOT submit a past-date draft, self-approve on create, or spoof submittedByUid
+  await assertFails(
+    storeDepot.collection("rakeDrafts").doc("rake_draft_past").set(
+      makeDraftDoc(pastDate, STOREMATE_UID, "Depot Storemate")
+    )
+  );
+  await assertFails(
+    storeDepot.collection("rakeDrafts").doc("rake_draft_self_approve").set(
+      makeDraftDoc(targetDate, STOREMATE_UID, "Depot Storemate", { status: "APPROVED" })
+    )
+  );
+  await assertFails(
+    storeDepot.collection("rakeDrafts").doc("rake_draft_spoof").set(
+      makeDraftDoc(targetDate, SUP_UID, "VENKATA KRISHNA")
+    )
+  );
+
+  // Storemate CAN submit a valid PENDING draft and update their own PENDING draft
+  const draftId = "rake_draft_storemate_1";
+  await assertSucceeds(
+    storeDepot.collection("rakeDrafts").doc(draftId).set(
+      makeDraftDoc(targetDate, STOREMATE_UID, "Depot Storemate")
+    )
+  );
+  await assertSucceeds(
+    storeDepot.collection("rakeDrafts").doc(draftId).update({
+      roads: {
+        ...roadsPayload,
+        ROAD_2: {
+          road: "ROAD_2",
+          rakeId: "rake_vb_1",
+          rakeName: "KCG VB",
+          rakeCategory: "VANDE_BHARAT",
+          coachCount: 16,
+          granularity: "BASIC_UNIT_WISE",
+          itemSchedules: { U_1: "WEEKLY" },
+          itemLabels: { U_1: "Unit 1" },
+          remarks: "Updated road 2",
+        },
+      },
+      remarks: "Updated draft remarks",
+      submittedByName: "Depot Storemate",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Storemate CANNOT self-approve or reject via update
+  await assertFails(
+    storeDepot.collection("rakeDrafts").doc(draftId).update({
+      status: "APPROVED",
+      reviewedByUid: STOREMATE_UID,
+      reviewedByName: "Depot Storemate",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Supervisor (FULL_CONTROL) CAN atomically approve via batch: write rakeSchedules/{date} + mark draft APPROVED
+  const batch = supDb.batch();
+  batch.set(supDepot.collection("rakeSchedules").doc(targetDate), {
+    userId: DEPOT_ID,
+    date: targetDate,
+    roads: roadsPayload,
+    remarks: "Updated draft remarks",
+    updatedByUid: SUP_UID,
+    updatedByName: "VENKATA KRISHNA",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  });
+  batch.update(supDepot.collection("rakeDrafts").doc(draftId), {
+    status: "APPROVED",
+    reviewedByUid: SUP_UID,
+    reviewedByName: "VENKATA KRISHNA",
+    reviewNotes: "Approved and published to Today's Schedule.",
+    updatedAt: serverTs(),
+  });
+  await assertSucceeds(batch.commit());
+
+  // Once APPROVED, Storemate CANNOT edit or delete the finalized draft
+  await assertFails(
+    storeDepot.collection("rakeDrafts").doc(draftId).update({
+      remarks: "Post-approval tamper",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertFails(storeDepot.collection("rakeDrafts").doc(draftId).delete());
+
+  // Storemate submits a 2nd draft; Supervisor returns it with REJECTED status and reviewNotes
+  const draftId2 = "rake_draft_storemate_2";
+  await assertSucceeds(
+    storeDepot.collection("rakeDrafts").doc(draftId2).set(
+      makeDraftDoc(targetDate, STOREMATE_UID, "Depot Storemate")
+    )
+  );
+  await assertSucceeds(
+    supDepot.collection("rakeDrafts").doc(draftId2).update({
+      status: "REJECTED",
+      reviewedByUid: SUP_UID,
+      reviewedByName: "VENKATA KRISHNA",
+      reviewNotes: "Shift Road 1 rake to Road 3",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Storemate can withdraw/delete own PENDING draft
+  const draftId3 = "rake_draft_storemate_3";
+  await assertSucceeds(
+    storeDepot.collection("rakeDrafts").doc(draftId3).set(
+      makeDraftDoc(targetDate, STOREMATE_UID, "Depot Storemate")
+    )
+  );
+  await assertSucceeds(storeDepot.collection("rakeDrafts").doc(draftId3).delete());
+
+  // Dynamic roleMenuAccess override: granting TECHNICIAN RAKES = EDIT_WITH_APPROVAL lets Technician submit rakeDrafts
+  await assertSucceeds(
+    adminDepot.collection("settings").doc("config").set({
+      allowTechnicianShare: true,
+      roleMenuAccess: { TECHNICIAN: { RAKES: "EDIT_WITH_APPROVAL" } },
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    techDepot.collection("rakeDrafts").doc("rake_draft_tech_allowed").set(
+      makeDraftDoc(targetDate, TECH_UID, "P. RAM KUMAR")
+    )
+  );
+
+  // Storemate can revise and resubmit their REJECTED draft back to PENDING (clearing reviewNotes)
+  await assertSucceeds(
+    storeDepot.collection("rakeDrafts").doc(draftId2).update({
+      status: "PENDING",
+      remarks: "Fixed Road 1 to Road 3",
+      reviewedByUid: "",
+      reviewedByName: "",
+      reviewNotes: "",
+      updatedAt: serverTs(),
+    })
+  );
+  // Cannot inject fake reviewNotes when resubmitting
+  await assertFails(
+    storeDepot.collection("rakeDrafts").doc(draftId2).update({
+      status: "PENDING",
+      reviewNotes: "Self-cleared with fake note",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // PWA compatibility: verified user invited as STOREMATE via roleInvites (no userRoles/{uid} doc yet) can submit PWA rakeDraft
+  const PWA_STOREMATE_UID = "pwa_storemate_invited_uid";
+  const PWA_STOREMATE_EMAIL = "pwa.storemate@example.com";
+  await assertSucceeds(
+    adminDepot.collection("roleInvites").doc(PWA_STOREMATE_EMAIL).set({
+      email: PWA_STOREMATE_EMAIL,
+      displayName: "PWA Storemate",
+      role: "STOREMATE",
+      staffId: "",
+      updatedByUid: ADMIN_UID,
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+  const pwaStoremateDepot = testEnv.authenticatedContext(PWA_STOREMATE_UID, {
+    email: PWA_STOREMATE_EMAIL,
+    email_verified: true,
+  }).firestore().collection("depots").doc(DEPOT_ID);
+  await assertSucceeds(
+    pwaStoremateDepot.collection("rakeDrafts").doc("rake_draft_pwa_invite").set({
+      date: targetDate,
+      status: "PENDING",
+      roads: {
+        ROAD_1: {
+          road: "ROAD_1",
+          rakeId: "rake_emu3p_1",
+          rakeName: "188396-188397",
+          rakeCategory: "EMU_3PHASE_12CAR",
+          coachCount: 12,
+          granularity: "BASIC_UNIT_WISE",
+          itemSchedules: { U_1: "IA" },
+        },
+      },
+      remarks: "Submitted from PWA",
+      submittedByUid: PWA_STOREMATE_UID,
+      submittedByName: "PWA Storemate",
+      submittedByRole: "STOREMATE",
+      createdAt: serverTs(),
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    pwaStoremateDepot.collection("rakeDrafts").doc("rake_draft_pwa_invite").update({
+      roads: {
+        ROAD_1: {
+          road: "ROAD_1",
+          rakeId: "rake_emu3p_1",
+          rakeName: "188396-188397",
+          rakeCategory: "EMU_3PHASE_12CAR",
+          coachCount: 12,
+          granularity: "BASIC_UNIT_WISE",
+          itemSchedules: { U_1: "IA" },
+        },
+        ROAD_2: {
+          road: "ROAD_2",
+          rakeId: "rake_conv_1",
+          rakeName: "109049B-61B-52B",
+          rakeCategory: "EMU_CONV_9CAR",
+          coachCount: 9,
+          granularity: "COACH_WISE",
+          itemSchedules: { C_1: "TRIP" },
+        },
+        ROAD_3: {
+          road: "ROAD_3",
+          rakeId: "rake_memu_1",
+          rakeName: "198870-198866",
+          rakeCategory: "MEMU_BHEL",
+          coachCount: 12,
+          granularity: "BASIC_UNIT_WISE",
+          itemSchedules: { U_1: "IC" },
+        },
+        ROAD_4: {
+          road: "ROAD_4",
+          rakeId: "rake_vb_1",
+          rakeName: "KCG VB",
+          rakeCategory: "VANDE_BHARAT",
+          coachCount: 16,
+          granularity: "BASIC_UNIT_WISE",
+          itemSchedules: { U_1: "WEEKLY" },
+          extensionOf: "ROAD_1",
+        },
+      },
+      remarks: "Updated 4 roads from PWA",
+      updatedAt: serverTs(),
+    })
+  );
+  await assertSucceeds(
+    supDepot.collection("rakeDrafts").doc("rake_draft_pwa_invite").update({
+      status: "APPROVED",
+      reviewedByUid: SUP_UID,
+      reviewedByName: "VENKATA KRISHNA",
+      reviewNotes: "Approved PWA draft",
+      updatedAt: serverTs(),
+    })
+  );
+
+  // PWA flexible schema compatibility: setDoc upsert with extra PWA keys (id, note, targetDate, proposedSchedule),
+  // null review fields, ISO timestamp strings, and 4 roads without granularity
+  const pwaDocId = `schedule.${istDateOffset(0)}:${PWA_STOREMATE_UID}`;
+  await assertSucceeds(
+    pwaStoremateDepot.collection("rakeDrafts").doc(pwaDocId).set({
+      id: pwaDocId,
+      targetDate: istDateOffset(0),
+      status: "PENDING",
+      note: "Please approve 4 roads for today",
+      roads: {
+        ROAD_1: { road: "ROAD_1", rakeId: "r1", rakeName: "188396", itemSchedules: { U_1: "IA" } },
+        ROAD_2: { road: "ROAD_2", rakeId: "r2", rakeName: "109049", itemSchedules: { C_1: "TRIP" } },
+        ROAD_3: { road: "ROAD_3", rakeId: "r3", rakeName: "198870", itemSchedules: { U_1: "IC" } },
+        ROAD_4: { road: "ROAD_4", rakeId: "r4", rakeName: "KCG VB", itemSchedules: { U_1: "WEEKLY" } },
+      },
+      submittedByUid: PWA_STOREMATE_UID,
+      submittedByName: "tester",
+      submittedByRole: "STOREMATE",
+      reviewedByUid: null,
+      reviewedByName: null,
+      reviewNotes: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    })
+  );
+  // Second setDoc upsert on same doc (triggers allow update with full payload including createdAt)
+  await assertSucceeds(
+    pwaStoremateDepot.collection("rakeDrafts").doc(pwaDocId).set({
+      id: pwaDocId,
+      targetDate: istDateOffset(0),
+      status: "PENDING",
+      note: "Updated note before approval",
+      roads: {
+        ROAD_1: { road: "ROAD_1", rakeId: "r1", rakeName: "188396", itemSchedules: { U_1: "TRIP" } },
+      },
+      submittedByUid: PWA_STOREMATE_UID,
+      submittedByName: "tester",
+      submittedByRole: "STOREMATE",
+      reviewedByUid: null,
+      reviewedByName: null,
+      reviewNotes: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: serverTs(),
+    })
+  );
+
+  // Cleanup
+  await assertSucceeds(adminDepot.collection("rakeDrafts").doc(draftId).delete());
+  await assertSucceeds(adminDepot.collection("rakeDrafts").doc(draftId2).delete());
+  await assertSucceeds(adminDepot.collection("rakeDrafts").doc("rake_draft_tech_allowed").delete());
+  await assertSucceeds(adminDepot.collection("rakeDrafts").doc("rake_draft_pwa_invite").delete());
+  await assertSucceeds(adminDepot.collection("rakeDrafts").doc(pwaDocId).delete());
+  await assertSucceeds(adminDepot.collection("roleInvites").doc(PWA_STOREMATE_EMAIL).delete());
+  await assertSucceeds(adminDepot.collection("rakeSchedules").doc(targetDate).delete());
+});
 
