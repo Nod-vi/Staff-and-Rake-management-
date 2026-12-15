@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ManageAccounts
@@ -71,6 +72,7 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.Schedule
@@ -165,6 +167,7 @@ import com.example.ui.screens.AppUpdateStatusDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChangePasswordDialog
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.JobCardsScreen
 import com.example.ui.screens.LeaveAndRestScreen
 import com.example.ui.screens.MandatoryUpdateGateScreen
 import com.example.ui.screens.OnlineDefectsScreen
@@ -224,6 +227,7 @@ private enum class DepotTab(
   PERMISSIONS("Permit", Icons.Filled.Schedule, Icons.Outlined.Schedule, "nav_permissions"),
   STAFF("Staff", Icons.Filled.Badge, Icons.Outlined.Badge, "nav_staff"),
   RAKES("Rakes", Icons.Filled.Train, Icons.Outlined.Train, "nav_rakes"),
+  JOB_CARDS("Job Cards", Icons.Filled.Description, Icons.Outlined.Description, "nav_job_cards"),
   DEFECTS("Defects", Icons.Filled.Build, Icons.Outlined.Build, "nav_defects"),
   USERS("Users", Icons.Filled.ManageAccounts, Icons.Outlined.ManageAccounts, "nav_users"),
   ROLES("Roles", Icons.Filled.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "nav_roles"),
@@ -702,6 +706,7 @@ private fun PpioRosterShell(
         DepotTab.DASHBOARD,
         DepotTab.PERMISSIONS,
         DepotTab.RAKES,
+        DepotTab.JOB_CARDS,
         DepotTab.DEFECTS,
         DepotTab.SCHEDULE,
         DepotTab.DUTIES,
@@ -717,6 +722,7 @@ private fun PpioRosterShell(
         DepotTab.LEAVE,
         DepotTab.PERMISSIONS,
         DepotTab.RAKES,
+        DepotTab.JOB_CARDS,
         DepotTab.DEFECTS,
         DepotTab.STAFF,
         DepotTab.USERS,
@@ -730,6 +736,7 @@ private fun PpioRosterShell(
         DepotTab.LEAVE,
         DepotTab.PERMISSIONS,
         DepotTab.RAKES,
+        DepotTab.JOB_CARDS,
         DepotTab.DEFECTS,
         DepotTab.STAFF,
         DepotTab.USERS,
@@ -744,6 +751,7 @@ private fun PpioRosterShell(
         DepotTab.LEAVE -> resolvedRoleAccess.canViewLeave
         DepotTab.PERMISSIONS -> resolvedRoleAccess.canViewPermissions
         DepotTab.RAKES -> resolvedRoleAccess.canViewRakes
+        DepotTab.JOB_CARDS -> resolvedRoleAccess.canViewRakes || resolvedRoleAccess.canManageDefectJobCard
         DepotTab.DEFECTS -> resolvedRoleAccess.canViewDefects
         DepotTab.STAFF -> resolvedRoleAccess.canViewStaff
         DepotTab.USERS -> resolvedRoleAccess.canViewUsers
@@ -1305,6 +1313,14 @@ private fun PpioRosterShell(
                     onApproveRakeDraft = rosterViewModel::approveRakeDraft,
                     onRejectRakeDraft = rosterViewModel::rejectRakeDraft,
                     onReassignRakeScheduleRoads = rosterViewModel::reassignDailyRakeScheduleRoads,
+                    onNotifyMessage = rosterViewModel::postStatusMessage
+                  )
+                  DepotTab.JOB_CARDS -> JobCardsScreen(
+                    rakes = rakes,
+                    rakeSchedules = rakeSchedules,
+                    rakeDrafts = rakeDrafts,
+                    stagedRakeSchedulesByDate = stagedRakeSchedulesByDate,
+                    onlineDefects = onlineDefects,
                     onNotifyMessage = rosterViewModel::postStatusMessage
                   )
                   DepotTab.DEFECTS -> {
