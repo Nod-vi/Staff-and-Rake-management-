@@ -213,10 +213,20 @@ fun JobCardSlipPreviewCard(
 
             VerticalDivider(thickness = 1.dp, color = printedInk)
 
-            // Right Coach + Schedule Grid (62%)
+            // Right Coach + Unit-Grouped Schedule Grid (62%)
             val cells = slip.coachCells.ifEmpty {
               List(JobCardEngine.DEFAULT_GRID_COLUMNS) { idx ->
-                JobCardCoachCell(idx + 1, "", "", "")
+                JobCardCoachCell(idx + 1, "", "", null)
+              }
+            }
+            val spans = slip.scheduleSpans.ifEmpty {
+              cells.mapIndexed { idx, cell ->
+                com.example.model.JobCardScheduleSpan(
+                  startCol = idx,
+                  colSpan = 1,
+                  scheduleCode = cell.scheduleCode,
+                  isUnitGroup = false
+                )
               }
             }
             Column(
@@ -224,34 +234,29 @@ fun JobCardSlipPreviewCard(
                 .weight(0.62f)
                 .fillMaxHeight()
             ) {
-              // Coach numbers row
+              // Coach numbers row (grouped visually by unit boundary)
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .weight(0.56f)
+                  .weight(0.54f)
               ) {
                 cells.forEachIndexed { idx, cell ->
                   if (idx > 0) {
-                    VerticalDivider(thickness = 0.75.dp, color = printedInk)
+                    val prev = cells[idx - 1]
+                    val isUnitBoundary = (cell.unitIndex != prev.unitIndex) &&
+                      (cell.unitIndex != null || prev.unitIndex != null)
+                    VerticalDivider(
+                      thickness = if (isUnitBoundary) 1.5.dp else 0.75.dp,
+                      color = printedInk
+                    )
                   }
-                  Column(
+                  Box(
                     modifier = Modifier
                       .weight(1f)
                       .fillMaxHeight()
                       .padding(horizontal = 1.dp, vertical = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                    contentAlignment = Alignment.Center
                   ) {
-                    if (cell.coachRoleTag.isNotBlank()) {
-                      Text(
-                        text = cell.coachRoleTag,
-                        fontSize = 6.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = handFillInk,
-                        maxLines = 1,
-                        lineHeight = 7.sp
-                      )
-                    }
                     Text(
                       text = cell.coachNumberDisplay,
                       fontSize = 7.5.sp,
@@ -268,29 +273,36 @@ fun JobCardSlipPreviewCard(
 
               HorizontalDivider(thickness = 0.75.dp, color = printedInk)
 
-              // Schedule code row
+              // Schedule code row (merged per basic unit except Conventional EMU)
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .weight(0.44f)
+                  .weight(0.46f)
               ) {
-                cells.forEachIndexed { idx, cell ->
+                spans.forEachIndexed { idx, span ->
                   if (idx > 0) {
-                    VerticalDivider(thickness = 0.75.dp, color = printedInk)
+                    val prevSpan = spans[idx - 1]
+                    val isBoldBoundary = span.isUnitGroup || prevSpan.isUnitGroup
+                    VerticalDivider(
+                      thickness = if (isBoldBoundary) 1.5.dp else 0.75.dp,
+                      color = printedInk
+                    )
                   }
                   Box(
                     modifier = Modifier
-                      .weight(1f)
-                      .fillMaxHeight(),
+                      .weight(span.colSpan.coerceAtLeast(1).toFloat())
+                      .fillMaxHeight()
+                      .padding(horizontal = 2.dp),
                     contentAlignment = Alignment.Center
                   ) {
                     Text(
-                      text = cell.scheduleCode,
-                      fontSize = 8.sp,
+                      text = span.scheduleCode,
+                      fontSize = 8.5.sp,
                       fontWeight = FontWeight.Bold,
                       fontStyle = FontStyle.Italic,
                       color = handFillInk,
                       maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
                       textAlign = TextAlign.Center
                     )
                   }

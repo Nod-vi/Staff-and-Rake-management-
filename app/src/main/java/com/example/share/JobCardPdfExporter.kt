@@ -281,12 +281,6 @@ object JobCardPdfExporter {
       typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
       textAlign = Paint.Align.CENTER
     }
-    val gridRoleInkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = Color.parseColor("#1D4ED8")
-      textSize = 10.5f
-      typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-      textAlign = Paint.Align.CENTER
-    }
     val gridScheduleInkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#1E3A8A")
       textSize = 15.5f
@@ -409,62 +403,85 @@ object JobCardPdfExporter {
       }
     }
 
-    // Right 16+ Column Coach & Schedule Grid (2 stacked rows)
+    // Right 16+ Column Coach & Unit-Grouped Schedule Grid (2 stacked rows)
     val cells = slip.coachCells.ifEmpty {
       List(JobCardEngine.DEFAULT_GRID_COLUMNS) { idx ->
-        com.example.model.JobCardCoachCell(idx + 1, "", "", "")
+        com.example.model.JobCardCoachCell(idx + 1, "", "", null)
       }
     }
     val colCount = cells.size.coerceAtLeast(JobCardEngine.DEFAULT_GRID_COLUMNS)
+    val spans = slip.scheduleSpans.ifEmpty {
+      cells.mapIndexed { idx, cell ->
+        com.example.model.JobCardScheduleSpan(
+          startCol = idx,
+          colSpan = 1,
+          scheduleCode = cell.scheduleCode,
+          isUnitGroup = false
+        )
+      }
+    }
     val gridW = right - metaRight
     val cellW = gridW / colCount.toFloat()
-    val gridMidY = boxTop + headerBandH * 0.56f
+    val gridMidY = boxTop + headerBandH * 0.54f
 
     canvas.drawLine(metaRight, gridMidY, right, gridMidY, thinLinePaint)
+
+    // Top row: individual coach numbers (with bold vertical boundary between basic units)
     for (i in 0 until colCount) {
       val cx1 = metaRight + i * cellW
       val cx2 = if (i == colCount - 1) right else cx1 + cellW
-      if (i > 0) {
-        canvas.drawLine(cx1, boxTop, cx1, headerBottom, thinLinePaint)
-      }
       val cell = cells.getOrNull(i)
-      if (cell != null) {
-        val centerX = (cx1 + cx2) / 2f
-        if (cell.coachRoleTag.isNotBlank()) {
-          drawFittedText(
-            canvas = canvas,
-            text = cell.coachRoleTag,
-            x = centerX,
-            baselineY = boxTop + 13f,
-            maxWidth = cellW - 4f,
-            basePaint = gridRoleInkPaint,
-            alignCenter = true
-          )
-        }
-        if (cell.coachNumberDisplay.isNotBlank()) {
-          val coachTop = if (cell.coachRoleTag.isNotBlank()) boxTop + 13f else boxTop
-          val coachH = gridMidY - coachTop
-          drawFittedText(
-            canvas = canvas,
-            text = cell.coachNumberDisplay,
-            x = centerX,
-            baselineY = textBaseline(coachTop, coachH, gridCoachInkPaint),
-            maxWidth = cellW - 5f,
-            basePaint = gridCoachInkPaint,
-            alignCenter = true
-          )
-        }
-        if (cell.scheduleCode.isNotBlank()) {
-          drawFittedText(
-            canvas = canvas,
-            text = cell.scheduleCode,
-            x = centerX,
-            baselineY = textBaseline(gridMidY, headerBottom - gridMidY, gridScheduleInkPaint),
-            maxWidth = cellW - 5f,
-            basePaint = gridScheduleInkPaint,
-            alignCenter = true
-          )
-        }
+      val prevCell = if (i > 0) cells.getOrNull(i - 1) else null
+      if (i > 0) {
+        val isUnitBoundary = (cell?.unitIndex != prevCell?.unitIndex) &&
+          (cell?.unitIndex != null || prevCell?.unitIndex != null)
+        canvas.drawLine(
+          cx1,
+          boxTop,
+          cx1,
+          gridMidY,
+          if (isUnitBoundary) borderPaint else thinLinePaint
+        )
+      }
+      if (cell != null && cell.coachNumberDisplay.isNotBlank()) {
+        drawFittedText(
+          canvas = canvas,
+          text = cell.coachNumberDisplay,
+          x = (cx1 + cx2) / 2f,
+          baselineY = textBaseline(boxTop, gridMidY - boxTop, gridCoachInkPaint),
+          maxWidth = cellW - 4f,
+          basePaint = gridCoachInkPaint,
+          alignCenter = true
+        )
+      }
+    }
+
+    // Bottom row: unit-merged schedule spans (or individual coach cells for Conventional EMU / blank form)
+    spans.forEachIndexed { idx, span ->
+      val sx1 = metaRight + span.startCol * cellW
+      val endCol = (span.startCol + span.colSpan).coerceAtMost(colCount)
+      val sx2 = if (endCol >= colCount) right else metaRight + endCol * cellW
+      if (idx > 0 && span.startCol > 0) {
+        val prevSpan = spans.getOrNull(idx - 1)
+        val useBoldBoundary = span.isUnitGroup || (prevSpan?.isUnitGroup == true)
+        canvas.drawLine(
+          sx1,
+          gridMidY,
+          sx1,
+          headerBottom,
+          if (useBoldBoundary) borderPaint else thinLinePaint
+        )
+      }
+      if (span.scheduleCode.isNotBlank()) {
+        drawFittedText(
+          canvas = canvas,
+          text = span.scheduleCode,
+          x = (sx1 + sx2) / 2f,
+          baselineY = textBaseline(gridMidY, headerBottom - gridMidY, gridScheduleInkPaint),
+          maxWidth = (sx2 - sx1) - 6f,
+          basePaint = gridScheduleInkPaint,
+          alignCenter = true
+        )
       }
     }
 

@@ -18,12 +18,15 @@ data class ScheduledRakeJobOption(
   val rakeName: String
     get() = liveRake?.rakeName?.takeIf { it.isNotBlank() } ?: entry.rakeName
 
+  val categoryEnum: RakeCategory
+    get() = liveRake?.categoryEnum ?: entry.categoryEnum
+
   val compactRakeNumber: String
-    get() = JobCardEngine.formatCompactRakeNumber(rakeName, liveRake)
+    get() = JobCardEngine.formatCompactRakeNumber(rakeName, liveRake, categoryEnum)
 
   val scheduleSummary: String
-    get() = JobCardEngine.extractDistinctScheduleTypes(entry, liveRake)
-      .joinToString(" / ") { it.boardLabel }
+    get() = JobCardEngine.extractUnitOrCoachScheduleCodes(entry, liveRake, categoryEnum)
+      .joinToString("/")
       .ifBlank { "No schedule" }
 
   val dropdownLabel: String
@@ -46,8 +49,15 @@ data class ScheduledRakeJobOption(
 data class JobCardCoachCell(
   val position: Int,
   val coachNumberDisplay: String,
-  val coachRoleTag: String = "",
-  val scheduleCode: String = ""
+  val scheduleCode: String = "",
+  val unitIndex: Int? = null
+)
+
+data class JobCardScheduleSpan(
+  val startCol: Int,
+  val colSpan: Int,
+  val scheduleCode: String,
+  val isUnitGroup: Boolean
 )
 
 data class JobCardRepairLine(
@@ -66,6 +76,7 @@ data class JobCardSlipData(
   val issuedTime: String,
   val issuedByName: String,
   val coachCells: List<JobCardCoachCell>,
+  val scheduleSpans: List<JobCardScheduleSpan>,
   val repairLines: List<JobCardRepairLine>,
   val hasSelectedSchedule: Boolean
 )
@@ -91,6 +102,9 @@ object JobCardEngine {
 
   fun formatJobCardDate(date: LocalDate): String = date.format(jobCardDateFormatter)
 
+  fun isDtcFullCategory(category: RakeCategory): Boolean =
+    category == RakeCategory.VANDE_BHARAT || category == RakeCategory.EMU_3PHASE_12CAR
+
   /**
    * Shortens a coach number relative to the rake's first coach prefix when both share the same
    * 3-digit series prefix (e.g. `198870` + `198868` -> `868`), matching railway Job Card shorthand.
@@ -109,11 +123,61 @@ object JobCardEngine {
   }
 
   /**
-   * Formats rake numbers like `198870-198866-198869` into Job-Card style `198870+866+869`.
+   * Extracts the primary identifying coach numbers for BOTH `Rake no:` and Line 1 `Coach no`:
+   * - Vande Bharat & 3-Phase EMU: 2 DTC numbers (full numbers)
+   * - MEMU & Spare Unit: DMC numbers
+   * - Conventional EMU: MC numbers
    */
-  fun formatCompactRakeNumber(rakeName: String, liveRake: RakeFormation? = null): String {
-    val primaryTokens = extractPrimaryCoachNumbers(rakeName, liveRake)
+  fun extractPrimaryCoachNumbers(
+    rakeName: String,
+    liveRake: RakeFormation? = null,
+    categoryOverride: RakeCategory? = null
+  ): List<String> {
+    if (liveRake != null && liveRake.sortedCoaches.isNotEmpty()) {
+      val category = categoryOverride ?: liveRake.categoryEnum
+      val sorted = liveRake.sortedCoaches
+      val targetRole = when (category) {
+        RakeCategory.VANDE_BHARAT, RakeCategory.EMU_3PHASE_12CAR -> CoachRole.DTC
+        RakeCategory.EMU_CONV_9CAR -> CoachRole.MC
+        RakeCategory.MEMU_3PHASE_12CAR, RakeCategory.MEMU_BHEL, RakeCategory.SPARE_UNIT -> CoachRole.DMC
+      }
+      val roleMatches = sorted
+        .filter { it.coachRoleEnum == targetRole }
+        .map { RakeFormationEngine.formatCoachTokenForName(it) }
+        .filter(String::isNotBlank)
+      if (roleMatches.isNotEmpty()) {
+        return if (isDtcFullCategory(category) && roleMatches.size > 2) {
+          listOf(roleMatches.first(), roleMatches.last())
+        } else {
+          roleMatches
+        }
+      }
+      val derived = RakeFormationEngine.deriveRakeName(category, sorted)
+      val tokens = derived.split("-", "+", "/", " ").map(String::trim).filter(String::isNotBlank)
+      if (tokens.isNotEmpty()) return tokens
+    }
+    return rakeName.trim()
+      .split("-", "+", "/", " ")
+      .map(String::trim)
+      .filter(String::isNotBlank)
+  }
+
+  /**
+   * Formats the `Rake no:` value:
+   * - Vande Bharat & 3-Phase EMU: both full DTC numbers joined with `+` (e.g. `240101+240120`, `188396+188397`)
+   * - MEMU (DMC) & Conventional EMU (MC): first full + shortened matching suffixes joined with `+` (e.g. `198870+866+869`)
+   */
+  fun formatCompactRakeNumber(
+    rakeName: String,
+    liveRake: RakeFormation? = null,
+    categoryOverride: RakeCategory? = null
+  ): String {
+    val category = categoryOverride ?: liveRake?.categoryEnum
+    val primaryTokens = extractPrimaryCoachNumbers(rakeName, liveRake, category)
     if (primaryTokens.isEmpty()) return rakeName.trim()
+    if (category != null && isDtcFullCategory(category)) {
+      return primaryTokens.joinToString("+")
+    }
     val first = primaryTokens.first()
     return buildList {
       add(first)
@@ -124,162 +188,204 @@ object JobCardEngine {
   }
 
   /**
-   * Extracts the stacked driving/unit coach numbers written on Line 1 under `Coach no`
-   * (e.g. `["198870", "198866", "198869"]`).
+   * Short schedule codes for Job Card grid and first-line prefix:
+   * - Trip -> `T`
+   * - IA -> `IA`, IC -> `IC`, IC₂ -> `IC₂`
+   * - Vande Bharat: Weekly -> `W`, Monthly -> `M`, Quarterly -> `Q`, Nine-Monthly -> `9M`
+   * - Remaining keep their standard labels (`BRAKE SCHEDULE`, `POH`, `A/POH`, `Special attention`)
    */
-  fun extractPrimaryCoachNumbers(rakeName: String, liveRake: RakeFormation? = null): List<String> {
-    if (liveRake != null && liveRake.sortedCoaches.isNotEmpty()) {
-      val derived = RakeFormationEngine.deriveRakeName(liveRake.categoryEnum, liveRake.sortedCoaches)
-      val tokens = derived.split("-", "+", "/", " ").map(String::trim).filter(String::isNotBlank)
-      if (tokens.isNotEmpty()) return tokens
-    }
-    return rakeName.trim()
-      .split("-", "+", "/", " ")
-      .map(String::trim)
-      .filter(String::isNotBlank)
-  }
-
   fun shortCodeForSchedule(type: RakeScheduleType): String = when (type) {
     RakeScheduleType.NONE -> ""
     RakeScheduleType.TRIP -> "T"
     RakeScheduleType.IA -> "IA"
     RakeScheduleType.IC -> "IC"
     RakeScheduleType.IC2 -> "IC₂"
-    RakeScheduleType.BRAKE_SCHEDULE -> "BRK"
+    RakeScheduleType.BRAKE_SCHEDULE -> "BRAKE SCHEDULE"
     RakeScheduleType.POH -> "POH"
     RakeScheduleType.APOH -> "A/POH"
-    RakeScheduleType.SPECIAL_ATTENTION -> "SPL"
+    RakeScheduleType.SPECIAL_ATTENTION -> "Special attention"
     RakeScheduleType.WEEKLY -> "W"
     RakeScheduleType.MONTHLY -> "M"
     RakeScheduleType.QUARTERLY -> "Q"
     RakeScheduleType.NINTH_MONTHLY -> "9M"
   }
 
-  fun extractDistinctScheduleTypes(
+  /**
+   * Extracts per-unit schedule codes (in exact basic-unit order) for all unit-scheduled rakes
+   * (Vande Bharat, 3-Phase EMU, 3-Phase MEMU, BHEL MEMU, Spare Unit) — e.g. `["W","W","W","M","W"]`
+   * or `["T","IA","T"]` — and distinct active codes for coach-wise Conventional EMU.
+   */
+  fun extractUnitOrCoachScheduleCodes(
     entry: RoadScheduleEntry,
-    liveRake: RakeFormation?
-  ): List<RakeScheduleType> {
-    val ordered = LinkedHashSet<RakeScheduleType>()
+    liveRake: RakeFormation?,
+    categoryOverride: RakeCategory? = null
+  ): List<String> {
+    val category = categoryOverride ?: liveRake?.categoryEnum ?: entry.categoryEnum
+    val granularity = RakeScheduleEngine.granularityFor(category)
+
     if (liveRake != null && liveRake.sortedCoaches.isNotEmpty()) {
       val targets = RakeScheduleEngine.buildTargets(liveRake)
-      targets.forEach { target ->
+      val activeCodes = targets.mapNotNull { target ->
         val parsed = RakeScheduleType.fromRaw(entry.itemSchedules[target.key])
-        if (parsed != RakeScheduleType.NONE) {
-          ordered.add(parsed)
+        if (parsed == RakeScheduleType.NONE) null else shortCodeForSchedule(parsed)
+      }
+      if (activeCodes.isNotEmpty()) {
+        return if (granularity == ScheduleGranularity.COACH_WISE) {
+          activeCodes.distinct()
+        } else {
+          activeCodes
         }
       }
     }
-    if (ordered.isEmpty()) {
-      entry.itemSchedules.entries
-        .sortedBy { it.key }
-        .forEach { (_, raw) ->
-          val parsed = RakeScheduleType.fromRaw(raw)
-          if (parsed != RakeScheduleType.NONE) {
-            ordered.add(parsed)
-          }
-        }
+
+    val fallbackCodes = entry.itemSchedules.entries
+      .sortedBy { it.key }
+      .mapNotNull { (_, raw) ->
+        val parsed = RakeScheduleType.fromRaw(raw)
+        if (parsed == RakeScheduleType.NONE) null else shortCodeForSchedule(parsed)
+      }
+    return if (granularity == ScheduleGranularity.COACH_WISE) {
+      fallbackCodes.distinct()
+    } else {
+      fallbackCodes
     }
-    return ordered.toList()
   }
 
   /**
-   * Builds the reference-style first line in the Repairs column, e.g.:
-   * - `Trip / IA Schedule to be carried out →`
-   * - `Trip Schedule to be carried out →`
-   * - `Brake Schedule to be carried out →`
+   * Builds the reference-style first line in the Repairs column prefixed by per-unit short codes, e.g.:
+   * - `W/W/W/M/W Schedule to be carried out →`
+   * - `T/IA/T Schedule to be carried out →`
+   * - `T/T/IA/T Schedule to be carried out →`
    */
-  fun buildFirstLineRepairText(scheduleTypes: List<RakeScheduleType>): String {
-    val active = scheduleTypes.filter { it != RakeScheduleType.NONE }.distinct()
+  fun buildFirstLineRepairText(scheduleCodes: List<String>): String {
+    val active = scheduleCodes.map(String::trim).filter(String::isNotBlank)
     if (active.isEmpty()) return ""
-    if (active.size == 1) {
-      val single = active.first()
-      return when (single) {
-        RakeScheduleType.BRAKE_SCHEDULE -> "Brake Schedule to be carried out →"
-        RakeScheduleType.SPECIAL_ATTENTION -> "Special attention to be carried out →"
-        else -> "${single.boardLabel} Schedule to be carried out →"
-      }
-    }
-    val joined = active.joinToString(" / ") { type ->
-      when (type) {
-        RakeScheduleType.BRAKE_SCHEDULE -> "Brake"
-        else -> type.boardLabel
-      }
-    }
-    return "$joined Schedule to be carried out →"
+    return "${active.joinToString("/")} Schedule to be carried out →"
   }
 
   /**
-   * Builds the 16+ column coach & schedule strip shown on the top-right of the Job Card.
-   * When [option] is null, returns 16 blank cells so only the printed grid is shown.
+   * Builds the top-right Coach row and unit-grouped (or coach-wise for Conventional EMU) Schedule row.
+   * - Vande Bharat & 3-Phase EMU: DTC coach numbers are always FULL; no DTC/DMC tags are added.
+   * - All rakes except Conventional EMU: coaches are grouped into basic units and each unit gets one
+   *   merged schedule span in the bottom row.
+   * - When [option] is null, returns 16 blank cells so only the printed grid is shown.
    */
-  fun buildCoachCells(option: ScheduledRakeJobOption?): List<JobCardCoachCell> {
+  fun buildCoachGrid(option: ScheduledRakeJobOption?): Pair<List<JobCardCoachCell>, List<JobCardScheduleSpan>> {
     if (option == null) {
-      return List(DEFAULT_GRID_COLUMNS) { idx ->
-        JobCardCoachCell(position = idx + 1, coachNumberDisplay = "", coachRoleTag = "", scheduleCode = "")
+      val blankCells = List(DEFAULT_GRID_COLUMNS) { idx ->
+        JobCardCoachCell(position = idx + 1, coachNumberDisplay = "", scheduleCode = "", unitIndex = null)
       }
+      val blankSpans = List(DEFAULT_GRID_COLUMNS) { idx ->
+        JobCardScheduleSpan(startCol = idx, colSpan = 1, scheduleCode = "", isUnitGroup = false)
+      }
+      return blankCells to blankSpans
     }
 
     val liveRake = option.liveRake
     val entry = option.entry
-    val filled = mutableListOf<JobCardCoachCell>()
+    val category = option.categoryEnum
+    val granularity = RakeScheduleEngine.granularityFor(category)
+    val isUnitGrouped = granularity == ScheduleGranularity.BASIC_UNIT_WISE
+    val keepFullDtc = isDtcFullCategory(category)
+
+    val filledCells = mutableListOf<JobCardCoachCell>()
+    val filledSpans = mutableListOf<JobCardScheduleSpan>()
 
     if (liveRake != null && liveRake.sortedCoaches.isNotEmpty()) {
       val sorted = liveRake.sortedCoaches
       val firstCoachNum = sorted.first().coachNumber.trim()
       val targets = RakeScheduleEngine.buildTargets(liveRake)
-      val scheduleByPosition = HashMap<Long, RakeScheduleType>()
-      targets.forEach { target ->
-        val sched = RakeScheduleType.fromRaw(entry.itemSchedules[target.key])
-        target.coaches.forEach { coach ->
-          scheduleByPosition[coach.position] = sched
-        }
-      }
 
-      sorted.forEachIndexed { idx, coach ->
-        val rawNum = coach.coachNumber.trim()
-        val isBoundaryCoach = idx == 0 || idx == sorted.lastIndex
-        val displayNum = if (isBoundaryCoach) {
-          rawNum
-        } else {
-          shortenCoachToken(rawNum, firstCoachNum)
-        }
-        val role = coach.coachRoleEnum
-        val showRoleTag = !isBoundaryCoach && (role == CoachRole.DMC || role == CoachRole.DTC || role == CoachRole.MC)
-        val schedType = scheduleByPosition[coach.position] ?: RakeScheduleType.NONE
-        filled.add(
-          JobCardCoachCell(
-            position = idx + 1,
-            coachNumberDisplay = displayNum,
-            coachRoleTag = if (showRoleTag) role.code else "",
-            scheduleCode = shortCodeForSchedule(schedType)
+      var currentCol = 0
+      targets.forEachIndexed { targetIdx, target ->
+        val schedType = RakeScheduleType.fromRaw(entry.itemSchedules[target.key])
+        val schedCode = shortCodeForSchedule(schedType)
+        val unitStartCol = currentCol
+
+        target.coaches.forEach { coach ->
+          val rawNum = coach.coachNumber.trim()
+          val isBoundaryCoach = currentCol == 0 || currentCol == sorted.lastIndex
+          val isDtcCoach = coach.coachRoleEnum == CoachRole.DTC
+          val displayNum = when {
+            keepFullDtc && isDtcCoach -> rawNum
+            isBoundaryCoach -> rawNum
+            else -> shortenCoachToken(rawNum, firstCoachNum)
+          }
+          filledCells.add(
+            JobCardCoachCell(
+              position = currentCol + 1,
+              coachNumberDisplay = displayNum,
+              scheduleCode = schedCode,
+              unitIndex = if (isUnitGrouped) targetIdx else null
+            )
           )
-        )
+          currentCol += 1
+        }
+
+        val unitSpanSize = target.coaches.size.coerceAtLeast(1)
+        if (isUnitGrouped) {
+          filledSpans.add(
+            JobCardScheduleSpan(
+              startCol = unitStartCol,
+              colSpan = unitSpanSize,
+              scheduleCode = schedCode,
+              isUnitGroup = true
+            )
+          )
+        } else {
+          for (offset in 0 until unitSpanSize) {
+            filledSpans.add(
+              JobCardScheduleSpan(
+                startCol = unitStartCol + offset,
+                colSpan = 1,
+                scheduleCode = schedCode,
+                isUnitGroup = false
+              )
+            )
+          }
+        }
       }
     } else {
       // Fallback when rake formation isn't loaded: extract tokens from itemLabels + itemSchedules
       val keys = (entry.itemLabels.keys + entry.itemSchedules.keys).distinct().sorted()
-      keys.forEach { key ->
+      var currentCol = 0
+      keys.forEachIndexed { targetIdx, key ->
         val schedType = RakeScheduleType.fromRaw(entry.itemSchedules[key])
         val code = shortCodeForSchedule(schedType)
         val labelTokens = entry.itemLabels[key].orEmpty()
           .split("+")
           .map(String::trim)
           .filter(String::isNotBlank)
-        if (labelTokens.isEmpty()) {
-          filled.add(
+          .ifEmpty { listOf(key) }
+        val unitStartCol = currentCol
+        labelTokens.forEach { tok ->
+          filledCells.add(
             JobCardCoachCell(
-              position = filled.size + 1,
-              coachNumberDisplay = key,
-              scheduleCode = code
+              position = currentCol + 1,
+              coachNumberDisplay = tok,
+              scheduleCode = code,
+              unitIndex = if (isUnitGrouped) targetIdx else null
+            )
+          )
+          currentCol += 1
+        }
+        if (isUnitGrouped) {
+          filledSpans.add(
+            JobCardScheduleSpan(
+              startCol = unitStartCol,
+              colSpan = labelTokens.size,
+              scheduleCode = code,
+              isUnitGroup = true
             )
           )
         } else {
-          labelTokens.forEach { tok ->
-            filled.add(
-              JobCardCoachCell(
-                position = filled.size + 1,
-                coachNumberDisplay = tok,
-                scheduleCode = code
+          for (offset in labelTokens.indices) {
+            filledSpans.add(
+              JobCardScheduleSpan(
+                startCol = unitStartCol + offset,
+                colSpan = 1,
+                scheduleCode = code,
+                isUnitGroup = false
               )
             )
           }
@@ -287,18 +393,28 @@ object JobCardEngine {
       }
     }
 
-    val totalColumns = maxOf(DEFAULT_GRID_COLUMNS, filled.size)
-    while (filled.size < totalColumns) {
-      filled.add(
+    val totalColumns = maxOf(DEFAULT_GRID_COLUMNS, filledCells.size)
+    while (filledCells.size < totalColumns) {
+      val colIdx = filledCells.size
+      filledCells.add(
         JobCardCoachCell(
-          position = filled.size + 1,
+          position = colIdx + 1,
           coachNumberDisplay = "",
-          coachRoleTag = "",
-          scheduleCode = ""
+          scheduleCode = "",
+          unitIndex = null
+        )
+      )
+      filledSpans.add(
+        JobCardScheduleSpan(
+          startCol = colIdx,
+          colSpan = 1,
+          scheduleCode = "",
+          isUnitGroup = false
         )
       )
     }
-    return filled
+
+    return filledCells to filledSpans
   }
 
   /**
@@ -369,9 +485,9 @@ object JobCardEngine {
    */
   fun buildAutoFirstLine(option: ScheduledRakeJobOption?): JobCardRepairLine? {
     if (option == null) return null
-    val scheduleTypes = extractDistinctScheduleTypes(option.entry, option.liveRake)
-    val firstLineText = buildFirstLineRepairText(scheduleTypes)
-    val primaryCoaches = extractPrimaryCoachNumbers(option.rakeName, option.liveRake)
+    val scheduleCodes = extractUnitOrCoachScheduleCodes(option.entry, option.liveRake, option.categoryEnum)
+    val firstLineText = buildFirstLineRepairText(scheduleCodes)
+    val primaryCoaches = extractPrimaryCoachNumbers(option.rakeName, option.liveRake, option.categoryEnum)
     if (firstLineText.isBlank() && primaryCoaches.isEmpty()) return null
     return JobCardRepairLine(
       id = "auto_schedule_line",
@@ -399,7 +515,7 @@ object JobCardEngine {
     bottomExtraLines: List<JobCardRepairLine> = emptyList()
   ): JobCardSheetDocument {
     val hasSchedule = option != null
-    val coachCells = buildCoachCells(option)
+    val (coachCells, scheduleSpans) = buildCoachGrid(option)
     val dateDisplay = if (hasSchedule) formatJobCardDate(scheduleDate) else ""
     val rakeNoDisplay = if (hasSchedule) option!!.compactRakeNumber else ""
     val autoFirst = buildAutoFirstLine(option)?.let { base ->
@@ -421,6 +537,7 @@ object JobCardEngine {
       issuedTime = if (hasSchedule) issuedTime.trim() else "",
       issuedByName = if (hasSchedule) issuedByName.trim() else "",
       coachCells = coachCells,
+      scheduleSpans = scheduleSpans,
       repairLines = assembleLines(topExtraLines),
       hasSelectedSchedule = hasSchedule
     )
@@ -432,6 +549,7 @@ object JobCardEngine {
       issuedTime = if (hasSchedule) issuedTime.trim() else "",
       issuedByName = if (hasSchedule) issuedByName.trim() else "",
       coachCells = coachCells,
+      scheduleSpans = scheduleSpans,
       repairLines = assembleLines(bottomExtraLines),
       hasSelectedSchedule = hasSchedule
     )
