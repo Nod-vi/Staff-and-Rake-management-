@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.DutyDateLock
+import com.example.model.LeaveRecord
 import com.example.model.ShiftSlotAssignment
 import com.example.model.StaffMember
 import com.example.model.UserRole
@@ -89,6 +91,7 @@ import java.time.LocalDate
 fun TomorrowsDutiesScreen(
   staffList: List<StaffMember>,
   assignments: List<ShiftSlotAssignment>,
+  leaves: List<LeaveRecord> = emptyList(),
   userRole: UserRole = UserRole.SUPERVISOR,
   roleAccess: com.example.model.ResolvedRoleAccess = com.example.model.RoleAccessPolicy.resolve(userRole, emptyMap()),
   dutyLocks: List<DutyDateLock> = emptyList(),
@@ -106,6 +109,7 @@ fun TomorrowsDutiesScreen(
   var baseTodayEpoch by rememberSaveable { mutableStateOf(LocalDate.now().toEpochDay()) }
   val baseToday = remember(baseTodayEpoch) { LocalDate.ofEpochDay(baseTodayEpoch) }
   var isExporting by remember { mutableStateOf(false) }
+  var showWeeklyRosterDialog by rememberSaveable { mutableStateOf(false) }
   val canShowShareOptions =
     userRole == UserRole.STOREMATE ||
       roleAccess.canExportDuties ||
@@ -311,6 +315,35 @@ fun TomorrowsDutiesScreen(
                   Text("PDF")
                 }
               }
+            }
+
+            OutlinedButton(
+              onClick = { showWeeklyRosterDialog = true },
+              enabled = !isExporting,
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+              ),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("download_weekly_roster_button"),
+              contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+              shape = RoundedCornerShape(16.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.Download,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = "Download Weekly Roster (PDF)",
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
             }
 
             if (roleAccess.canApproveDuties) {
@@ -572,6 +605,19 @@ fun TomorrowsDutiesScreen(
         Spacer(modifier = Modifier.height(16.dp))
       }
     }
+  }
+
+  if (showWeeklyRosterDialog) {
+    WeeklyRosterDownloadDialog(
+      initialReferenceDate = sheet.tomorrowDate,
+      staffList = staffList,
+      assignments = assignments,
+      leaves = leaves,
+      includeShunter = effectiveExportShunter,
+      canSharePdf = canShowShareOptions,
+      onNotifyMessage = onNotifyMessage,
+      onDismiss = { showWeeklyRosterDialog = false }
+    )
   }
 }
 

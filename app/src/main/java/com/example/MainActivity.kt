@@ -1221,6 +1221,7 @@ private fun PpioRosterShell(
                   DepotTab.DUTIES -> TomorrowsDutiesScreen(
                     staffList = staffList,
                     assignments = assignments,
+                    leaves = leaves,
                     userRole = activeRole,
                     roleAccess = resolvedRoleAccess,
                     dutyLocks = dutyLocks,
