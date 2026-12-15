@@ -5,6 +5,15 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+enum class JobCardSection(val label: String) {
+  ELECTRICAL("ELECTRICAL"),
+  PNEUMATIC("PNEUMATIC"),
+  MECHANICAL("MECHANICAL"),
+  ROTARY("ROTARY"),
+  BODY("BODY"),
+  MEDHA("MEDHA");
+}
+
 data class ScheduledRakeJobOption(
   val optionId: String,
   val date: LocalDate,
@@ -23,6 +32,9 @@ data class ScheduledRakeJobOption(
 
   val compactRakeNumber: String
     get() = JobCardEngine.formatCompactRakeNumber(rakeName, liveRake, categoryEnum)
+
+  val applicableSections: List<JobCardSection>
+    get() = JobCardEngine.sectionsForCategory(categoryEnum)
 
   val scheduleSummary: String
     get() = JobCardEngine.extractUnitOrCoachScheduleCodes(entry, liveRake, categoryEnum)
@@ -70,6 +82,7 @@ data class JobCardRepairLine(
 )
 
 data class JobCardSlipData(
+  val section: JobCardSection? = null,
   val sectionName: String,
   val dateDisplay: String,
   val rakeNumberDisplay: String,
@@ -86,19 +99,58 @@ data class JobCardSheetDocument(
   val rakeName: String,
   val compactRakeNumber: String,
   val hasSelectedSchedule: Boolean,
-  val topSlip: JobCardSlipData,
-  val bottomSlip: JobCardSlipData
-)
+  val slips: List<JobCardSlipData>
+) {
+  val pageCount: Int
+    get() = ((slips.size + 1) / 2).coerceAtLeast(1)
+}
 
 object JobCardEngine {
 
   const val DEFAULT_GRID_COLUMNS = 16
-  const val DEFAULT_TOP_SECTION = "Electrical"
-  const val DEFAULT_BOTTOM_SECTION = "Pneumatic"
   const val HEADER_TITLE = "South Central Railway/ EMU Car Shed/ MLY. Job-Card."
 
   private val jobCardDateFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("dd/MM/yy", Locale.ENGLISH)
+
+  /**
+   * Returns the exact sections that receive a Job Card for each rake category:
+   * - 3-Phase EMU, 3-Phase MEMU, Spare Unit: first 6 sections
+   *   (ELECTRICAL, PNEUMATIC, MECHANICAL, ROTARY, BODY, MEDHA)
+   * - BHEL MEMU & Conventional EMU: first 6 sections EXCEPT MEDHA (5 cards)
+   *   (ELECTRICAL, PNEUMATIC, MECHANICAL, ROTARY, BODY)
+   * - Vande Bharat: 5 sections EXCEPT BODY
+   *   (ELECTRICAL, PNEUMATIC, MECHANICAL, ROTARY, MEDHA)
+   */
+  fun sectionsForCategory(category: RakeCategory): List<JobCardSection> = when (category) {
+    RakeCategory.EMU_3PHASE_12CAR,
+    RakeCategory.MEMU_3PHASE_12CAR,
+    RakeCategory.SPARE_UNIT -> listOf(
+      JobCardSection.ELECTRICAL,
+      JobCardSection.PNEUMATIC,
+      JobCardSection.MECHANICAL,
+      JobCardSection.ROTARY,
+      JobCardSection.BODY,
+      JobCardSection.MEDHA
+    )
+
+    RakeCategory.MEMU_BHEL,
+    RakeCategory.EMU_CONV_9CAR -> listOf(
+      JobCardSection.ELECTRICAL,
+      JobCardSection.PNEUMATIC,
+      JobCardSection.MECHANICAL,
+      JobCardSection.ROTARY,
+      JobCardSection.BODY
+    )
+
+    RakeCategory.VANDE_BHARAT -> listOf(
+      JobCardSection.ELECTRICAL,
+      JobCardSection.PNEUMATIC,
+      JobCardSection.MECHANICAL,
+      JobCardSection.ROTARY,
+      JobCardSection.MEDHA
+    )
+  }
 
   fun formatJobCardDate(date: LocalDate): String = date.format(jobCardDateFormatter)
 
@@ -282,7 +334,7 @@ object JobCardEngine {
    * Builds the top-right Coach row and unit-grouped (or coach-wise for Conventional EMU) Schedule row.
    * - Vande Bharat & 3-Phase EMU: DTC coach numbers are always FULL; no DTC/DMC tags are added.
    * - All rakes except Conventional EMU: coaches are grouped into basic units and each unit gets one
-   *   merged schedule span in the bottom row.
+   *   merged schedule span showing the full schedule type in the bottom row.
    * - When [option] is null, returns 16 blank cells so only the printed grid is shown.
    */
   fun buildCoachGrid(option: ScheduledRakeJobOption?): Pair<List<JobCardCoachCell>, List<JobCardScheduleSpan>> {
@@ -314,7 +366,7 @@ object JobCardEngine {
       var currentCol = 0
       targets.forEachIndexed { targetIdx, target ->
         val schedType = RakeScheduleType.fromRaw(entry.itemSchedules[target.key])
-        val schedCode = fullGridLabelForSchedule(schedType)
+        val schedLabel = fullGridLabelForSchedule(schedType)
         val unitStartCol = currentCol
 
         target.coaches.forEach { coach ->
@@ -330,7 +382,7 @@ object JobCardEngine {
             JobCardCoachCell(
               position = currentCol + 1,
               coachNumberDisplay = displayNum,
-              scheduleCode = schedCode,
+              scheduleCode = schedLabel,
               unitIndex = if (isUnitGrouped) targetIdx else null
             )
           )
@@ -343,7 +395,7 @@ object JobCardEngine {
             JobCardScheduleSpan(
               startCol = unitStartCol,
               colSpan = unitSpanSize,
-              scheduleCode = schedCode,
+              scheduleCode = schedLabel,
               isUnitGroup = true
             )
           )
@@ -353,7 +405,7 @@ object JobCardEngine {
               JobCardScheduleSpan(
                 startCol = unitStartCol + offset,
                 colSpan = 1,
-                scheduleCode = schedCode,
+                scheduleCode = schedLabel,
                 isUnitGroup = false
               )
             )
@@ -361,12 +413,11 @@ object JobCardEngine {
         }
       }
     } else {
-      // Fallback when rake formation isn't loaded: extract tokens from itemLabels + itemSchedules
       val keys = (entry.itemLabels.keys + entry.itemSchedules.keys).distinct().sorted()
       var currentCol = 0
       keys.forEachIndexed { targetIdx, key ->
         val schedType = RakeScheduleType.fromRaw(entry.itemSchedules[key])
-        val code = fullGridLabelForSchedule(schedType)
+        val label = fullGridLabelForSchedule(schedType)
         val labelTokens = entry.itemLabels[key].orEmpty()
           .split("+")
           .map(String::trim)
@@ -378,7 +429,7 @@ object JobCardEngine {
             JobCardCoachCell(
               position = currentCol + 1,
               coachNumberDisplay = tok,
-              scheduleCode = code,
+              scheduleCode = label,
               unitIndex = if (isUnitGrouped) targetIdx else null
             )
           )
@@ -389,7 +440,7 @@ object JobCardEngine {
             JobCardScheduleSpan(
               startCol = unitStartCol,
               colSpan = labelTokens.size,
-              scheduleCode = code,
+              scheduleCode = label,
               isUnitGroup = true
             )
           )
@@ -399,7 +450,7 @@ object JobCardEngine {
               JobCardScheduleSpan(
                 startCol = unitStartCol + offset,
                 colSpan = 1,
-                scheduleCode = code,
+                scheduleCode = label,
                 isUnitGroup = false
               )
             )
@@ -515,67 +566,77 @@ object JobCardEngine {
   }
 
   /**
-   * Builds the complete 2-slip Job Card sheet (Top: Electrical, Bottom: Pneumatic).
-   * When [option] is null, produces the clean blank printed template with empty handwritten fields.
+   * Builds ALL applicable Job Cards for [option] based on its rake category:
+   * - 3-Phase EMU / 3-Phase MEMU / Spare Unit: 6 cards (ELECTRICAL, PNEUMATIC, MECHANICAL, ROTARY, BODY, MEDHA)
+   * - BHEL MEMU / Conventional EMU: 5 cards (ELECTRICAL, PNEUMATIC, MECHANICAL, ROTARY, BODY — no MEDHA)
+   * - Vande Bharat: 5 cards (ELECTRICAL, PNEUMATIC, MECHANICAL, ROTARY, MEDHA — no BODY)
+   * - Blank form ([option] == null): 2 blank printed template slips (1 printable A4 landscape sheet).
    */
   fun buildSheetDocument(
     scheduleDate: LocalDate,
     option: ScheduledRakeJobOption?,
-    topSectionName: String = DEFAULT_TOP_SECTION,
-    bottomSectionName: String = DEFAULT_BOTTOM_SECTION,
     issuedTime: String = "",
     issuedByName: String = "",
     customFirstLineText: String? = null,
-    topExtraLines: List<JobCardRepairLine> = emptyList(),
-    bottomExtraLines: List<JobCardRepairLine> = emptyList()
+    extraLinesBySection: Map<JobCardSection, List<JobCardRepairLine>> = emptyMap()
   ): JobCardSheetDocument {
-    val hasSchedule = option != null
     val (coachCells, scheduleSpans) = buildCoachGrid(option)
-    val dateDisplay = if (hasSchedule) formatJobCardDate(scheduleDate) else ""
-    val rakeNoDisplay = if (hasSchedule) option!!.compactRakeNumber else ""
+
+    if (option == null) {
+      val blankSlip = JobCardSlipData(
+        section = null,
+        sectionName = "",
+        dateDisplay = "",
+        rakeNumberDisplay = "",
+        issuedTime = "",
+        issuedByName = "",
+        coachCells = coachCells,
+        scheduleSpans = scheduleSpans,
+        repairLines = emptyList(),
+        hasSelectedSchedule = false
+      )
+      return JobCardSheetDocument(
+        scheduleDate = scheduleDate,
+        rakeName = "",
+        compactRakeNumber = "",
+        hasSelectedSchedule = false,
+        slips = listOf(blankSlip, blankSlip)
+      )
+    }
+
+    val dateDisplay = formatJobCardDate(scheduleDate)
+    val rakeNoDisplay = option.compactRakeNumber
     val autoFirst = buildAutoFirstLine(option)?.let { base ->
       if (!customFirstLineText.isNullOrBlank()) base.copy(repairText = customFirstLineText.trim()) else base
     }
+    val sections = sectionsForCategory(option.categoryEnum)
 
-    fun assembleLines(extra: List<JobCardRepairLine>): List<JobCardRepairLine> {
-      if (!hasSchedule && extra.isEmpty()) return emptyList()
-      return buildList {
+    val slips = sections.map { section ->
+      val sectionExtras = extraLinesBySection[section].orEmpty()
+      val lines = buildList {
         if (autoFirst != null) add(autoFirst)
-        addAll(extra)
+        addAll(sectionExtras)
       }
+      JobCardSlipData(
+        section = section,
+        sectionName = section.label,
+        dateDisplay = dateDisplay,
+        rakeNumberDisplay = rakeNoDisplay,
+        issuedTime = issuedTime.trim(),
+        issuedByName = issuedByName.trim(),
+        coachCells = coachCells,
+        scheduleSpans = scheduleSpans,
+        repairLines = lines,
+        hasSelectedSchedule = true
+      )
     }
-
-    val topSlip = JobCardSlipData(
-      sectionName = if (hasSchedule) topSectionName.trim() else "",
-      dateDisplay = dateDisplay,
-      rakeNumberDisplay = rakeNoDisplay,
-      issuedTime = if (hasSchedule) issuedTime.trim() else "",
-      issuedByName = if (hasSchedule) issuedByName.trim() else "",
-      coachCells = coachCells,
-      scheduleSpans = scheduleSpans,
-      repairLines = assembleLines(topExtraLines),
-      hasSelectedSchedule = hasSchedule
-    )
-
-    val bottomSlip = JobCardSlipData(
-      sectionName = if (hasSchedule) bottomSectionName.trim() else "",
-      dateDisplay = dateDisplay,
-      rakeNumberDisplay = rakeNoDisplay,
-      issuedTime = if (hasSchedule) issuedTime.trim() else "",
-      issuedByName = if (hasSchedule) issuedByName.trim() else "",
-      coachCells = coachCells,
-      scheduleSpans = scheduleSpans,
-      repairLines = assembleLines(bottomExtraLines),
-      hasSelectedSchedule = hasSchedule
-    )
 
     return JobCardSheetDocument(
       scheduleDate = scheduleDate,
-      rakeName = option?.rakeName.orEmpty(),
+      rakeName = option.rakeName,
       compactRakeNumber = rakeNoDisplay,
-      hasSelectedSchedule = hasSchedule,
-      topSlip = topSlip,
-      bottomSlip = bottomSlip
+      hasSelectedSchedule = true,
+      slips = slips
     )
   }
 }

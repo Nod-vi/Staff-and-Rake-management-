@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,6 +69,7 @@ import com.example.data.StagedRakeScheduleDraft
 import com.example.model.DailyRakeScheduleRecord
 import com.example.model.JobCardEngine
 import com.example.model.JobCardRepairLine
+import com.example.model.JobCardSection
 import com.example.model.OnlineDefectEngine
 import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
@@ -100,7 +103,7 @@ private val jobCardHeaderDateFormatter: DateTimeFormatter =
 
 private const val BLANK_TEMPLATE_OPTION_ID = "__BLANK_TEMPLATE__"
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun JobCardsScreen(
   rakes: List<RakeFormation>,
@@ -132,8 +135,6 @@ fun JobCardsScreen(
     )
   }
 
-  // Track user selection: defaults automatically to the first scheduled rake as soon as a schedule exists,
-  // or falls back to BLANK_TEMPLATE_OPTION_ID (printed template only) when no schedule is added.
   var selectedOptionId by rememberSaveable { mutableStateOf<String?>(null) }
   var userExplicitlyChoseBlank by rememberSaveable { mutableStateOf(false) }
 
@@ -144,7 +145,7 @@ fun JobCardsScreen(
         selectedOptionId = BLANK_TEMPLATE_OPTION_ID
       }
       userExplicitlyChoseBlank && selectedOptionId == BLANK_TEMPLATE_OPTION_ID -> {
-        // Keep blank form only while user intentionally chose blank on the same date
+        // Keep blank template if user intentionally picked it on this date
       }
       selectedOptionId == null || selectedOptionId !in validIds -> {
         selectedOptionId = scheduledOptions.first().optionId
@@ -161,22 +162,29 @@ fun JobCardsScreen(
     }
   }
 
-  // Editable Job Card preparation fields (reset cleanly when switching scheduled rake)
-  var topSectionName by rememberSaveable { mutableStateOf(JobCardEngine.DEFAULT_TOP_SECTION) }
-  var bottomSectionName by rememberSaveable { mutableStateOf(JobCardEngine.DEFAULT_BOTTOM_SECTION) }
+  val applicableSections = remember(selectedOption?.optionId, selectedOption?.categoryEnum) {
+    selectedOption?.applicableSections.orEmpty()
+  }
+
+  var activeSectionName by rememberSaveable(selectedOption?.optionId) {
+    mutableStateOf(applicableSections.firstOrNull()?.name ?: JobCardSection.ELECTRICAL.name)
+  }
+  val activeSection = remember(activeSectionName, applicableSections) {
+    applicableSections.firstOrNull { it.name == activeSectionName }
+      ?: applicableSections.firstOrNull()
+      ?: JobCardSection.ELECTRICAL
+  }
+
   var issuedTime by rememberSaveable { mutableStateOf("") }
   var issuedByName by rememberSaveable { mutableStateOf(defaultIssuedByName) }
   var customFirstLineText by remember(selectedOption?.optionId, selectedOption?.scheduleSummary) {
     mutableStateOf(JobCardEngine.buildAutoFirstLine(selectedOption)?.repairText.orEmpty())
   }
-  var topExtraLines by remember(selectedOption?.optionId) {
-    mutableStateOf<List<JobCardRepairLine>>(emptyList())
-  }
-  var bottomExtraLines by remember(selectedOption?.optionId) {
-    mutableStateOf<List<JobCardRepairLine>>(emptyList())
+  var extraLinesBySection by remember(selectedOption?.optionId) {
+    mutableStateOf<Map<JobCardSection, List<JobCardRepairLine>>>(emptyMap())
   }
 
-  var editingTopCard by rememberSaveable { mutableStateOf(true) }
+  var showAllCardsPreview by rememberSaveable { mutableStateOf(false) }
   var rakeDropdownExpanded by remember { mutableStateOf(false) }
   var showAddRepairDialog by remember { mutableStateOf(false) }
   var isExporting by remember { mutableStateOf(false) }
@@ -199,24 +207,18 @@ fun JobCardsScreen(
   val sheetDocument = remember(
     selectedDate,
     selectedOption,
-    topSectionName,
-    bottomSectionName,
     issuedTime,
     issuedByName,
     customFirstLineText,
-    topExtraLines,
-    bottomExtraLines
+    extraLinesBySection
   ) {
     JobCardEngine.buildSheetDocument(
       scheduleDate = selectedDate,
       option = selectedOption,
-      topSectionName = topSectionName,
-      bottomSectionName = bottomSectionName,
       issuedTime = issuedTime,
       issuedByName = issuedByName,
       customFirstLineText = customFirstLineText,
-      topExtraLines = topExtraLines,
-      bottomExtraLines = bottomExtraLines
+      extraLinesBySection = extraLinesBySection
     )
   }
 
@@ -231,7 +233,7 @@ fun JobCardsScreen(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-      // 1. Header & Schedule Rake Selector Card
+      // 1. Header, Date Stepper, Scheduled Rake Dropdown & Download Actions
       item(key = "job_cards_controls") {
         GlassTile(
           shape = RoundedCornerShape(24.dp),
@@ -242,7 +244,6 @@ fun JobCardsScreen(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
           ) {
-            // Date Stepper
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
@@ -307,7 +308,6 @@ fun JobCardsScreen(
               }
             }
 
-            // Scheduled Rake Dropdown
             ExposedDropdownMenuBox(
               expanded = rakeDropdownExpanded,
               onExpandedChange = { rakeDropdownExpanded = !rakeDropdownExpanded },
@@ -347,7 +347,7 @@ fun JobCardsScreen(
                           fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                          text = "${option.roadDisplayLabel} · ${option.entry.categoryEnum.shortLabel}",
+                          text = "${option.roadDisplayLabel} · ${option.categoryEnum.shortLabel} · ${option.applicableSections.size} Job Cards",
                           style = MaterialTheme.typography.labelSmall,
                           color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -391,34 +391,35 @@ fun JobCardsScreen(
               }
             }
 
-            // Status pill showing whether schedule auto-fill is active
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              if (selectedOption != null) {
+            // Status summary pill
+            if (selectedOption != null) {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 GlassPillBadge(
-                  text = "AUTO-FILLED · ${selectedOption.roadShortLabel} · ${selectedOption.scheduleSummary.uppercase()}",
+                  text = "${sheetDocument.slips.size} JOB CARDS READY (${sheetDocument.pageCount} A4 PAGES) · ${selectedOption.categoryEnum.shortLabel.uppercase()}",
                   tintColor = SignalEmeraldContainer.copy(alpha = 0.72f),
                   textColor = SignalEmeraldOnContainer,
                   borderColor = SignalEmerald
                 )
-              } else {
-                GlassPillBadge(
-                  text = if (scheduledOptions.isEmpty()) {
-                    "NO SCHEDULE ON THIS DATE · PRINTED TEMPLATE"
-                  } else {
-                    "BLANK PRINTED TEMPLATE MODE"
-                  },
-                  tintColor = SafetyAmberContainer.copy(alpha = 0.72f),
-                  textColor = SafetyAmberOnContainer,
-                  borderColor = SafetyAmber
+                Text(
+                  text = "Sections: ${applicableSections.joinToString(" · ") { it.label }}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
               }
+            } else {
+              GlassPillBadge(
+                text = if (scheduledOptions.isEmpty()) {
+                  "NO SCHEDULE ON THIS DATE · PRINTED TEMPLATE"
+                } else {
+                  "BLANK PRINTED TEMPLATE MODE"
+                },
+                tintColor = SafetyAmberContainer.copy(alpha = 0.72f),
+                textColor = SafetyAmberOnContainer,
+                borderColor = SafetyAmber
+              )
             }
 
-            // Download & Share PDF Action Row
+            // Download & Share PDF buttons
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -431,7 +432,7 @@ fun JobCardsScreen(
                       val result = JobCardPdfExporter.downloadPdfToDevice(context, sheetDocument)
                       lastDownload = result
                       val where = if (result.savedToPublicDownloads) "Downloads" else "app storage"
-                      onNotifyMessage("Job Card PDF saved to $where: ${result.fileName}")
+                      onNotifyMessage("Saved ${sheetDocument.slips.size} Job Card(s) to $where: ${result.fileName}")
                     } catch (e: Exception) {
                       onNotifyMessage("PDF download failed: ${e.localizedMessage ?: "Error"}")
                     } finally {
@@ -450,7 +451,11 @@ fun JobCardsScreen(
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                  text = if (isExporting) "Generating PDF..." else "Download Job Card PDF",
+                  text = when {
+                    isExporting -> "Generating PDF..."
+                    sheetDocument.hasSelectedSchedule -> "Download All ${sheetDocument.slips.size} Job Cards (PDF)"
+                    else -> "Download Blank Job Card (PDF)"
+                  },
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis
                 )
@@ -485,7 +490,6 @@ fun JobCardsScreen(
               }
             }
 
-            // Instant Open PDF confirmation strip after downloading
             val downloaded = lastDownload
             if (downloaded != null) {
               Surface(
@@ -537,7 +541,7 @@ fun JobCardsScreen(
         }
       }
 
-      // 2. Job Card Preparation Editor (when a schedule is selected)
+      // 2. Multi-Section Preparation Editor (when a schedule is selected)
       if (selectedOption != null) {
         item(key = "job_cards_editor") {
           GlassTile(
@@ -550,54 +554,41 @@ fun JobCardsScreen(
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
               Text(
-                text = "Job Card Details & Repairs",
+                text = "Prepare Section Job Cards (${applicableSections.size})",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
               )
 
-              // Slip selector (Top: Electrical / Bottom: Pneumatic)
-              Row(
+              // Applicable Section selector chips (5, 6, or 7 sections depending on rake type)
+              FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
               ) {
-                FilterChip(
-                  selected = editingTopCard,
-                  onClick = { editingTopCard = true },
-                  label = { Text("Top Card: ${topSectionName.ifBlank { "Card 1" }}") },
-                  modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("job_card_edit_top_chip")
-                )
-                FilterChip(
-                  selected = !editingTopCard,
-                  onClick = { editingTopCard = false },
-                  label = { Text("Bottom Card: ${bottomSectionName.ifBlank { "Card 2" }}") },
-                  modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("job_card_edit_bottom_chip")
-                )
+                applicableSections.forEach { section ->
+                  val extraCount = extraLinesBySection[section].orEmpty().size
+                  FilterChip(
+                    selected = activeSection == section,
+                    onClick = { activeSectionName = section.name },
+                    label = {
+                      Text(
+                        text = if (extraCount > 0) "${section.label} (+$extraCount)" else section.label,
+                        maxLines = 1
+                      )
+                    },
+                    modifier = Modifier
+                      .heightIn(min = 48.dp)
+                      .testTag("job_card_section_chip_${section.name}")
+                  )
+                }
               }
 
-              // Section Name + Issued Time row
+              // Common fields across all prepared cards for this rake
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
               ) {
-                OutlinedTextField(
-                  value = if (editingTopCard) topSectionName else bottomSectionName,
-                  onValueChange = { value ->
-                    if (editingTopCard) topSectionName = value else bottomSectionName = value
-                    lastDownload = null
-                  },
-                  label = { Text("Section") },
-                  singleLine = true,
-                  modifier = Modifier
-                    .weight(1f)
-                    .testTag("job_card_section_input")
-                )
                 OutlinedTextField(
                   value = issuedTime,
                   onValueChange = {
@@ -608,12 +599,23 @@ fun JobCardsScreen(
                   placeholder = { Text("e.g. 08:30") },
                   singleLine = true,
                   modifier = Modifier
-                    .weight(0.8f)
+                    .weight(0.85f)
                     .testTag("job_card_issued_time_input")
+                )
+                OutlinedTextField(
+                  value = issuedByName,
+                  onValueChange = {
+                    issuedByName = it
+                    lastDownload = null
+                  },
+                  label = { Text("Issued In-Charge (Optional)") },
+                  singleLine = true,
+                  modifier = Modifier
+                    .weight(1.15f)
+                    .testTag("job_card_issued_by_input")
                 )
               }
 
-              // First Line Schedule Text (auto-populated from schedule, editable)
               OutlinedTextField(
                 value = customFirstLineText,
                 onValueChange = {
@@ -627,22 +629,8 @@ fun JobCardsScreen(
                   .testTag("job_card_first_line_input")
               )
 
-              // Issued By In-Charge (optional)
-              OutlinedTextField(
-                value = issuedByName,
-                onValueChange = {
-                  issuedByName = it
-                  lastDownload = null
-                },
-                label = { Text("Issued In-Charge Name (Optional)") },
-                singleLine = true,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("job_card_issued_by_input")
-              )
-
-              // Additional repair lines for active slip
-              val activeExtraLines = if (editingTopCard) topExtraLines else bottomExtraLines
+              // Add repair line / Import defects for the currently selected section
+              val activeExtraLines = extraLinesBySection[activeSection].orEmpty()
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -658,13 +646,19 @@ fun JobCardsScreen(
                 ) {
                   Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text("Add Repair Line", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(
+                    text = "Add to ${activeSection.label}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
                 }
 
                 if (activeDefectsForSelectedRake.isNotEmpty()) {
                   OutlinedButton(
                     onClick = {
-                      val existingKeys = activeExtraLines.map { "${it.coachNumbers.joinToString(",")}|${it.repairText}" }.toSet()
+                      val existingKeys = activeExtraLines
+                        .map { "${it.coachNumbers.joinToString(",")}|${it.repairText}" }
+                        .toSet()
                       val imported = activeDefectsForSelectedRake.mapNotNull { defect ->
                         val coachNum = defect.coachNumber.trim()
                         val desc = defect.defectDescription.trim()
@@ -682,12 +676,12 @@ fun JobCardsScreen(
                         }
                       }
                       if (imported.isEmpty()) {
-                        onNotifyMessage("All open defects for ${selectedOption.rakeName} are already added.")
+                        onNotifyMessage("All open defects are already added to ${activeSection.label}.")
                       } else {
                         val merged = renumberExtraLines(activeExtraLines + imported)
-                        if (editingTopCard) topExtraLines = merged else bottomExtraLines = merged
+                        extraLinesBySection = extraLinesBySection + (activeSection to merged)
                         lastDownload = null
-                        onNotifyMessage("Imported ${imported.size} open defect(s) into ${if (editingTopCard) topSectionName else bottomSectionName} card.")
+                        onNotifyMessage("Imported ${imported.size} defect(s) into ${activeSection.label} Job Card.")
                       }
                     },
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -751,7 +745,11 @@ fun JobCardsScreen(
                       IconButton(
                         onClick = {
                           val updated = renumberExtraLines(activeExtraLines.filterNot { it.id == line.id })
-                          if (editingTopCard) topExtraLines = updated else bottomExtraLines = updated
+                          extraLinesBySection = if (updated.isEmpty()) {
+                            extraLinesBySection - activeSection
+                          } else {
+                            extraLinesBySection + (activeSection to updated)
+                          }
                           lastDownload = null
                         },
                         modifier = Modifier
@@ -773,8 +771,8 @@ fun JobCardsScreen(
         }
       }
 
-      // 3. Live Reference-Style Sheet Preview (Top Card + Bottom Card)
-      item(key = "job_card_preview_top") {
+      // 3. Live Reference-Style Sheet Preview
+      item(key = "job_card_preview_container") {
         GlassTile(
           shape = RoundedCornerShape(22.dp),
           topColor = GlassSurfaceBright,
@@ -782,25 +780,67 @@ fun JobCardsScreen(
         ) {
           Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
           ) {
-            JobCardSlipPreviewCard(
-              slip = sheetDocument.topSlip,
-              slipBadge = if (sheetDocument.hasSelectedSchedule) {
-                "SHEET TOP HALF · ${sheetDocument.topSlip.sectionName.uppercase()}"
-              } else {
-                "SHEET TOP HALF · PRINTED TEMPLATE"
+            if (sheetDocument.hasSelectedSchedule) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Text(
+                  text = if (showAllCardsPreview) {
+                    "All ${sheetDocument.slips.size} Prepared Job Cards"
+                  } else {
+                    "Preview: ${activeSection.label} Job Card"
+                  },
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface
+                )
+                TextButton(
+                  onClick = { showAllCardsPreview = !showAllCardsPreview },
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("job_card_toggle_preview_all")
+                ) {
+                  Text(if (showAllCardsPreview) "Show Selected Only" else "Preview All (${sheetDocument.slips.size})")
+                }
               }
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            JobCardSlipPreviewCard(
-              slip = sheetDocument.bottomSlip,
-              slipBadge = if (sheetDocument.hasSelectedSchedule) {
-                "SHEET BOTTOM HALF · ${sheetDocument.bottomSlip.sectionName.uppercase()}"
+
+              val slipsToRender = if (showAllCardsPreview) {
+                sheetDocument.slips
               } else {
-                "SHEET BOTTOM HALF · PRINTED TEMPLATE"
+                listOfNotNull(
+                  sheetDocument.slips.firstOrNull { it.section == activeSection }
+                    ?: sheetDocument.slips.firstOrNull()
+                )
               }
-            )
+
+              slipsToRender.forEachIndexed { idx, slip ->
+                if (idx > 0) {
+                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                val cardPosition = sheetDocument.slips.indexOf(slip).coerceAtLeast(0) + 1
+                val pageNo = (cardPosition + 1) / 2
+                val halfLabel = if (cardPosition % 2 == 1) "TOP" else "BOTTOM"
+                JobCardSlipPreviewCard(
+                  slip = slip,
+                  slipBadge = "CARD $cardPosition/${sheetDocument.slips.size} (PAGE $pageNo $halfLabel) · ${slip.sectionName}"
+                )
+              }
+            } else {
+              // Blank printed template preview (Top + Bottom slips)
+              sheetDocument.slips.forEachIndexed { idx, slip ->
+                if (idx > 0) {
+                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                JobCardSlipPreviewCard(
+                  slip = slip,
+                  slipBadge = if (idx == 0) "SHEET TOP HALF · PRINTED TEMPLATE" else "SHEET BOTTOM HALF · PRINTED TEMPLATE"
+                )
+              }
+            }
           }
         }
       }
@@ -811,26 +851,30 @@ fun JobCardsScreen(
     }
   }
 
-  if (showAddRepairDialog) {
+  if (showAddRepairDialog && selectedOption != null) {
     AddJobCardRepairDialog(
-      sectionLabel = if (editingTopCard) topSectionName else bottomSectionName,
-      availableCoaches = selectedOption?.liveRake?.sortedCoaches?.map { it.coachNumber.trim() }
+      sectionLabel = activeSection.label,
+      totalSectionCount = applicableSections.size,
+      availableCoaches = selectedOption.liveRake?.sortedCoaches?.map { it.coachNumber.trim() }
         ?.filter { it.isNotBlank() }.orEmpty(),
-      onAddLine = { coachNo, repairText, attentionPaid, applyToBoth ->
-        val newLine = JobCardRepairLine(
+      onAddLine = { coachNo, repairText, attentionPaid, applyToAllSections ->
+        val baseLine = JobCardRepairLine(
           id = UUID.randomUUID().toString(),
           slNo = "",
           coachNumbers = listOfNotNull(coachNo.trim().takeIf { it.isNotBlank() }),
           repairText = repairText.trim(),
           attentionPaid = attentionPaid.trim()
         )
-        if (applyToBoth) {
-          topExtraLines = renumberExtraLines(topExtraLines + newLine)
-          bottomExtraLines = renumberExtraLines(bottomExtraLines + newLine.copy(id = UUID.randomUUID().toString()))
-        } else if (editingTopCard) {
-          topExtraLines = renumberExtraLines(topExtraLines + newLine)
+        extraLinesBySection = if (applyToAllSections) {
+          val updated = extraLinesBySection.toMutableMap()
+          applicableSections.forEach { sec ->
+            val current = updated[sec].orEmpty()
+            updated[sec] = renumberExtraLines(current + baseLine.copy(id = UUID.randomUUID().toString()))
+          }
+          updated
         } else {
-          bottomExtraLines = renumberExtraLines(bottomExtraLines + newLine)
+          val current = extraLinesBySection[activeSection].orEmpty()
+          extraLinesBySection + (activeSection to renumberExtraLines(current + baseLine))
         }
         lastDownload = null
         showAddRepairDialog = false
@@ -846,21 +890,22 @@ private fun renumberExtraLines(lines: List<JobCardRepairLine>): List<JobCardRepa
 @Composable
 private fun AddJobCardRepairDialog(
   sectionLabel: String,
+  totalSectionCount: Int,
   availableCoaches: List<String>,
-  onAddLine: (coachNo: String, repairText: String, attentionPaid: String, applyToBoth: Boolean) -> Unit,
+  onAddLine: (coachNo: String, repairText: String, attentionPaid: String, applyToAllSections: Boolean) -> Unit,
   onDismiss: () -> Unit
 ) {
   var coachNo by remember { mutableStateOf("") }
   var repairText by remember { mutableStateOf("") }
   var attentionPaid by remember { mutableStateOf("") }
-  var applyToBoth by remember { mutableStateOf(false) }
+  var applyToAllSections by remember { mutableStateOf(false) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
     modifier = Modifier.testTag("add_job_card_repair_dialog"),
     title = {
       Text(
-        text = "Add Repair Line (${sectionLabel.ifBlank { "Job Card" }})",
+        text = "Add Repair Line ($sectionLabel)",
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold
       )
@@ -899,18 +944,18 @@ private fun AddJobCardRepairDialog(
             .testTag("repair_dialog_attention_input")
         )
         FilterChip(
-          selected = applyToBoth,
-          onClick = { applyToBoth = !applyToBoth },
-          label = { Text("Add to both Electrical & Pneumatic cards") },
+          selected = applyToAllSections,
+          onClick = { applyToAllSections = !applyToAllSections },
+          label = { Text("Add to all $totalSectionCount section Job Cards") },
           modifier = Modifier
             .heightIn(min = 48.dp)
-            .testTag("repair_dialog_both_cards_chip")
+            .testTag("repair_dialog_all_sections_chip")
         )
       }
     },
     confirmButton = {
       Button(
-        onClick = { onAddLine(coachNo, repairText, attentionPaid, applyToBoth) },
+        onClick = { onAddLine(coachNo, repairText, attentionPaid, applyToAllSections) },
         enabled = repairText.isNotBlank(),
         modifier = Modifier
           .heightIn(min = 48.dp)

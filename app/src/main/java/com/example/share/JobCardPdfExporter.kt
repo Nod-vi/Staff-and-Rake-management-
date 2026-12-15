@@ -47,9 +47,11 @@ object JobCardPdfExporter {
   fun buildPlainTextSummary(doc: JobCardSheetDocument): String = buildString {
     appendLine(JobCardEngine.HEADER_TITLE)
     if (doc.hasSelectedSchedule) {
-      appendLine("Date: ${doc.topSlip.dateDisplay} | Rake No: ${doc.compactRakeNumber}")
-      appendLine("Sections: ${doc.topSlip.sectionName} & ${doc.bottomSlip.sectionName}")
-      doc.topSlip.repairLines.firstOrNull()?.let { first ->
+      val firstSlip = doc.slips.firstOrNull()
+      appendLine("Date: ${firstSlip?.dateDisplay.orEmpty()} | Rake No: ${doc.compactRakeNumber}")
+      val sectionList = doc.slips.map { it.sectionName }.filter { it.isNotBlank() }.joinToString(", ")
+      appendLine("Job Cards (${doc.slips.size}): $sectionList")
+      firstSlip?.repairLines?.firstOrNull()?.let { first ->
         if (first.repairText.isNotBlank()) {
           appendLine("Schedule: ${first.repairText}")
         }
@@ -66,22 +68,26 @@ object JobCardPdfExporter {
     val dir = File(context.cacheDir, "shared_duties").apply { mkdirs() }
     val outFile = File(dir, buildFileName(doc))
 
-    // A4 Landscape vector canvas (144 DPI equivalent) holding 2 Job-Card slips stacked vertically,
-    // faithful to the official South Central Railway / EMU Car Shed / MLY Job-Card print sheet.
+    // A4 Landscape vector canvas (144 DPI equivalent) holding 2 Job-Card slips per page,
+    // generating 1–4 pages automatically for all applicable sections (5, 6, or 7 cards).
     val pageWidth = 1684
     val pageHeight = 1190
+    val slipPairs = doc.slips.chunked(2).ifEmpty { emptyList() }
 
     val pdf = PdfDocument()
     try {
-      val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
-      val page = pdf.startPage(pageInfo)
-      drawJobCardSheet(
-        canvas = page.canvas,
-        pageWidth = pageWidth.toFloat(),
-        pageHeight = pageHeight.toFloat(),
-        doc = doc
-      )
-      pdf.finishPage(page)
+      slipPairs.forEachIndexed { pageIdx, pair ->
+        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx + 1).create()
+        val page = pdf.startPage(pageInfo)
+        drawJobCardSheetPage(
+          canvas = page.canvas,
+          pageWidth = pageWidth.toFloat(),
+          pageHeight = pageHeight.toFloat(),
+          topSlip = pair[0],
+          bottomSlip = pair.getOrNull(1)
+        )
+        pdf.finishPage(page)
+      }
 
       FileOutputStream(outFile).use { fos ->
         pdf.writeTo(fos)
@@ -170,11 +176,12 @@ object JobCardPdfExporter {
     )
   }
 
-  private fun drawJobCardSheet(
+  private fun drawJobCardSheetPage(
     canvas: Canvas,
     pageWidth: Float,
     pageHeight: Float,
-    doc: JobCardSheetDocument
+    topSlip: JobCardSlipData,
+    bottomSlip: JobCardSlipData?
   ) {
     val whiteFill = Paint().apply { color = Color.WHITE; style = Paint.Style.FILL }
     canvas.drawRect(0f, 0f, pageWidth, pageHeight, whiteFill)
@@ -184,17 +191,17 @@ object JobCardPdfExporter {
     val midGap = 36f
     val cardHeight = (pageHeight - marginY * 2f - midGap) / 2f
 
-    // Top Slip (default: Electrical)
+    // Top half slip
     drawSingleJobCardSlip(
       canvas = canvas,
       left = marginX,
       top = marginY,
       right = pageWidth - marginX,
       bottom = marginY + cardHeight,
-      slip = doc.topSlip
+      slip = topSlip
     )
 
-    // Subtle dashed cut line between the two slips
+    // Subtle dashed cut line between top and bottom halves
     val cutY = marginY + cardHeight + midGap / 2f
     val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#CBD5E1")
@@ -204,16 +211,18 @@ object JobCardPdfExporter {
     }
     canvas.drawLine(marginX, cutY, pageWidth - marginX, cutY, cutPaint)
 
-    // Bottom Slip (default: Pneumatic)
-    val bottomTop = marginY + cardHeight + midGap
-    drawSingleJobCardSlip(
-      canvas = canvas,
-      left = marginX,
-      top = bottomTop,
-      right = pageWidth - marginX,
-      bottom = bottomTop + cardHeight,
-      slip = doc.bottomSlip
-    )
+    // Bottom half slip (present when this page has 2 cards; left blank on odd final page so card size stays identical)
+    if (bottomSlip != null) {
+      val bottomTop = marginY + cardHeight + midGap
+      drawSingleJobCardSlip(
+        canvas = canvas,
+        left = marginX,
+        top = bottomTop,
+        right = pageWidth - marginX,
+        bottom = bottomTop + cardHeight,
+        slip = bottomSlip
+      )
+    }
   }
 
   private fun drawSingleJobCardSlip(
