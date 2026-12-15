@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -100,7 +99,6 @@ fun TomorrowsDutiesScreen(
   onToggleTechnicianShare: (Boolean) -> Unit = {},
   onToggleShowShunterForTechnicians: (Boolean) -> Unit = {},
   onToggleIncludeShunterInExport: (Boolean) -> Unit = {},
-  onAutoFillRange: (LocalDate) -> Unit,
   onNotifyMessage: (String) -> Unit
 ) {
   val context = LocalContext.current
@@ -466,24 +464,6 @@ fun TomorrowsDutiesScreen(
                 textColor = if (tomorrowLock != null) SignalEmeraldOnContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 borderColor = if (tomorrowLock != null) SignalEmerald else GlassRimHighlight
               )
-            }
-
-            if (roleAccess.canDirectEditDuties) {
-              OutlinedButton(
-                onClick = { onAutoFillRange(baseToday) },
-                enabled = !isBusy,
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurfaceSoft),
-                border = BorderStroke(1.dp, GlassRimHighlight),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .testTag("duties_auto_fill_button"),
-                shape = RoundedCornerShape(16.dp)
-              ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Auto-Fill Missing Slots (Today & Tomorrow)")
-              }
             }
           }
         }

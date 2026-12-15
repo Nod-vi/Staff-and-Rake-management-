@@ -16,6 +16,7 @@ import com.example.data.StagedShiftDraftStorage
 import com.example.domain.LeaveBalanceEngine
 import com.example.domain.RakeFormationEngine
 import com.example.domain.ShiftSchedulerEngine
+import com.example.domain.VacatedLeaveSlotInfo
 import com.example.model.AppReleaseConfig
 import com.example.model.AppUpdateEvaluation
 import com.example.model.AppUpdateEvaluator
@@ -155,6 +156,22 @@ class RosterViewModel(
   // Duty dates explicitly saved during this session (cleared immediately when any new edit is staged)
   private val _recentlySavedShiftDates = MutableStateFlow<Set<String>>(emptySet())
   val recentlySavedShiftDates: StateFlow<Set<String>> = _recentlySavedShiftDates.asStateFlow()
+
+  // Slots vacated because the staff member is on approved leave (shown inline on Shifts screen)
+  private val _vacatedLeaveSlotsBySlotId = MutableStateFlow<Map<String, VacatedLeaveSlotInfo>>(emptyMap())
+  val vacatedLeaveSlotsBySlotId: StateFlow<Map<String, VacatedLeaveSlotInfo>> = _vacatedLeaveSlotsBySlotId.asStateFlow()
+
+  // Modal summary notice triggered when Copy from Last Week vacates slots due to staff on leave
+  private val _copyVacatedSummaryNotice = MutableStateFlow<List<VacatedLeaveSlotInfo>>(emptyList())
+  val copyVacatedSummaryNotice: StateFlow<List<VacatedLeaveSlotInfo>> = _copyVacatedSummaryNotice.asStateFlow()
+
+  fun dismissCopyVacatedSummaryNotice() {
+    _copyVacatedSummaryNotice.value = emptyList()
+  }
+
+  fun dismissVacatedLeaveIndicatorsForDate(dutyDateStr: String) {
+    _vacatedLeaveSlotsBySlotId.value = _vacatedLeaveSlotsBySlotId.value.filterValues { it.dutyDate != dutyDateStr }
+  }
 
   private fun updateStagedState(
     drafts: Map<String, List<DraftSlotEntry>> = _stagedDraftsByDate.value,
@@ -861,6 +878,7 @@ class RosterViewModel(
       _stagedOverridesByDate.value
     }
     _recentlySavedShiftDates.value = _recentlySavedShiftDates.value - dutyDateStr
+    _vacatedLeaveSlotsBySlotId.value = _vacatedLeaveSlotsBySlotId.value - slot.documentId
     updateStagedState(drafts = updatedDrafts, overrides = updatedOverrides)
 
     _actionStatus.value = if (access.canDraftDuties) {
@@ -924,6 +942,211 @@ class RosterViewModel(
     }
     val tomorrowDutyDate = baseToday.plusDays(1)
     autoAssignDutyDates(listOf(tomorrowDutyDate), overwriteExisting = false, scopeLabel = "Today 22/06 & Tomorrow")
+  }
+
+  fun copySelectedDayFromLastWeek() {
+    val role = _userRole.value
+    val access = currentAccess()
+    if (access.canDraftDuties || access.canDirectEditDuties) {
+      copyStageDutyDayFromLastWeek(_selectedDate.value, isApprovalWorkflow = access.canDraftDuties)
+    } else {
+      _actionStatus.value = "${role.label} cannot copy shift duties."
+    }
+  }
+
+  fun copyCurrentWeekFromLastWeek() {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to copy full-week shifts."
+      return
+    }
+    val start = _selectedDate.value.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val dates = (0L..6L).map { start.plusDays(it) }
+    copyDutyDatesFromLastWeek(dates, scopeLabel = "week ($start to ${start.plusDays(6)})")
+  }
+
+  fun copyTomorrowsDutiesFromLastWeek(baseToday: LocalDate) {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to copy Tomorrow's Duties."
+      return
+    }
+    val tomorrowDutyDate = baseToday.plusDays(1)
+    copyDutyDatesFromLastWeek(listOf(tomorrowDutyDate), scopeLabel = "Today 22/06 & Tomorrow")
+  }
+
+  private fun copyStageDutyDayFromLastWeek(
+    dutyDate: LocalDate,
+    isApprovalWorkflow: Boolean
+  ) {
+    val dutyDateStr = dutyDate.toString()
+    val sourceDateStr = dutyDate.minusDays(7).toString()
+    if (isApprovalWorkflow && isDutyDateLocked(dutyDate)) {
+      _actionStatus.value = "Duties for $dutyDateStr are approved & locked by Supervisor."
+      return
+    }
+    val staff = (staffState.value as? UiState.Success)?.data ?: return
+    val publishedAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
+    val leaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
+
+    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
+    val currentDraftAsAssignments = currentWorkingDraftForDutyDate(dutyDate).map {
+      it.toAssignment(depotId, "").copy(approvedLocked = false)
+    }
+    val mergedBaseline = publishedAssignments.filterNot { it.id in cycleIds } + currentDraftAsAssignments
+
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val copyResult = withContext(Dispatchers.Default) {
+          ShiftSchedulerEngine.copyAssignmentsFromLastWeek(
+            userId = depotId,
+            dutyDates = listOf(dutyDate),
+            staffList = staff,
+            existingAssignments = mergedBaseline,
+            leaves = leaves,
+            overwriteExisting = false
+          )
+        }
+        val vacatedList = copyResult.vacatedDueToLeave
+        val updatedVacatedMap = _vacatedLeaveSlotsBySlotId.value.toMutableMap()
+        // Clear stale vacated flags for slots that now got filled
+        copyResult.assignments.forEach { updatedVacatedMap.remove(it.id) }
+        vacatedList.forEach { updatedVacatedMap[it.slotId] = it }
+        _vacatedLeaveSlotsBySlotId.value = updatedVacatedMap
+        if (vacatedList.isNotEmpty()) {
+          _copyVacatedSummaryNotice.value = vacatedList
+        }
+
+        val actionHint = if (isApprovalWorkflow) {
+          "Tap Send for Approval to submit to Supervisor."
+        } else {
+          "Tap Save Shifts to publish to Duties."
+        }
+        val hasDraftChanges = copyResult.assignments.isNotEmpty() || copyResult.slotIdsToVacate.isNotEmpty()
+        if (copyResult.sourceFoundCount == 0 && copyResult.slotIdsToVacate.isEmpty()) {
+          _actionStatus.value = "No saved shifts found for last week ($sourceDateStr) to copy."
+        } else if (!hasDraftChanges) {
+          val reasons = buildList {
+            if (vacatedList.isNotEmpty()) add("${vacatedList.size} vacated on leave")
+            if (copyResult.skippedAlreadyFilledCount > 0) add("${copyResult.skippedAlreadyFilledCount} already filled")
+            if (copyResult.skippedDuplicateStaffCount > 0) add("${copyResult.skippedDuplicateStaffCount} already assigned")
+          }.joinToString(", ")
+          _actionStatus.value = if (reasons.isNotBlank()) {
+            "No new slots copied from $sourceDateStr ($reasons)."
+          } else {
+            "All slots from $sourceDateStr are already filled."
+          }
+        } else {
+          val baseEntries = currentWorkingDraftForDutyDate(dutyDate)
+          val vacateSet = copyResult.slotIdsToVacate.toSet()
+          val combinedBySlot = LinkedHashMap<String, DraftSlotEntry>()
+          baseEntries.forEach { entry ->
+            if (entry.slotId !in vacateSet) {
+              combinedBySlot[entry.slotId] = entry
+            }
+          }
+          copyResult.assignments.forEach { a ->
+            combinedBySlot[a.id] = DraftSlotEntry(
+              slotId = a.id,
+              date = a.date,
+              shiftType = a.shiftType,
+              dutyArea = a.dutyArea,
+              roleType = a.roleType,
+              slotIndex = a.slotIndex,
+              staffId = a.staffId,
+              staffName = a.staffName,
+              isEmergencyOverride = false,
+              overrideReason = ""
+            )
+          }
+          _recentlySavedShiftDates.value = _recentlySavedShiftDates.value - dutyDateStr
+          updateStagedState(drafts = _stagedDraftsByDate.value + (dutyDateStr to combinedBySlot.values.toList()))
+          val leaveNote = if (vacatedList.isNotEmpty()) {
+            " · ${vacatedList.size} slot(s) vacated (on leave)"
+          } else ""
+          _actionStatus.value = "Copied ${copyResult.assignments.size} slot(s) from last week ($sourceDateStr)$leaveNote. $actionHint"
+        }
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  private fun copyDutyDatesFromLastWeek(dutyDates: List<LocalDate>, scopeLabel: String) {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to save shift duties directly."
+      return
+    }
+    val staff = (staffState.value as? UiState.Success)?.data ?: return
+    val assignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
+    val leaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
+
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val copyResult = withContext(Dispatchers.Default) {
+          ShiftSchedulerEngine.copyAssignmentsFromLastWeek(
+            userId = depotId,
+            dutyDates = dutyDates,
+            staffList = staff,
+            existingAssignments = assignments,
+            leaves = leaves,
+            overwriteExisting = false
+          )
+        }
+        val copied = copyResult.assignments.map {
+          it.copy(approvedLocked = true, approvedByName = _actorName.value)
+        }
+        val vacatedList = copyResult.vacatedDueToLeave
+        val updatedVacatedMap = _vacatedLeaveSlotsBySlotId.value.toMutableMap()
+        copied.forEach { updatedVacatedMap.remove(it.id) }
+        vacatedList.forEach { updatedVacatedMap[it.slotId] = it }
+        _vacatedLeaveSlotsBySlotId.value = updatedVacatedMap
+        if (vacatedList.isNotEmpty()) {
+          _copyVacatedSummaryNotice.value = vacatedList
+        }
+
+        if (copyResult.sourceFoundCount == 0 && copyResult.slotIdsToVacate.isEmpty()) {
+          _actionStatus.value = "No saved shifts found in last week to copy for $scopeLabel."
+        } else if (copied.isEmpty() && copyResult.slotIdsToVacate.isEmpty()) {
+          val reasons = buildList {
+            if (vacatedList.isNotEmpty()) add("${vacatedList.size} vacated on leave")
+            if (copyResult.skippedAlreadyFilledCount > 0) add("${copyResult.skippedAlreadyFilledCount} already filled")
+          }.joinToString(", ")
+          _actionStatus.value = if (reasons.isNotBlank()) {
+            "No new slots copied from last week ($reasons)."
+          } else {
+            "All eligible slots for $scopeLabel are already filled."
+          }
+        } else {
+          val existingIds = assignments.map { it.id }.toSet()
+          withContext(NonCancellable) {
+            if (copyResult.slotIdsToVacate.isNotEmpty()) {
+              repository.batchClearAssignments(copyResult.slotIdsToVacate)
+            }
+            if (copied.isNotEmpty()) {
+              repository.batchSaveAssignments(copied, existingIds)
+            }
+          }
+          val savedDateKeys = dutyDates.mapTo(HashSet()) { it.toString() }
+          updateStagedState(
+            drafts = _stagedDraftsByDate.value - savedDateKeys,
+            overrides = _stagedOverridesByDate.value - savedDateKeys
+          )
+          _recentlySavedShiftDates.value = _recentlySavedShiftDates.value + savedDateKeys
+          val leaveNote = if (vacatedList.isNotEmpty()) {
+            " · ${vacatedList.size} slot(s) vacated (on leave)"
+          } else ""
+          _actionStatus.value = "Copied ${copied.size} shift slot(s) from last week for $scopeLabel$leaveNote."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Copy from last week failed", e)
+        _actionStatus.value = "Copy from last week error: ${e.localizedMessage ?: "Failed"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
   }
 
   private fun autoStageDutyDayDraft(
@@ -2472,13 +2695,12 @@ class RosterViewModel(
       _isBusy.value = true
       try {
         val existingAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
-        val impactedIds = if (!isSelfPendingEdit && effectiveStatus.blocksShiftDuty) {
-          existingAssignments
-            .filter { it.staffId == leave.staffId && it.dutyDateStr in startStr..endStr }
-            .map { it.id }
+        val impactedAssignments = if (!isSelfPendingEdit && effectiveStatus.blocksShiftDuty) {
+          existingAssignments.filter { it.staffId == leave.staffId && it.dutyDateStr in startStr..endStr }
         } else {
           emptyList()
         }
+        val impactedIds = impactedAssignments.map { it.id }
 
         withContext(NonCancellable) {
           repository.updateLeaveRecord(
@@ -2496,12 +2718,69 @@ class RosterViewModel(
           }
         }
 
+        // Also vacate any unsaved staged draft slots for this staff member in [startStr..endStr]
+        // and record inline vacated-on-leave notices for the Shifts tab.
+        var vacatedStagedCount = 0
+        if (!isSelfPendingEdit && effectiveStatus.blocksShiftDuty && autoClearConflictingShifts) {
+          val updatedDrafts = _stagedDraftsByDate.value.toMutableMap()
+          val rangeText = if (startStr == endStr) startStr else "$startStr to $endStr"
+          val updatedVacatedMap = _vacatedLeaveSlotsBySlotId.value.toMutableMap()
+          impactedAssignments.forEach { assignment ->
+            updatedVacatedMap[assignment.id] = VacatedLeaveSlotInfo(
+              slotId = assignment.id,
+              dutyDate = assignment.dutyDateStr,
+              slotDate = assignment.date,
+              shiftType = assignment.shiftTypeEnum,
+              dutyArea = assignment.dutyAreaEnum,
+              slotLabel = "${assignment.dutyAreaEnum.label} #${assignment.slotIndex + 1}",
+              staffId = leave.staffId,
+              staffName = leave.staffName,
+              leaveTypeCode = leaveType.code,
+              leaveRange = rangeText
+            )
+          }
+          _stagedDraftsByDate.value.forEach { (draftDutyDate, entries) ->
+            if (draftDutyDate in startStr..endStr) {
+              val kept = entries.filterNot { it.staffId == leave.staffId }
+              val removed = entries.filter { it.staffId == leave.staffId }
+              if (removed.isNotEmpty()) {
+                vacatedStagedCount += removed.size
+                updatedDrafts[draftDutyDate] = kept
+                removed.forEach { entry ->
+                  updatedVacatedMap[entry.slotId] = VacatedLeaveSlotInfo(
+                    slotId = entry.slotId,
+                    dutyDate = draftDutyDate,
+                    slotDate = entry.date,
+                    shiftType = ShiftType.fromRaw(entry.shiftType),
+                    dutyArea = DutyArea.fromRaw(entry.dutyArea),
+                    slotLabel = "${DutyArea.fromRaw(entry.dutyArea).label} #${entry.slotIndex + 1}",
+                    staffId = leave.staffId,
+                    staffName = leave.staffName,
+                    leaveTypeCode = leaveType.code,
+                    leaveRange = rangeText
+                  )
+                }
+              }
+            }
+          }
+          if (vacatedStagedCount > 0) {
+            updateStagedState(drafts = updatedDrafts)
+          }
+          if (updatedVacatedMap != _vacatedLeaveSlotsBySlotId.value) {
+            _vacatedLeaveSlotsBySlotId.value = updatedVacatedMap
+          }
+        }
+
+        val totalVacated = impactedIds.size + vacatedStagedCount
         if (isSelfPendingEdit) {
           _actionStatus.value =
             "Updated your pending ${leaveType.code} application ($startStr to $endStr)."
-        } else if (impactedIds.isNotEmpty() && autoClearConflictingShifts) {
+        } else if (totalVacated > 0 && autoClearConflictingShifts) {
           _actionStatus.value =
-            "Updated ${leave.staffName} (${effectiveStatus.label}: $startStr to $endStr). Vacated ${impactedIds.size} overlapping shift slot(s)."
+            "Updated ${leave.staffName} (${effectiveStatus.label}: $startStr to $endStr). Vacated $totalVacated overlapping shift slot(s)."
+        } else if (impactedIds.isNotEmpty() && !autoClearConflictingShifts) {
+          _actionStatus.value =
+            "Approved ${leave.staffName} (${effectiveStatus.label}: $startStr to $endStr). Kept ${impactedIds.size} assigned duty slot(s) for manual reassignment."
         } else if (!effectiveStatus.blocksShiftDuty) {
           _actionStatus.value =
             "Updated ${leave.staffName} to ${effectiveStatus.label} ($startStr to $endStr) — staff available for shift duty."
@@ -2519,7 +2798,7 @@ class RosterViewModel(
     }
   }
 
-  fun approvePendingLeave(leave: LeaveRecord) {
+  fun approvePendingLeave(leave: LeaveRecord, vacateAssignedDuties: Boolean = true) {
     updateLeavePeriodAndStatus(
       leave = leave,
       leaveType = leave.leaveTypeEnum,
@@ -2527,7 +2806,7 @@ class RosterViewModel(
       endDate = LocalDate.parse(leave.endDate),
       status = LeaveStatus.APPROVED,
       notes = leave.notes,
-      autoClearConflictingShifts = true
+      autoClearConflictingShifts = vacateAssignedDuties
     )
   }
 

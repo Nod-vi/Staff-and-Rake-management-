@@ -158,6 +158,7 @@ import com.example.model.UserRole
 import com.example.notifications.ScheduledDutyReminderInfo
 import com.example.notifications.TechnicianDutyNotifier
 import com.example.ui.components.SyncStatusBanner
+import com.example.ui.screens.CopyVacatedLeaveSummaryDialog
 import com.example.ui.screens.AdminAppUpdatesScreen
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AppUpdateStatusDialog
@@ -643,6 +644,8 @@ private fun PpioRosterShell(
   val stagedDraftsByDate by rosterViewModel.stagedDraftsByDate.collectAsStateWithLifecycle()
   val stagedRakeSchedulesByDate by rosterViewModel.stagedRakeSchedulesByDate.collectAsStateWithLifecycle()
   val recentlySavedShiftDates by rosterViewModel.recentlySavedShiftDates.collectAsStateWithLifecycle()
+  val vacatedLeaveSlotsBySlotId by rosterViewModel.vacatedLeaveSlotsBySlotId.collectAsStateWithLifecycle()
+  val copyVacatedSummaryNotice by rosterViewModel.copyVacatedSummaryNotice.collectAsStateWithLifecycle()
   val isBusy by rosterViewModel.isBusy.collectAsStateWithLifecycle()
   val cacheSyncState by rosterViewModel.cacheSyncState.collectAsStateWithLifecycle()
 
@@ -1199,14 +1202,16 @@ private fun PpioRosterShell(
                     dutyLocks = dutyLocks,
                     stagedDraftsByDate = stagedDraftsByDate,
                     recentlySavedShiftDates = recentlySavedShiftDates,
+                    vacatedLeaveSlotsBySlotId = vacatedLeaveSlotsBySlotId,
                     isBusy = isBusy,
                     onSelectDate = rosterViewModel::selectDate,
                     onPrevDay = rosterViewModel::previousDay,
                     onNextDay = rosterViewModel::nextDay,
-                    onAutoAssignDay = { rosterViewModel.autoAssignSelectedDay(overwriteExisting = false) },
-                    onAutoAssignWeek = { rosterViewModel.autoAssignCurrentWeek(overwriteExisting = false) },
+                    onAutoAssignDay = rosterViewModel::copySelectedDayFromLastWeek,
+                    onAutoAssignWeek = rosterViewModel::copyCurrentWeekFromLastWeek,
                     onAssignStaff = rosterViewModel::assignStaffToSlot,
                     onClearSlot = rosterViewModel::clearSlot,
+                    onDismissVacatedLeaveBanner = rosterViewModel::dismissVacatedLeaveIndicatorsForDate,
                     onSaveShifts = rosterViewModel::saveStagedShifts,
                     onSubmitDraftForApproval = rosterViewModel::submitStagedDraftForApproval,
                     onDiscardDraft = rosterViewModel::discardStagedDraft,
@@ -1226,13 +1231,13 @@ private fun PpioRosterShell(
                     onToggleTechnicianShare = rosterViewModel::setTechnicianShareEnabled,
                     onToggleShowShunterForTechnicians = rosterViewModel::setShowShunterForTechnicians,
                     onToggleIncludeShunterInExport = rosterViewModel::setIncludeShunterInExport,
-                    onAutoFillRange = rosterViewModel::autoAssignTomorrowsDuties,
                     onNotifyMessage = rosterViewModel::postStatusMessage
                   )
                   DepotTab.LEAVE -> LeaveAndRestScreen(
                     selectedDate = selectedDate,
                     staffList = staffList,
                     assignments = assignments,
+                    stagedDraftsByDate = stagedDraftsByDate,
                     leaves = leaves,
                     leaveAccounts = leaveAccounts,
                     userRole = activeRole,
@@ -1363,7 +1368,7 @@ private fun PpioRosterShell(
                     isBusy = isBusy,
                     onSelectDate = rosterViewModel::selectDate,
                     onAutoAssignWeek = if (resolvedRoleAccess.canDirectEditDuties) {
-                      { rosterViewModel.autoAssignCurrentWeek(overwriteExisting = false) }
+                      rosterViewModel::copyCurrentWeekFromLastWeek
                     } else null,
                     onUpdateLapBalance = rosterViewModel::updateLapBalance,
                     onUpdateStaffTrainingDue = rosterViewModel::updateStaffTrainingDue,
@@ -1495,6 +1500,18 @@ private fun PpioRosterShell(
   }
 
   val staffListForDialogs = (staffState as? UiState.Success)?.data ?: emptyList()
+
+  if (copyVacatedSummaryNotice.isNotEmpty()) {
+    CopyVacatedLeaveSummaryDialog(
+      vacatedSlots = copyVacatedSummaryNotice,
+      canOpenShiftsTab = resolvedRoleAccess.canViewShifts,
+      onViewInShifts = { targetDate ->
+        rosterViewModel.selectDate(targetDate)
+        currentTab = DepotTab.SCHEDULE
+      },
+      onDismiss = rosterViewModel::dismissCopyVacatedSummaryNotice
+    )
+  }
 
   if (showUserDetailsDialog) {
     UserDetailsDialog(

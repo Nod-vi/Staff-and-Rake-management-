@@ -82,11 +82,14 @@ import com.example.domain.LeaveBalanceEngine
 import com.example.domain.LeaveRecordPolicy
 import com.example.domain.SupervisorAnalyticsEngine
 import com.example.model.Designation
+import com.example.model.DraftSlotEntry
+import com.example.model.DutyArea
 import com.example.model.LapUpdateStatus
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
 import com.example.model.ShiftSlotAssignment
+import com.example.model.ShiftType
 import com.example.model.StaffLeaveAccount
 import com.example.model.StaffMember
 import com.example.model.UserRole
@@ -147,6 +150,7 @@ fun LeaveAndRestScreen(
   selectedDate: LocalDate,
   staffList: List<StaffMember>,
   assignments: List<ShiftSlotAssignment>,
+  stagedDraftsByDate: Map<String, List<DraftSlotEntry>> = emptyMap(),
   leaves: List<LeaveRecord>,
   leaveAccounts: List<StaffLeaveAccount> = emptyList(),
   userRole: UserRole = UserRole.SUPERVISOR,
@@ -156,7 +160,7 @@ fun LeaveAndRestScreen(
   isBusy: Boolean,
   onAddLeave: (StaffMember, LeaveType, LocalDate, LocalDate, String, Boolean, LeaveStatus, StaffMember?) -> Unit,
   onUpdateLeave: (LeaveRecord, LeaveType, LocalDate, LocalDate, LeaveStatus, String, Boolean) -> Unit,
-  onApprovePendingLeave: (LeaveRecord) -> Unit = {},
+  onApprovePendingLeave: (LeaveRecord, Boolean) -> Unit = { _, _ -> },
   onRejectPendingLeave: (LeaveRecord) -> Unit = {},
   onDeleteLeave: (String) -> Unit,
   onUpdateRestDay: (String, WeeklyRestDay) -> Unit,
@@ -250,6 +254,50 @@ fun LeaveAndRestScreen(
   var autoClearConflictingShifts by remember { mutableStateOf(true) }
   var activePicker by remember { mutableStateOf<ActiveDatePickerTarget?>(null) }
   var editingLeave by remember { mutableStateOf<LeaveRecord?>(null) }
+  var pendingApprovePrompt by remember { mutableStateOf<Pair<LeaveRecord, List<LeaveDutyConflictItem>>?>(null) }
+
+  val handleApprovePendingLeaveTap: (LeaveRecord) -> Unit = { leave ->
+    val publishedConflicts = assignments
+      .filter { it.staffId == leave.staffId && it.dutyDateStr in leave.startDate..leave.endDate }
+      .map { a ->
+        LeaveDutyConflictItem(
+          dutyDate = a.dutyDateStr,
+          shiftCode = a.shiftTypeEnum.code,
+          dutyAreaLabel = a.dutyAreaEnum.label,
+          slotNumber = a.slotIndex + 1,
+          isDraft = false
+        )
+      }
+    val publishedKeys = assignments
+      .filter { it.staffId == leave.staffId && it.dutyDateStr in leave.startDate..leave.endDate }
+      .mapTo(HashSet()) { it.id }
+    val draftConflicts = buildList {
+      stagedDraftsByDate.forEach { (draftDutyDate, entries) ->
+        if (draftDutyDate in leave.startDate..leave.endDate) {
+          entries
+            .filter { it.staffId == leave.staffId && it.slotId !in publishedKeys }
+            .forEach { entry ->
+              add(
+                LeaveDutyConflictItem(
+                  dutyDate = draftDutyDate,
+                  shiftCode = ShiftType.fromRaw(entry.shiftType).code,
+                  dutyAreaLabel = DutyArea.fromRaw(entry.dutyArea).label,
+                  slotNumber = entry.slotIndex + 1,
+                  isDraft = true
+                )
+              )
+            }
+        }
+      }
+    }
+    val allConflicts = (publishedConflicts + draftConflicts)
+      .sortedWith(compareBy({ it.dutyDate }, { it.shiftCode }))
+    if (allConflicts.isNotEmpty()) {
+      pendingApprovePrompt = leave to allConflicts
+    } else {
+      onApprovePendingLeave(leave, false)
+    }
+  }
   var showLapUpdateDialog by remember { mutableStateOf(false) }
   var leaveRecordsSearchQuery by rememberSaveable { mutableStateOf("") }
   var recentSubmission by remember { mutableStateOf<LeaveSubmissionFeedback?>(null) }
@@ -1366,7 +1414,7 @@ fun LeaveAndRestScreen(
               canDelete = canDeleteThisLeave,
               restrictionHint = restrictionHint,
               isBusy = isBusy,
-              onApprove = { onApprovePendingLeave(leave) },
+              onApprove = { handleApprovePendingLeaveTap(leave) },
               onReject = { onRejectPendingLeave(leave) },
               onEdit = { editingLeave = leave },
               onDelete = { onDeleteLeave(leave.id) }
@@ -1411,7 +1459,7 @@ fun LeaveAndRestScreen(
           onSelectCalendarDate = { tappedDate ->
             calendarFocusedDateStr = tappedDate.toString()
           },
-          onApprovePendingLeave = onApprovePendingLeave,
+          onApprovePendingLeave = handleApprovePendingLeaveTap,
           onRejectPendingLeave = onRejectPendingLeave,
           onEditLeave = { leave -> editingLeave = leave }
         )
@@ -1563,6 +1611,25 @@ fun LeaveAndRestScreen(
         onUpdateLeave(targetEditLeave, leaveType, newStart, newEnd, newStatus, newNotes, clearConflicting)
         editingLeave = null
       }
+    )
+  }
+
+  val approvePrompt = pendingApprovePrompt
+  if (!isReadOnlyLeaveView && approvePrompt != null) {
+    val (leaveToApprove, dutyConflicts) = approvePrompt
+    ApproveLeaveVacateDialog(
+      leave = leaveToApprove,
+      conflicts = dutyConflicts,
+      isBusy = isBusy,
+      onApproveAndVacate = {
+        onApprovePendingLeave(leaveToApprove, true)
+        pendingApprovePrompt = null
+      },
+      onApproveKeepDuty = {
+        onApprovePendingLeave(leaveToApprove, false)
+        pendingApprovePrompt = null
+      },
+      onDismiss = { pendingApprovePrompt = null }
     )
   }
 }

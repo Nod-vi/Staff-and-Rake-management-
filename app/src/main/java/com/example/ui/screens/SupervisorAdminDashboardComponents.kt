@@ -23,9 +23,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.ExpandLess
@@ -408,12 +408,12 @@ fun SupervisorQuickActionsGrid(
     if (roleAccess.canDirectEditDuties && onAutoAssignWeek != null) {
       add(
         QuickTileSpec(
-          title = "Auto-Assign Week",
-          subtitle = if (isBusy) "Scheduling..." else "Fill empty slots",
-          icon = Icons.Default.AutoFixHigh,
+          title = "Copy Last Week",
+          subtitle = if (isBusy) "Copying shifts..." else "Copy shifts from last wk",
+          icon = Icons.Default.ContentCopy,
           accent = SignalEmerald,
           enabled = !isBusy,
-          testTag = "quick_action_auto_assign_week",
+          testTag = "quick_action_copy_last_week",
           onClick = onAutoAssignWeek
         )
       )

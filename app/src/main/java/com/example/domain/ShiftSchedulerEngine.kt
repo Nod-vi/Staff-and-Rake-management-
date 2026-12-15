@@ -712,4 +712,182 @@ object ShiftSchedulerEngine {
     }
     return result
   }
+
+  /**
+   * Copies shift assignments from exactly 7 days earlier (same weekday of last week)
+   * into [dutyDates].
+   * - If a staff member from last week (or already occupying the target slot) is on approved
+   *   leave on that target date, the slot is vacated and recorded in [CopyFromLastWeekResult.vacatedDueToLeave]
+   *   so the UI can clearly indicate why the place was vacated.
+   * - Otherwise skips already-occupied slots (unless [overwriteExisting] is true), removed staff,
+   *   or staff already assigned in that duty cycle.
+   */
+  fun copyAssignmentsFromLastWeek(
+    userId: String,
+    dutyDates: List<LocalDate>,
+    staffList: List<StaffMember>,
+    existingAssignments: List<ShiftSlotAssignment>,
+    leaves: List<LeaveRecord>,
+    overwriteExisting: Boolean = false
+  ): CopyFromLastWeekResult {
+    val staffById = staffList.associateBy { it.id }
+    val existingById = existingAssignments.associateBy { it.id }
+    val existingByComposite = existingAssignments.associateBy {
+      "${it.date}|${it.shiftType}|${it.dutyArea}|${it.slotIndex}"
+    }
+    val occupiedSlotIds = existingAssignments.mapTo(HashSet()) { it.id }
+
+    val copied = mutableListOf<ShiftSlotAssignment>()
+    val vacatedDueToLeave = mutableListOf<VacatedLeaveSlotInfo>()
+    val slotIdsToVacate = LinkedHashSet<String>()
+    var sourceFoundCount = 0
+    var skippedAlreadyFilled = 0
+    var skippedOnLeave = 0
+    var skippedDuplicateStaff = 0
+    var skippedMissingStaff = 0
+
+    fun findBlockingLeave(staffId: String, slotDateStr: String, dutyDateStr: String): LeaveRecord? =
+      leaves.firstOrNull { leave ->
+        leave.staffId == staffId &&
+          (leave.isBlockingDate(slotDateStr) || leave.isBlockingDate(dutyDateStr))
+      }
+
+    fun formatLeaveRange(leave: LeaveRecord): String =
+      if (leave.startDate == leave.endDate || leave.endDate.isBlank()) leave.startDate
+      else "${leave.startDate} to ${leave.endDate}"
+
+    dutyDates.sorted().forEach { dutyDate ->
+      val dutyDateStr = dutyDate.toString()
+      val slots = buildDutyDaySlots(dutyDate)
+      val cycleSlotIds = slots.mapTo(HashSet()) { it.documentId }
+      val assignedStaffInCycle = existingAssignments
+        .filter { !overwriteExisting && it.id in cycleSlotIds && it.staffId.isNotBlank() }
+        .mapTo(HashSet()) { it.staffId }
+
+      // First vacate any existing target-day assignment whose assigned staff is on blocking leave
+      slots.forEach { slot ->
+        val currentTarget = existingById[slot.documentId] ?: return@forEach
+        if (currentTarget.staffId.isBlank()) return@forEach
+        val targetBlockingLeave = findBlockingLeave(currentTarget.staffId, slot.date, dutyDateStr)
+        if (targetBlockingLeave != null) {
+          slotIdsToVacate += slot.documentId
+          occupiedSlotIds -= slot.documentId
+          assignedStaffInCycle -= currentTarget.staffId
+          val staffName = staffById[currentTarget.staffId]?.name
+            ?: currentTarget.staffName.ifBlank { targetBlockingLeave.staffName }
+          vacatedDueToLeave += VacatedLeaveSlotInfo(
+            slotId = slot.documentId,
+            dutyDate = dutyDateStr,
+            slotDate = slot.date,
+            shiftType = slot.shiftType,
+            dutyArea = slot.dutyArea,
+            slotLabel = slot.label,
+            staffId = currentTarget.staffId,
+            staffName = staffName,
+            leaveTypeCode = targetBlockingLeave.leaveTypeEnum.code,
+            leaveRange = formatLeaveRange(targetBlockingLeave)
+          )
+        }
+      }
+
+      slots.forEach { slot ->
+        val targetSlotDate = runCatching { LocalDate.parse(slot.date) }.getOrNull() ?: return@forEach
+        val sourceSlotDateStr = targetSlotDate.minusDays(7).toString()
+        val sourceDocId = slot.copy(date = sourceSlotDateStr).documentId
+        val sourceAssignment = existingById[sourceDocId]
+          ?: existingByComposite["$sourceSlotDateStr|${slot.shiftType.name}|${slot.dutyArea.name}|${slot.slotIndex}"]
+          ?: return@forEach
+
+        sourceFoundCount++
+
+        if (!overwriteExisting && slot.documentId in occupiedSlotIds) {
+          skippedAlreadyFilled++
+          return@forEach
+        }
+
+        val staff = staffById[sourceAssignment.staffId]
+        if (staff == null) {
+          skippedMissingStaff++
+          return@forEach
+        }
+
+        val blockingLeave = findBlockingLeave(staff.id, slot.date, dutyDateStr)
+        if (blockingLeave != null) {
+          skippedOnLeave++
+          if (vacatedDueToLeave.none { it.slotId == slot.documentId }) {
+            vacatedDueToLeave += VacatedLeaveSlotInfo(
+              slotId = slot.documentId,
+              dutyDate = dutyDateStr,
+              slotDate = slot.date,
+              shiftType = slot.shiftType,
+              dutyArea = slot.dutyArea,
+              slotLabel = slot.label,
+              staffId = staff.id,
+              staffName = staff.name,
+              leaveTypeCode = blockingLeave.leaveTypeEnum.code,
+              leaveRange = formatLeaveRange(blockingLeave)
+            )
+          }
+          return@forEach
+        }
+
+        if (staff.id in assignedStaffInCycle) {
+          skippedDuplicateStaff++
+          return@forEach
+        }
+
+        val copiedAssignment = ShiftSlotAssignment(
+          id = slot.documentId,
+          userId = userId,
+          date = slot.date,
+          shiftType = slot.shiftType.name,
+          dutyArea = slot.dutyArea.name,
+          roleType = slot.roleType.name,
+          slotIndex = slot.slotIndex.toLong(),
+          staffId = staff.id,
+          staffName = staff.name,
+          isEmergencyOverride = false,
+          overrideReason = ""
+        )
+        copied += copiedAssignment
+        occupiedSlotIds += slot.documentId
+        assignedStaffInCycle += staff.id
+      }
+    }
+
+    return CopyFromLastWeekResult(
+      assignments = copied,
+      sourceFoundCount = sourceFoundCount,
+      skippedAlreadyFilledCount = skippedAlreadyFilled,
+      skippedOnLeaveCount = skippedOnLeave,
+      skippedDuplicateStaffCount = skippedDuplicateStaff,
+      skippedMissingStaffCount = skippedMissingStaff,
+      vacatedDueToLeave = vacatedDueToLeave,
+      slotIdsToVacate = slotIdsToVacate.toList()
+    )
+  }
 }
+
+data class VacatedLeaveSlotInfo(
+  val slotId: String,
+  val dutyDate: String,
+  val slotDate: String,
+  val shiftType: ShiftType,
+  val dutyArea: DutyArea,
+  val slotLabel: String,
+  val staffId: String,
+  val staffName: String,
+  val leaveTypeCode: String,
+  val leaveRange: String
+)
+
+data class CopyFromLastWeekResult(
+  val assignments: List<ShiftSlotAssignment>,
+  val sourceFoundCount: Int,
+  val skippedAlreadyFilledCount: Int,
+  val skippedOnLeaveCount: Int,
+  val skippedDuplicateStaffCount: Int,
+  val skippedMissingStaffCount: Int,
+  val vacatedDueToLeave: List<VacatedLeaveSlotInfo> = emptyList(),
+  val slotIdsToVacate: List<String> = emptyList()
+)

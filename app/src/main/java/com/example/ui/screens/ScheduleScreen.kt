@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
@@ -85,6 +86,7 @@ import com.example.domain.CandidateEvaluation
 import com.example.domain.ConflictReason
 import com.example.domain.ShiftCoverageSummary
 import com.example.domain.ShiftSchedulerEngine
+import com.example.domain.VacatedLeaveSlotInfo
 import com.example.model.DraftSlotEntry
 import com.example.model.DutyArea
 import com.example.model.DutyApprovalRequest
@@ -146,6 +148,7 @@ fun ScheduleScreen(
   dutyLocks: List<DutyDateLock> = emptyList(),
   stagedDraftsByDate: Map<String, List<DraftSlotEntry>> = emptyMap(),
   recentlySavedShiftDates: Set<String> = emptySet(),
+  vacatedLeaveSlotsBySlotId: Map<String, VacatedLeaveSlotInfo> = emptyMap(),
   isBusy: Boolean,
   onSelectDate: (LocalDate) -> Unit,
   onPrevDay: () -> Unit,
@@ -154,6 +157,7 @@ fun ScheduleScreen(
   onAutoAssignWeek: () -> Unit,
   onAssignStaff: (slot: ShiftSlotSpec, staff: StaffMember, isOverride: Boolean, reason: String, conflictSummary: String) -> Unit,
   onClearSlot: (slotId: String) -> Unit,
+  onDismissVacatedLeaveBanner: (String) -> Unit = {},
   onSaveShifts: (LocalDate, Map<String, UnassignedStaffDisposition>) -> Unit = { _, _ -> },
   onSubmitDraftForApproval: (LocalDate, Map<String, UnassignedStaffDisposition>) -> Unit = { _, _ -> },
   onDiscardDraft: (LocalDate) -> Unit = {},
@@ -551,6 +555,18 @@ fun ScheduleScreen(
         }
       }
 
+      val vacatedForSelectedDate = daySlots.mapNotNull { slot ->
+        if (assignmentById[slot.documentId] == null) vacatedLeaveSlotsBySlotId[slot.documentId] else null
+      }
+      if (vacatedForSelectedDate.isNotEmpty()) {
+        item(key = "vacated_leave_slots_banner_$selectedDateStr", contentType = "vacated_banner") {
+          VacatedLeaveSlotsBanner(
+            vacatedSlots = vacatedForSelectedDate,
+            onDismiss = { onDismissVacatedLeaveBanner(selectedDateStr) }
+          )
+        }
+      }
+
       items(
         items = ShiftType.entries,
         key = { it.name },
@@ -566,6 +582,7 @@ fun ScheduleScreen(
           assignmentById = assignmentById,
           staffById = staffById,
           conflictsBySlotId = conflictsBySlotId,
+          vacatedLeaveSlotsBySlotId = vacatedLeaveSlotsBySlotId,
           staffList = staffList,
           allAssignments = displayedAssignments,
           leaves = leaves,
@@ -901,16 +918,16 @@ private fun DateNavigationHeader(
               .weight(1f)
               .heightIn(min = 48.dp)
               .let { mod -> if (!isBusy) mod.liquidGlassAccent(shape = RoundedCornerShape(16.dp)) else mod }
-              .testTag("auto_assign_day_button"),
+              .testTag("copy_day_last_week_button"),
             shape = RoundedCornerShape(16.dp)
           ) {
             Icon(
-              imageVector = Icons.Default.AutoAwesome,
+              imageVector = Icons.Default.ContentCopy,
               contentDescription = null,
               modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Auto-Assign Day", maxLines = 2, textAlign = TextAlign.Center)
+            Text("Copy Day (Last Wk)", maxLines = 2, textAlign = TextAlign.Center)
           }
 
           OutlinedButton(
@@ -922,16 +939,16 @@ private fun DateNavigationHeader(
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
-              .testTag("auto_assign_week_button"),
+              .testTag("copy_week_last_week_button"),
             shape = RoundedCornerShape(16.dp)
           ) {
             Icon(
-              imageVector = Icons.Default.Schedule,
+              imageVector = Icons.Default.ContentCopy,
               contentDescription = null,
               modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Auto-Assign Week", maxLines = 2, textAlign = TextAlign.Center)
+            Text("Copy Week (Last Wk)", maxLines = 2, textAlign = TextAlign.Center)
           }
         }
       } else if (roleAccess.canDraftDuties && !isSelectedDateLocked) {
@@ -948,16 +965,16 @@ private fun DateNavigationHeader(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .let { mod -> if (!isBusy) mod.liquidGlassAccent(shape = RoundedCornerShape(16.dp)) else mod }
-            .testTag("auto_assign_day_button"),
+            .testTag("copy_day_last_week_button"),
           shape = RoundedCornerShape(16.dp)
         ) {
           Icon(
-            imageVector = Icons.Default.AutoAwesome,
+            imageVector = Icons.Default.ContentCopy,
             contentDescription = null,
             modifier = Modifier.size(18.dp)
           )
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Auto-Fill Draft Shifts (For Approval)", maxLines = 2, textAlign = TextAlign.Center)
+          Text("Copy from Last Week (Draft)", maxLines = 2, textAlign = TextAlign.Center)
         }
       }
     }
@@ -974,6 +991,7 @@ private fun ShiftBoardCard(
   assignmentById: Map<String, ShiftSlotAssignment>,
   staffById: Map<String, StaffMember>,
   conflictsBySlotId: Map<String, List<ConflictReason>>,
+  vacatedLeaveSlotsBySlotId: Map<String, VacatedLeaveSlotInfo>,
   staffList: List<StaffMember>,
   allAssignments: List<ShiftSlotAssignment>,
   leaves: List<LeaveRecord>,
@@ -1153,6 +1171,7 @@ private fun ShiftBoardCard(
             assignment = slotAssignment,
             assignedStaff = slotAssignment?.let { staffById[it.staffId] },
             liveConflicts = conflictsBySlotId[slot.documentId].orEmpty(),
+            vacatedLeaveInfo = vacatedLeaveSlotsBySlotId[slot.documentId],
             staffList = staffList,
             allAssignments = allAssignments,
             leaves = leaves,
@@ -1169,6 +1188,7 @@ private fun ShiftBoardCard(
             assignment = slotAssignment,
             assignedStaff = slotAssignment?.let { staffById[it.staffId] },
             liveConflicts = conflictsBySlotId[slot.documentId].orEmpty(),
+            vacatedLeaveInfo = vacatedLeaveSlotsBySlotId[slot.documentId],
             staffList = staffList,
             allAssignments = allAssignments,
             leaves = leaves,
@@ -1186,6 +1206,7 @@ private fun ShiftBoardCard(
             assignment = slotAssignment,
             assignedStaff = slotAssignment?.let { staffById[it.staffId] },
             liveConflicts = conflictsBySlotId[slot.documentId].orEmpty(),
+            vacatedLeaveInfo = vacatedLeaveSlotsBySlotId[slot.documentId],
             staffList = staffList,
             allAssignments = allAssignments,
             leaves = leaves,
@@ -1202,6 +1223,7 @@ private fun ShiftBoardCard(
             assignment = slotAssignment,
             assignedStaff = slotAssignment?.let { staffById[it.staffId] },
             liveConflicts = conflictsBySlotId[slot.documentId].orEmpty(),
+            vacatedLeaveInfo = vacatedLeaveSlotsBySlotId[slot.documentId],
             staffList = staffList,
             allAssignments = allAssignments,
             leaves = leaves,
@@ -1218,6 +1240,7 @@ private fun ShiftBoardCard(
             assignment = slotAssignment,
             assignedStaff = slotAssignment?.let { staffById[it.staffId] },
             liveConflicts = conflictsBySlotId[slot.documentId].orEmpty(),
+            vacatedLeaveInfo = vacatedLeaveSlotsBySlotId[slot.documentId],
             staffList = staffList,
             allAssignments = allAssignments,
             leaves = leaves,
@@ -1240,6 +1263,7 @@ private fun ShiftBoardCard(
               assignment = slotAssignment,
               assignedStaff = slotAssignment?.let { staffById[it.staffId] },
               liveConflicts = conflictsBySlotId[slot.documentId].orEmpty(),
+              vacatedLeaveInfo = vacatedLeaveSlotsBySlotId[slot.documentId],
               staffList = staffList,
               allAssignments = allAssignments,
               leaves = leaves,
@@ -1265,6 +1289,7 @@ private fun ShiftBoardCard(
               assignment = slotAssignment,
               assignedStaff = slotAssignment?.let { staffById[it.staffId] },
               liveConflicts = conflictsBySlotId[slot.documentId].orEmpty(),
+              vacatedLeaveInfo = vacatedLeaveSlotsBySlotId[slot.documentId],
               staffList = staffList,
               allAssignments = allAssignments,
               leaves = leaves,
@@ -1319,6 +1344,7 @@ private fun SlotDropdownSelector(
   assignment: ShiftSlotAssignment?,
   assignedStaff: StaffMember?,
   liveConflicts: List<ConflictReason>,
+  vacatedLeaveInfo: VacatedLeaveSlotInfo? = null,
   staffList: List<StaffMember>,
   allAssignments: List<ShiftSlotAssignment>,
   leaves: List<LeaveRecord>,
@@ -1332,9 +1358,11 @@ private fun SlotDropdownSelector(
 
   val hasLeaveConflict = liveConflicts.any { it.isHardExclusion }
   val isOverride = assignment?.isEmergencyOverride == true
+  val showVacatedLeaveNotice = assignment == null && vacatedLeaveInfo != null
 
   val slotTint = when {
     hasLeaveConflict -> SignalCrimsonContainer.copy(alpha = 0.55f)
+    showVacatedLeaveNotice -> SafetyAmberContainer.copy(alpha = 0.52f)
     isOverride || liveConflicts.isNotEmpty() -> SafetyAmberContainer.copy(alpha = 0.55f)
     assignment != null -> SignalEmeraldContainer.copy(alpha = 0.25f)
     else -> Color.Transparent
@@ -1407,6 +1435,20 @@ private fun SlotDropdownSelector(
                 )
               }
             }
+            if (showVacatedLeaveNotice && vacatedLeaveInfo != null) {
+              Surface(
+                color = SignalCrimsonContainer,
+                shape = RoundedCornerShape(4.dp)
+              ) {
+                Text(
+                  text = "VACATED · ON ${vacatedLeaveInfo.leaveTypeCode}",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = SignalCrimsonOnContainer,
+                  modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+              }
+            }
           }
 
           if (assignment != null) {
@@ -1434,6 +1476,18 @@ private fun SlotDropdownSelector(
                 color = SignalEmeraldOnContainer
               )
             }
+          } else if (showVacatedLeaveNotice && vacatedLeaveInfo != null) {
+            Text(
+              text = "${vacatedLeaveInfo.staffName} on ${vacatedLeaveInfo.leaveTypeCode} (${vacatedLeaveInfo.leaveRange})",
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.SemiBold,
+              color = SignalCrimsonOnContainer
+            )
+            Text(
+              text = if (canEdit) "Place vacated — Tap to assign replacement" else "Place vacated (Staff on leave)",
+              style = MaterialTheme.typography.labelSmall,
+              color = SafetyAmberOnContainer
+            )
           } else {
             Text(
               text = when {

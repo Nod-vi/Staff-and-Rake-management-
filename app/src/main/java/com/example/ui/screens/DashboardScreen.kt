@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,16 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,9 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -103,16 +95,15 @@ import com.example.ui.theme.SignalEmeraldOnContainer
 import com.example.ui.theme.liquidGlassAccent
 import com.example.ui.theme.liquidGlassSurface
 import kotlinx.coroutines.delay
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
-import java.time.temporal.TemporalAdjusters
 
 private enum class SupervisorDashboardMode(val label: String, val tag: String) {
   OVERVIEW("Overview", "dashboard_mode_analytics"),
   PERFORMANCE("Performance", "dashboard_mode_performance"),
-  RAKE_POSITION("Rake Position", "dashboard_mode_rake_position")
+  RAKE_POSITION("Rake Position", "dashboard_mode_rake_position"),
+  REPORTS("Reports", "dashboard_mode_reports")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -293,7 +284,8 @@ fun DashboardScreen(
     } else {
       listOf(
         SupervisorDashboardMode.OVERVIEW,
-        SupervisorDashboardMode.RAKE_POSITION
+        SupervisorDashboardMode.RAKE_POSITION,
+        SupervisorDashboardMode.REPORTS
       )
     }
   }
@@ -384,21 +376,6 @@ fun DashboardScreen(
   val pendingApprovalsTotal = pendingLeavesCount + pendingDraftsCount + pendingLapUpdatesCount +
     (if (roleAccess.canApproveRakeDrafts) pendingRakeDraftsCount else 0)
 
-  val weekStart = remember(selectedDate) {
-    selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-  }
-  val weekEnd = remember(weekStart) { weekStart.plusDays(6) }
-  val weeklyCounts = remember(assignments, weekStart, weekEnd, activeDutyStaff) {
-    val startStr = weekStart.toString()
-    val endStr = weekEnd.toString()
-    val map = assignments
-      .filter { it.date in startStr..endStr }
-      .groupingBy { it.staffId }
-      .eachCount()
-    activeDutyStaff.map { it.name.substringBefore(" ") + " " + it.name.substringAfter(" ", "").take(1) to (map[it.id] ?: 0) }
-      .sortedByDescending { it.second }
-      .take(12)
-  }
   val compliantShifts = coverage.count { it.isFullyCompliant }
 
   Column(
@@ -441,9 +418,10 @@ fun DashboardScreen(
         availableModes.forEach { mode ->
           val selected = effectiveMode == mode
           val tabWeight = when (mode) {
-            SupervisorDashboardMode.OVERVIEW -> 0.86f
-            SupervisorDashboardMode.PERFORMANCE -> 1.07f
-            SupervisorDashboardMode.RAKE_POSITION -> 1.07f
+            SupervisorDashboardMode.OVERVIEW -> 0.92f
+            SupervisorDashboardMode.REPORTS -> 0.92f
+            SupervisorDashboardMode.PERFORMANCE -> 1.08f
+            SupervisorDashboardMode.RAKE_POSITION -> 1.08f
           }
           val isSingleWord = !mode.label.contains(' ')
           Box(
@@ -459,6 +437,7 @@ fun DashboardScreen(
             })
               .let { if (useScrollableTabs) it.widthIn(min = 96.dp) else it.weight(tabWeight) }
               .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(14.dp))
               .clickable { activeMode = mode }
               .padding(horizontal = if (useScrollableTabs) 14.dp else 4.dp, vertical = 8.dp)
               .testTag(mode.tag),
@@ -493,6 +472,141 @@ fun DashboardScreen(
           onToggleShowKzjRakesInShare = onToggleShowKzjRakesInShare,
           modifier = Modifier.weight(1f)
         )
+      }
+
+      SupervisorDashboardMode.REPORTS -> {
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
+          contentAlignment = Alignment.TopCenter
+        ) {
+          LazyColumn(
+            modifier = Modifier
+              .fillMaxSize()
+              .widthIn(max = 780.dp)
+              .testTag("dashboard_reports_list"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+          ) {
+            item(key = "reports_header", contentType = "reports_header") {
+              GlassTile(
+                shape = RoundedCornerShape(22.dp),
+                topColor = GlassSurfaceBright,
+                bottomColor = GlassSurfaceMid
+              ) {
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                  ) {
+                    GlassIconOrb(
+                      shape = RoundedCornerShape(14.dp),
+                      tintColor = RailwayCobalt.copy(alpha = 0.14f),
+                      modifier = Modifier.size(44.dp)
+                    ) {
+                      Icon(
+                        imageVector = Icons.Default.Assessment,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                      )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = "Depot Reports & Alerts",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                      )
+                      Text(
+                        text = "Tap any report card below to expand details",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                      )
+                    }
+                  }
+                  FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
+                    GlassPillBadge(
+                      text = "TRAINING: ${trainingDueItems.size}",
+                      tintColor = if (trainingDueItems.isNotEmpty()) SafetyAmberContainer.copy(alpha = 0.72f) else SignalEmeraldContainer.copy(alpha = 0.7f),
+                      textColor = if (trainingDueItems.isNotEmpty()) SafetyAmberOnContainer else SignalEmeraldOnContainer,
+                      borderColor = if (trainingDueItems.isNotEmpty()) SafetyAmber else SignalEmerald
+                    )
+                    GlassPillBadge(
+                      text = ">5 STAFF: ${overFiveShiftAlerts.size}",
+                      tintColor = if (overFiveShiftAlerts.isNotEmpty()) SafetyAmberContainer.copy(alpha = 0.72f) else SignalEmeraldContainer.copy(alpha = 0.7f),
+                      textColor = if (overFiveShiftAlerts.isNotEmpty()) SafetyAmberOnContainer else SignalEmeraldOnContainer,
+                      borderColor = if (overFiveShiftAlerts.isNotEmpty()) SafetyAmber else SignalEmerald
+                    )
+                    GlassPillBadge(
+                      text = "TIGHT 30D: ${tightStaffForecasts.size}",
+                      tintColor = if (tightStaffForecasts.isNotEmpty()) SafetyAmberContainer.copy(alpha = 0.72f) else SignalEmeraldContainer.copy(alpha = 0.7f),
+                      textColor = if (tightStaffForecasts.isNotEmpty()) SafetyAmberOnContainer else SignalEmeraldOnContainer,
+                      borderColor = if (tightStaffForecasts.isNotEmpty()) SafetyAmber else SignalEmerald
+                    )
+                    GlassPillBadge(
+                      text = "OVERRIDES: ${overrides.size}",
+                      tintColor = if (overrides.isNotEmpty()) SafetyAmberContainer.copy(alpha = 0.72f) else SignalEmeraldContainer.copy(alpha = 0.7f),
+                      textColor = if (overrides.isNotEmpty()) SafetyAmberOnContainer else SignalEmeraldOnContainer,
+                      borderColor = if (overrides.isNotEmpty()) SafetyAmber else SignalEmerald
+                    )
+                  }
+                }
+              }
+            }
+
+            // 1. Training Due Technicians (collapsed by default)
+            item(key = "reports_training_due_technicians", contentType = "training_due") {
+              TrainingDueTechniciansCard(
+                items = trainingDueItems,
+                canManageTrainingDue = roleAccess.canManageTrainingDue,
+                isBusy = isBusy,
+                onClickAssignNew = { showAssignTrainingDueDialog = true },
+                onClickEditMember = { member -> editingTrainingDueStaff = member },
+                onClickRelieveForTraining = onRelieveForTraining
+              )
+            }
+
+            // 2. Shifts With >5 Staff Assigned (collapsed by default)
+            item(key = "reports_over_five_shifts", contentType = "over_five_shifts") {
+              OverFiveStaffShiftDatesCard(
+                alerts = overFiveShiftAlerts,
+                onJumpToDate = { targetDate ->
+                  onSelectDate(targetDate)
+                  onOpenShiftsTab()
+                }
+              )
+            }
+
+            // 3. Future Tight Staff Position Dates (collapsed by default)
+            item(key = "reports_tight_staff_forecast", contentType = "tight_staff_forecast") {
+              FutureTightStaffForecastCard(
+                forecasts = tightStaffForecasts,
+                onJumpToDate = { targetDate ->
+                  onSelectDate(targetDate)
+                  onOpenShiftsTab()
+                },
+                onOpenLeaveCalendar = onOpenLeaveCalendar
+              )
+            }
+
+            // 4. Emergency Override Audit Log (collapsed by default)
+            item(key = "reports_emergency_overrides", contentType = "emergency_overrides") {
+              EmergencyOverrideAuditCard(overrides = overrides)
+            }
+
+            item(key = "reports_bottom_spacer", contentType = "spacer") {
+              Spacer(modifier = Modifier.height(16.dp))
+            }
+          }
+        }
       }
 
       SupervisorDashboardMode.PERFORMANCE -> {
@@ -722,41 +836,6 @@ fun DashboardScreen(
               }
             }
 
-            // Dedicated Section: Training Due Technicians (Periodic Technical Training Tracker)
-            item(key = "dash_training_due_technicians", contentType = "training_due") {
-              TrainingDueTechniciansCard(
-                items = trainingDueItems,
-                canManageTrainingDue = roleAccess.canManageTrainingDue,
-                isBusy = isBusy,
-                onClickAssignNew = { showAssignTrainingDueDialog = true },
-                onClickEditMember = { member -> editingTrainingDueStaff = member },
-                onClickRelieveForTraining = onRelieveForTraining
-              )
-            }
-
-            // Dedicated Alert 1: Dates With >5 Staff in Shift
-            item(key = "dash_over_five_shifts", contentType = "over_five_shifts") {
-              OverFiveStaffShiftDatesCard(
-                alerts = overFiveShiftAlerts,
-                onJumpToDate = { targetDate ->
-                  onSelectDate(targetDate)
-                  onOpenShiftsTab()
-                }
-              )
-            }
-
-            // Dedicated Alert 2: Future Tight Staff Position Dates (Next 30 Days Based on Leave)
-            item(key = "dash_tight_staff_forecast", contentType = "tight_staff_forecast") {
-              FutureTightStaffForecastCard(
-                forecasts = tightStaffForecasts,
-                onJumpToDate = { targetDate ->
-                  onSelectDate(targetDate)
-                  onOpenShiftsTab()
-                },
-                onOpenLeaveCalendar = onOpenLeaveCalendar
-              )
-            }
-
             // Active Duty Relief Permissions Summary (only if role has Permissions access)
             if (isSupervisorOrAdmin && roleAccess.canViewPermissions) {
               item(key = "dash_permissions_summary", contentType = "permissions_summary") {
@@ -765,250 +844,6 @@ fun DashboardScreen(
                   monthTotalHours = monthPermissionHours,
                   onOpenPermissionManager = onOpenPermissionsTab
                 )
-              }
-            }
-
-            item(key = "dash_coverage", contentType = "coverage_card") {
-              GlassTile(
-                shape = RoundedCornerShape(24.dp),
-                topColor = GlassSurfaceBright,
-                bottomColor = GlassSurfaceMid
-              ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                  Text("Shift Coverage Breakdown", style = MaterialTheme.typography.titleMedium)
-                  coverage.forEach { item ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                      val labelPrefix = if (item.shiftType == ShiftType.SHIFT_22_06) {
-                        "$prevDateStr · ${item.shiftType.code} ${item.shiftType.displayName}"
-                      } else {
-                        "${item.shiftType.code} ${item.shiftType.displayName}"
-                      }
-                      Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                      ) {
-                        Text(
-                          text = labelPrefix,
-                          style = MaterialTheme.typography.titleSmall,
-                          fontWeight = FontWeight.SemiBold,
-                          modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp),
-                          maxLines = 2
-                        )
-                        Icon(
-                          imageVector = if (item.isFullyCompliant) Icons.Default.CheckCircle else Icons.Default.Warning,
-                          contentDescription = if (item.isFullyCompliant) "Shift targets met" else "Coverage attention needed",
-                          tint = if (item.isFullyCompliant) SignalEmerald else SafetyAmber,
-                          modifier = Modifier.size(18.dp)
-                        )
-                      }
-                      FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                      ) {
-                        if (item.shiftType.isGeneralShift) {
-                          GlassPillBadge(
-                            text = "GEN ${item.shedFilled}/0–3",
-                            tintColor = GlassSurfaceSoft,
-                            textColor = MaterialTheme.colorScheme.onSurface,
-                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                          )
-                        } else {
-                          val scCode = item.shiftType.stationArea?.shortCode ?: "STN"
-                          GlassPillBadge(
-                            text = "PM ${item.pointsmanFilled}/1",
-                            tintColor = if (item.pointsmanFilled >= 1) SignalEmeraldContainer.copy(alpha = 0.7f) else SafetyAmberContainer.copy(alpha = 0.7f),
-                            textColor = if (item.pointsmanFilled >= 1) SignalEmeraldOnContainer else SafetyAmberOnContainer,
-                            borderColor = if (item.pointsmanFilled >= 1) SignalEmerald else SafetyAmber
-                          )
-                          GlassPillBadge(
-                            text = "SHED ${item.shedFilled}/3–5",
-                            tintColor = if (item.shedFilled in 3..5) SignalEmeraldContainer.copy(alpha = 0.7f) else SafetyAmberContainer.copy(alpha = 0.7f),
-                            textColor = if (item.shedFilled in 3..5) SignalEmeraldOnContainer else SafetyAmberOnContainer,
-                            borderColor = if (item.shedFilled in 3..5) SignalEmerald else SafetyAmber
-                          )
-                          GlassPillBadge(
-                            text = "$scCode ${item.stationFilled}/2",
-                            tintColor = if (item.stationFilled >= 2) SignalEmeraldContainer.copy(alpha = 0.7f) else SafetyAmberContainer.copy(alpha = 0.7f),
-                            textColor = if (item.stationFilled >= 2) SignalEmeraldOnContainer else SafetyAmberOnContainer,
-                            borderColor = if (item.stationFilled >= 2) SignalEmerald else SafetyAmber
-                          )
-                          if (item.medActive) {
-                            GlassPillBadge(
-                              text = "MED ${item.medFilled}/1",
-                              tintColor = if (item.medFilled >= 1) SignalEmeraldContainer.copy(alpha = 0.7f) else SafetyAmberContainer.copy(alpha = 0.7f),
-                              textColor = if (item.medFilled >= 1) SignalEmeraldOnContainer else SafetyAmberOnContainer,
-                              borderColor = if (item.medFilled >= 1) SignalEmerald else SafetyAmber
-                            )
-                          }
-                        }
-                      }
-                      val progress = if (item.shiftType.isGeneralShift) {
-                        (item.shedFilled.toFloat() / 3f).coerceIn(0f, 1f)
-                      } else {
-                        val requiredTotal = item.pointsmanTarget + item.shedMinTarget + item.stationTarget + item.medTarget
-                        val filledRequired = item.pointsmanFilled.coerceAtMost(item.pointsmanTarget) +
-                          item.shedFilled.coerceAtMost(item.shedMinTarget) +
-                          item.stationFilled.coerceAtMost(item.stationTarget) +
-                          item.medFilled.coerceAtMost(item.medTarget)
-                        (filledRequired.toFloat() / requiredTotal.coerceAtLeast(1)).coerceIn(0f, 1f)
-                      }
-                      LinearProgressIndicator(
-                        progress = { progress },
-                        color = if (item.isFullyCompliant) SignalEmerald else RailwayCobalt,
-                        trackColor = GlassSurfaceSoft,
-                        modifier = Modifier
-                          .fillMaxWidth()
-                          .height(8.dp)
-                      )
-                    }
-                  }
-                }
-              }
-            }
-
-            item(key = "dash_workload", contentType = "workload_card") {
-              GlassTile(
-                shape = RoundedCornerShape(24.dp),
-                topColor = GlassSurfaceBright,
-                bottomColor = GlassSurfaceMid
-              ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                  Text("Weekly Workload Distribution ($weekStart – $weekEnd)", style = MaterialTheme.typography.titleMedium)
-                  Text(
-                    "Top active duty personnel by assigned shifts this week.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                  )
-
-                  if (weeklyCounts.all { it.second == 0 }) {
-                    Text(
-                      text = "No shifts assigned for this week yet. Use Auto-Assign Week on the Schedule tab.",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                  } else {
-                    val maxCount = (weeklyCounts.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
-                    val barColor = MaterialTheme.colorScheme.primary
-                    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                      weeklyCounts.forEach { (shortName, count) ->
-                        Row(
-                          modifier = Modifier.fillMaxWidth(),
-                          verticalAlignment = Alignment.CenterVertically,
-                          horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                          Text(
-                            text = shortName,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 2,
-                            modifier = Modifier.widthIn(min = 96.dp, max = 112.dp)
-                          )
-                          Canvas(
-                            modifier = Modifier
-                              .weight(1f)
-                              .height(14.dp)
-                          ) {
-                            drawRoundRect(
-                              color = trackColor,
-                              size = size,
-                              cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                            )
-                            val ratio = count.toFloat() / maxCount.toFloat()
-                            if (ratio > 0f) {
-                              drawRoundRect(
-                                color = barColor,
-                                topLeft = Offset.Zero,
-                                size = Size(size.width * ratio, size.height),
-                                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                              )
-                            }
-                          }
-                          Text(
-                            text = "$count",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                          )
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            item(key = "dash_overrides_title", contentType = "section_title") {
-              Text(
-                text = "Emergency Override Audit Log (${overrides.size})",
-                style = MaterialTheme.typography.titleMedium
-              )
-            }
-
-            if (overrides.isEmpty()) {
-              item(key = "dash_overrides_empty", contentType = "empty_overrides") {
-                GlassTile(
-                  shape = RoundedCornerShape(22.dp),
-                  topColor = GlassSurfaceBright,
-                  bottomColor = GlassSurfaceMid,
-                  tintColor = SignalEmeraldContainer.copy(alpha = 0.40f),
-                  modifier = Modifier.fillMaxWidth()
-                ) {
-                  Text(
-                    text = "Zero emergency overrides recorded. All assignments comply with safety & rest rules.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SignalEmeraldOnContainer,
-                    modifier = Modifier.padding(14.dp)
-                  )
-                }
-              }
-            } else {
-              items(
-                items = overrides,
-                key = { it.id },
-                contentType = { "override_log" }
-              ) { log ->
-                GlassTile(
-                  shape = RoundedCornerShape(22.dp),
-                  topColor = GlassSurfaceBright,
-                  bottomColor = GlassSurfaceMid,
-                  tintColor = SafetyAmberContainer.copy(alpha = 0.25f)
-                ) {
-                  Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically
-                    ) {
-                      Text(
-                        text = "${log.staffName} · ${log.date}",
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2,
-                        modifier = Modifier
-                          .weight(1f)
-                          .padding(end = 8.dp)
-                      )
-                      GlassPillBadge(
-                        text = log.shiftType.removePrefix("SHIFT_").replace("_", "/"),
-                        tintColor = SafetyAmberContainer.copy(alpha = 0.65f),
-                        textColor = SafetyAmberOnContainer,
-                        borderColor = SafetyAmber
-                      )
-                    }
-                    Text(
-                      text = "Bypassed: ${log.conflictSummary}",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = SignalCrimsonOnContainer
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    Text(
-                      text = "Reason: ${log.reason}",
-                      style = MaterialTheme.typography.bodySmall,
-                      fontWeight = FontWeight.Medium
-                    )
-                  }
-                }
               }
             }
 

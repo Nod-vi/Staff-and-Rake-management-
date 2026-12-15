@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventBusy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.AlertDialog
@@ -50,9 +53,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -110,6 +115,7 @@ fun TrainingDueTechniciansCard(
   onClickRelieveForTraining: (StaffMember) -> Unit,
   modifier: Modifier = Modifier
 ) {
+  var expanded by rememberSaveable { mutableStateOf(false) }
   val overdueCount = remember(items) { items.count { it.status == TrainingDueStatus.OVERDUE } }
   val dueSoonCount = remember(items) { items.count { it.status == TrainingDueStatus.DUE_SOON } }
   val scheduledCount = remember(items) { items.count { it.activeTrainingLeave != null } }
@@ -131,10 +137,15 @@ fun TrainingDueTechniciansCard(
   ) {
     Column(
       modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)
+      verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .clickable { expanded = !expanded }
+          .heightIn(min = 48.dp)
+          .testTag("training_due_expand_toggle"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
       ) {
@@ -162,109 +173,156 @@ fun TrainingDueTechniciansCard(
               }
             )
           }
-          Column {
+          Column(modifier = Modifier.weight(1f)) {
             Text(
               text = "Training Due Technicians (${items.size})",
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold
             )
             Text(
-              text = "Periodic technical training schedule & duty relief status",
-              style = MaterialTheme.typography.bodySmall,
+              text = if (expanded) {
+                "Periodic technical training schedule & duty relief status"
+              } else {
+                "Tap to view schedule & duty relief status"
+              },
+              style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
           }
         }
-      }
-
-      if (items.isNotEmpty()) {
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp)
+        Spacer(modifier = Modifier.width(6.dp))
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-          if (overdueCount > 0) {
-            GlassPillBadge(
-              text = "$overdueCount OVERDUE",
-              tintColor = SignalCrimsonContainer.copy(alpha = 0.8f),
-              textColor = SignalCrimsonOnContainer,
-              borderColor = SignalCrimson
-            )
-          }
-          if (dueSoonCount > 0) {
-            GlassPillBadge(
-              text = "$dueSoonCount DUE ≤30D",
-              tintColor = SafetyAmberContainer.copy(alpha = 0.8f),
-              textColor = SafetyAmberOnContainer,
-              borderColor = SafetyAmber
-            )
-          }
           GlassPillBadge(
-            text = "$scheduledCount RELIEVED / SCHEDULED",
-            tintColor = SignalEmeraldContainer.copy(alpha = 0.75f),
-            textColor = SignalEmeraldOnContainer,
-            borderColor = SignalEmerald
+            text = when {
+              overdueCount > 0 -> "$overdueCount OVERDUE"
+              dueSoonCount > 0 -> "$dueSoonCount DUE"
+              items.isEmpty() -> "CLEAR"
+              else -> "${items.size} DUE"
+            },
+            tintColor = when {
+              overdueCount > 0 -> SignalCrimsonContainer.copy(alpha = 0.8f)
+              dueSoonCount > 0 -> SafetyAmberContainer.copy(alpha = 0.8f)
+              items.isEmpty() -> SignalEmeraldContainer.copy(alpha = 0.75f)
+              else -> DepotTealContainer.copy(alpha = 0.75f)
+            },
+            textColor = when {
+              overdueCount > 0 -> SignalCrimsonOnContainer
+              dueSoonCount > 0 -> SafetyAmberOnContainer
+              items.isEmpty() -> SignalEmeraldOnContainer
+              else -> DepotTealOnContainer
+            },
+            borderColor = when {
+              overdueCount > 0 -> SignalCrimson
+              dueSoonCount > 0 -> SafetyAmber
+              items.isEmpty() -> SignalEmerald
+              else -> DepotTeal
+            }
+          )
+          Icon(
+            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+            contentDescription = if (expanded) "Collapse Training Due Technicians" else "Expand Training Due Technicians",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
           )
         }
       }
 
-      if (items.isEmpty()) {
-        Surface(
-          color = GlassSurfaceSoft,
-          shape = RoundedCornerShape(14.dp),
-          border = BorderStroke(1.dp, GlassRimHighlight),
-          modifier = Modifier.fillMaxWidth()
-        ) {
-          Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-          ) {
-            Icon(
-              imageVector = Icons.Default.CheckCircle,
-              contentDescription = null,
-              tint = DepotTeal,
-              modifier = Modifier.size(20.dp)
-            )
-            Text(
-              text = "No technicians currently marked for periodic training due. Use 'Set Training Due' below or the Staff tab to schedule due dates.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
-        }
-      } else {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          items.forEach { item ->
-            TrainingDueRow(
-              item = item,
-              canManage = canManageTrainingDue,
-              isBusy = isBusy,
-              onEdit = { onClickEditMember(item.staff) },
-              onRelieve = { onClickRelieveForTraining(item.staff) }
-            )
-          }
-        }
-      }
+      AnimatedVisibility(visible = expanded) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          HorizontalDivider(color = GlassRimHighlight)
 
-      if (canManageTrainingDue) {
-        OutlinedButton(
-          onClick = onClickAssignNew,
-          enabled = !isBusy,
-          colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurfaceSoft),
-          border = BorderStroke(1.dp, DepotTeal.copy(alpha = 0.65f)),
-          shape = RoundedCornerShape(14.dp),
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .testTag("dashboard_set_training_due_button")
-        ) {
-          Icon(Icons.Default.Add, contentDescription = null, tint = DepotTeal, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = "Set Training Due for Technician",
-            color = DepotTealOnContainer,
-            fontWeight = FontWeight.SemiBold
-          )
+          if (items.isNotEmpty()) {
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              if (overdueCount > 0) {
+                GlassPillBadge(
+                  text = "$overdueCount OVERDUE",
+                  tintColor = SignalCrimsonContainer.copy(alpha = 0.8f),
+                  textColor = SignalCrimsonOnContainer,
+                  borderColor = SignalCrimson
+                )
+              }
+              if (dueSoonCount > 0) {
+                GlassPillBadge(
+                  text = "$dueSoonCount DUE ≤30D",
+                  tintColor = SafetyAmberContainer.copy(alpha = 0.8f),
+                  textColor = SafetyAmberOnContainer,
+                  borderColor = SafetyAmber
+                )
+              }
+              GlassPillBadge(
+                text = "$scheduledCount RELIEVED / SCHEDULED",
+                tintColor = SignalEmeraldContainer.copy(alpha = 0.75f),
+                textColor = SignalEmeraldOnContainer,
+                borderColor = SignalEmerald
+              )
+            }
+          }
+
+          if (items.isEmpty()) {
+            Surface(
+              color = GlassSurfaceSoft,
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(1.dp, GlassRimHighlight),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.CheckCircle,
+                  contentDescription = null,
+                  tint = DepotTeal,
+                  modifier = Modifier.size(20.dp)
+                )
+                Text(
+                  text = "No technicians currently marked for periodic training due. Use 'Set Training Due' below or the Staff tab to schedule due dates.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+            }
+          } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              items.forEach { item ->
+                TrainingDueRow(
+                  item = item,
+                  canManage = canManageTrainingDue,
+                  isBusy = isBusy,
+                  onEdit = { onClickEditMember(item.staff) },
+                  onRelieve = { onClickRelieveForTraining(item.staff) }
+                )
+              }
+            }
+          }
+
+          if (canManageTrainingDue) {
+            OutlinedButton(
+              onClick = onClickAssignNew,
+              enabled = !isBusy,
+              colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurfaceSoft),
+              border = BorderStroke(1.dp, DepotTeal.copy(alpha = 0.65f)),
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("dashboard_set_training_due_button")
+            ) {
+              Icon(Icons.Default.Add, contentDescription = null, tint = DepotTeal, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "Set Training Due for Technician",
+                color = DepotTealOnContainer,
+                fontWeight = FontWeight.SemiBold
+              )
+            }
+          }
         }
       }
     }

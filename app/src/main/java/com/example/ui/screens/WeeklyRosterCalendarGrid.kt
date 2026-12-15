@@ -28,9 +28,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
@@ -648,16 +648,16 @@ private fun WeeklyCalendarHeaderCard(
               .weight(1f)
               .heightIn(min = 48.dp)
               .let { mod -> if (!isBusy) mod.liquidGlassAccent(shape = RoundedCornerShape(14.dp)) else mod }
-              .testTag("weekly_calendar_auto_assign_button")
+              .testTag("weekly_calendar_copy_last_week_button")
           ) {
             Icon(
-              imageVector = Icons.Default.AutoAwesome,
+              imageVector = Icons.Default.ContentCopy,
               contentDescription = null,
               modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-              text = "Auto-Assign Current Week",
+              text = "Copy from Last Week",
               maxLines = 2,
               textAlign = TextAlign.Center
             )
