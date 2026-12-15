@@ -60,21 +60,24 @@ fun JobCardSlipPreviewCard(
     modifier = modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(6.dp)
   ) {
-    Row(
+    Column(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
+      verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
       Text(
         text = slipBadge,
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis
       )
       Text(
         text = "Swipe horizontally to inspect full width",
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
       )
     }
 
@@ -183,15 +186,20 @@ fun JobCardSlipPreviewCard(
 
               Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
               ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                  modifier = Modifier.weight(1f),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
                   Text(
                     text = "Issued time: ",
                     fontFamily = FontFamily.Serif,
                     fontSize = 10.sp,
-                    color = printedInk
+                    color = printedInk,
+                    maxLines = 1,
+                    softWrap = false
                   )
                   Text(
                     text = slip.issuedTime,
@@ -199,14 +207,17 @@ fun JobCardSlipPreviewCard(
                     fontStyle = FontStyle.Italic,
                     fontSize = 10.sp,
                     color = handFillInk,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                   )
                 }
                 Text(
                   text = "Type of schedule:-",
                   fontFamily = FontFamily.Serif,
                   fontSize = 10.sp,
-                  color = printedInk
+                  color = printedInk,
+                  maxLines = 1,
+                  softWrap = false
                 )
               }
             }

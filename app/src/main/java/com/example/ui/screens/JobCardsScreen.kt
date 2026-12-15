@@ -324,7 +324,13 @@ fun JobCardsScreen(
                 value = dropdownText,
                 onValueChange = {},
                 readOnly = true,
-                label = { Text("Select Scheduled Rake for Job Card") },
+                label = {
+                  Text(
+                    text = "Select Scheduled Rake for Job Card",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = rakeDropdownExpanded) },
                 singleLine = true,
                 modifier = Modifier
@@ -486,7 +492,7 @@ fun JobCardsScreen(
               ) {
                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Share")
+                Text("Share", maxLines = 1, softWrap = false)
               }
             }
 
@@ -532,7 +538,7 @@ fun JobCardsScreen(
                   ) {
                     Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Open PDF")
+                    Text("Open PDF", maxLines = 1, softWrap = false)
                   }
                 }
               }
@@ -587,7 +593,8 @@ fun JobCardsScreen(
               // Common fields across all prepared cards for this rake
               Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
               ) {
                 OutlinedTextField(
                   value = issuedTime,
@@ -595,11 +602,18 @@ fun JobCardsScreen(
                     issuedTime = it
                     lastDownload = null
                   },
-                  label = { Text("Issued Time") },
-                  placeholder = { Text("e.g. 08:30") },
+                  label = {
+                    Text(
+                      text = "Issued Time",
+                      maxLines = 1,
+                      softWrap = false,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  },
+                  placeholder = { Text("08:30", maxLines = 1) },
                   singleLine = true,
                   modifier = Modifier
-                    .weight(0.85f)
+                    .weight(0.9f)
                     .testTag("job_card_issued_time_input")
                 )
                 OutlinedTextField(
@@ -608,10 +622,17 @@ fun JobCardsScreen(
                     issuedByName = it
                     lastDownload = null
                   },
-                  label = { Text("Issued In-Charge (Optional)") },
+                  label = {
+                    Text(
+                      text = "Issued By (Optional)",
+                      maxLines = 1,
+                      softWrap = false,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  },
                   singleLine = true,
                   modifier = Modifier
-                    .weight(1.15f)
+                    .weight(1.1f)
                     .testTag("job_card_issued_by_input")
                 )
               }
@@ -622,7 +643,13 @@ fun JobCardsScreen(
                   customFirstLineText = it
                   lastDownload = null
                 },
-                label = { Text("First Line (Auto-filled from Schedule)") },
+                label = {
+                  Text(
+                    text = "First Line (Auto-filled from Schedule)",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                },
                 singleLine = true,
                 modifier = Modifier
                   .fillMaxWidth()
@@ -785,7 +812,7 @@ fun JobCardsScreen(
             if (sheetDocument.hasSelectedSchedule) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Text(
@@ -796,15 +823,27 @@ fun JobCardsScreen(
                   },
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSurface
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f)
                 )
                 TextButton(
                   onClick = { showAllCardsPreview = !showAllCardsPreview },
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                   modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("job_card_toggle_preview_all")
                 ) {
-                  Text(if (showAllCardsPreview) "Show Selected Only" else "Preview All (${sheetDocument.slips.size})")
+                  Text(
+                    text = if (showAllCardsPreview) {
+                      "Selected Only"
+                    } else {
+                      "Preview All (${sheetDocument.slips.size})"
+                    },
+                    maxLines = 1,
+                    softWrap = false
+                  )
                 }
               }
 
