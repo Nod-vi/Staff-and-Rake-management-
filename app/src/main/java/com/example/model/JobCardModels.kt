@@ -188,11 +188,7 @@ object JobCardEngine {
   }
 
   /**
-   * Short schedule codes for Job Card grid and first-line prefix:
-   * - Trip -> `T`
-   * - IA -> `IA`, IC -> `IC`, IC₂ -> `IC₂`
-   * - Vande Bharat: Weekly -> `W`, Monthly -> `M`, Quarterly -> `Q`, Nine-Monthly -> `9M`
-   * - Remaining keep their standard labels (`BRAKE SCHEDULE`, `POH`, `A/POH`, `Special attention`)
+   * Short schedule codes used exclusively before the first-line text (`W/W/W/M/W`, `T/IA/T`, etc.).
    */
   fun shortCodeForSchedule(type: RakeScheduleType): String = when (type) {
     RakeScheduleType.NONE -> ""
@@ -208,6 +204,25 @@ object JobCardEngine {
     RakeScheduleType.MONTHLY -> "M"
     RakeScheduleType.QUARTERLY -> "Q"
     RakeScheduleType.NINTH_MONTHLY -> "9M"
+  }
+
+  /**
+   * Full schedule type label displayed under the coach numbers (unit-wise / coach-wise grid row).
+   */
+  fun fullGridLabelForSchedule(type: RakeScheduleType): String = when (type) {
+    RakeScheduleType.NONE -> ""
+    RakeScheduleType.TRIP -> "Trip"
+    RakeScheduleType.IA -> "IA"
+    RakeScheduleType.IC -> "IC"
+    RakeScheduleType.IC2 -> "IC₂"
+    RakeScheduleType.BRAKE_SCHEDULE -> "Brake Schedule"
+    RakeScheduleType.POH -> "POH"
+    RakeScheduleType.APOH -> "A/POH"
+    RakeScheduleType.SPECIAL_ATTENTION -> "Special Attention"
+    RakeScheduleType.WEEKLY -> "Weekly"
+    RakeScheduleType.MONTHLY -> "Monthly"
+    RakeScheduleType.QUARTERLY -> "Quarterly"
+    RakeScheduleType.NINTH_MONTHLY -> "Nine-Monthly"
   }
 
   /**
@@ -299,7 +314,7 @@ object JobCardEngine {
       var currentCol = 0
       targets.forEachIndexed { targetIdx, target ->
         val schedType = RakeScheduleType.fromRaw(entry.itemSchedules[target.key])
-        val schedCode = shortCodeForSchedule(schedType)
+        val schedCode = fullGridLabelForSchedule(schedType)
         val unitStartCol = currentCol
 
         target.coaches.forEach { coach ->
@@ -351,7 +366,7 @@ object JobCardEngine {
       var currentCol = 0
       keys.forEachIndexed { targetIdx, key ->
         val schedType = RakeScheduleType.fromRaw(entry.itemSchedules[key])
-        val code = shortCodeForSchedule(schedType)
+        val code = fullGridLabelForSchedule(schedType)
         val labelTokens = entry.itemLabels[key].orEmpty()
           .split("+")
           .map(String::trim)

@@ -121,11 +121,11 @@ class JobCardEngineTest {
     assertEquals(2, doc.topSlip.coachCells[8].unitIndex)
     assertNull(doc.topSlip.coachCells[12].unitIndex)
 
-    // Schedule spans: 3 merged 4-col unit spans (T, IA, T) + 4 blank 1-col trailing spans
+    // Schedule spans: 3 merged 4-col unit spans with full schedule type (Trip, IA, Trip) + 4 blank trailing spans
     assertEquals(7, doc.topSlip.scheduleSpans.size)
-    assertEquals(JobCardScheduleSpan(0, 4, "T", true), doc.topSlip.scheduleSpans[0])
+    assertEquals(JobCardScheduleSpan(0, 4, "Trip", true), doc.topSlip.scheduleSpans[0])
     assertEquals(JobCardScheduleSpan(4, 4, "IA", true), doc.topSlip.scheduleSpans[1])
-    assertEquals(JobCardScheduleSpan(8, 4, "T", true), doc.topSlip.scheduleSpans[2])
+    assertEquals(JobCardScheduleSpan(8, 4, "Trip", true), doc.topSlip.scheduleSpans[2])
 
     // First line: DMC numbers under Coach no + per-unit short codes before Schedule text
     val firstLine = doc.topSlip.repairLines.first()
@@ -163,9 +163,12 @@ class JobCardEngineTest {
     assertEquals("240120", doc.topSlip.coachCells.last().coachNumberDisplay)
     assertEquals("102", doc.topSlip.coachCells[1].coachNumberDisplay)
 
-    // 5 merged 4-car unit spans (W, W, W, M, W)
+    // 5 merged 4-car unit spans with full schedule type (Weekly, Weekly, Weekly, Monthly, Weekly)
     assertEquals(5, doc.topSlip.scheduleSpans.size)
-    assertEquals(listOf("W", "W", "W", "M", "W"), doc.topSlip.scheduleSpans.map { it.scheduleCode })
+    assertEquals(
+      listOf("Weekly", "Weekly", "Weekly", "Monthly", "Weekly"),
+      doc.topSlip.scheduleSpans.map { it.scheduleCode }
+    )
     assertTrue(doc.topSlip.scheduleSpans.all { it.colSpan == 4 && it.isUnitGroup })
 
     val firstLine = doc.topSlip.repairLines.first()
@@ -202,9 +205,9 @@ class JobCardEngineTest {
     assertEquals(listOf("188390", "188401"), doc.topSlip.repairLines.first().coachNumbers)
     assertEquals("T/T/IA/IC Schedule to be carried out →", doc.topSlip.repairLines.first().repairText)
 
-    // First 4 spans are 3-car basic units
-    assertEquals(JobCardScheduleSpan(0, 3, "T", true), doc.topSlip.scheduleSpans[0])
-    assertEquals(JobCardScheduleSpan(3, 3, "T", true), doc.topSlip.scheduleSpans[1])
+    // First 4 spans are 3-car basic units with full schedule type
+    assertEquals(JobCardScheduleSpan(0, 3, "Trip", true), doc.topSlip.scheduleSpans[0])
+    assertEquals(JobCardScheduleSpan(3, 3, "Trip", true), doc.topSlip.scheduleSpans[1])
     assertEquals(JobCardScheduleSpan(6, 3, "IA", true), doc.topSlip.scheduleSpans[2])
     assertEquals(JobCardScheduleSpan(9, 3, "IC", true), doc.topSlip.scheduleSpans[3])
   }
@@ -238,8 +241,8 @@ class JobCardEngineTest {
     // Conventional EMU must NOT merge coaches into unit spans
     assertEquals(16, doc.topSlip.scheduleSpans.size)
     assertTrue(doc.topSlip.scheduleSpans.all { it.colSpan == 1 && !it.isUnitGroup })
-    assertEquals("T", doc.topSlip.scheduleSpans[0].scheduleCode)
-    assertEquals("T", doc.topSlip.scheduleSpans[1].scheduleCode)
+    assertEquals("Trip", doc.topSlip.scheduleSpans[0].scheduleCode)
+    assertEquals("Trip", doc.topSlip.scheduleSpans[1].scheduleCode)
     assertEquals("IA", doc.topSlip.scheduleSpans[3].scheduleCode)
   }
 
