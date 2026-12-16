@@ -333,6 +333,8 @@ object JobCardEngine {
   /**
    * Builds the top-right Coach row and unit-grouped (or coach-wise for Conventional EMU) Schedule row.
    * - Vande Bharat & 3-Phase EMU: DTC coach numbers are always FULL; no DTC/DMC tags are added.
+   * - 3-Phase MEMU & BHEL MEMU: all DMC coach numbers (including the middle unit DMC) stay FULL
+   *   like on the daily schedule whiteboard, while TC coaches shorten against the leading prefix.
    * - All rakes except Conventional EMU: coaches are grouped into basic units and each unit gets one
    *   merged schedule span showing the full schedule type in the bottom row.
    * - When [option] is null, returns 16 blank cells so only the printed grid is shown.
@@ -354,6 +356,7 @@ object JobCardEngine {
     val granularity = RakeScheduleEngine.granularityFor(category)
     val isUnitGrouped = granularity == ScheduleGranularity.BASIC_UNIT_WISE
     val keepFullDtc = isDtcFullCategory(category)
+    val keepFullMemuDmc = category == RakeCategory.MEMU_3PHASE_12CAR || category == RakeCategory.MEMU_BHEL
 
     val filledCells = mutableListOf<JobCardCoachCell>()
     val filledSpans = mutableListOf<JobCardScheduleSpan>()
@@ -373,8 +376,10 @@ object JobCardEngine {
           val rawNum = coach.coachNumber.trim()
           val isBoundaryCoach = currentCol == 0 || currentCol == sorted.lastIndex
           val isDtcCoach = coach.coachRoleEnum == CoachRole.DTC
+          val isDmcCoach = coach.coachRoleEnum == CoachRole.DMC
           val displayNum = when {
             keepFullDtc && isDtcCoach -> rawNum
+            keepFullMemuDmc && isDmcCoach -> rawNum
             isBoundaryCoach -> rawNum
             else -> shortenCoachToken(rawNum, firstCoachNum)
           }

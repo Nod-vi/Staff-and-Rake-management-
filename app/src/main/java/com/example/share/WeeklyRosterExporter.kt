@@ -54,8 +54,8 @@ data class WeeklyRosterDayBlock(
 )
 
 data class WeeklyRosterSheetData(
-  val weekStartMonday: LocalDate,
-  val weekEndSunday: LocalDate,
+  val weekStartDate: LocalDate,
+  val weekEndDate: LocalDate,
   val includeShunter: Boolean,
   val days: List<WeeklyRosterDayBlock>,
   val totalAssignedSlots: Int,
@@ -85,8 +85,8 @@ object WeeklyRosterExporter {
     leaves: List<LeaveRecord>,
     includeShunter: Boolean = false
   ): WeeklyRosterSheetData {
-    val monday = mondayOfWeek(weekStartDate)
-    val sunday = monday.plusDays(6)
+    val startDate = weekStartDate
+    val endDate = startDate.plusDays(6)
     val staffById = staffList.associateBy { it.id }
 
     val activeDutyStaff = staffList
@@ -98,7 +98,7 @@ object WeeklyRosterExporter {
     var totalLeaveEntries = 0
 
     val days = (0L..6L).map { offset ->
-      val date = monday.plusDays(offset)
+      val date = startDate.plusDays(offset)
       val dateStr = date.toString()
       val dayAssignments = assignments.filter { it.date == dateStr }
 
@@ -228,8 +228,8 @@ object WeeklyRosterExporter {
     }
 
     return WeeklyRosterSheetData(
-      weekStartMonday = monday,
-      weekEndSunday = sunday,
+      weekStartDate = startDate,
+      weekEndDate = endDate,
       includeShunter = includeShunter,
       days = days,
       totalAssignedSlots = totalAssignedSlots,
@@ -239,12 +239,12 @@ object WeeklyRosterExporter {
   }
 
   fun buildFileName(data: WeeklyRosterSheetData): String =
-    "PPIO_Weekly_Roster_${data.weekStartMonday}_to_${data.weekEndSunday}.pdf"
+    "PPIO_Weekly_Roster_${data.weekStartDate}_to_${data.weekEndDate}.pdf"
 
   fun buildPlainTextSummary(data: WeeklyRosterSheetData): String = buildString {
     appendLine("*WEEKLY SHIFT ROSTER & DUTY SCHEDULE*")
     appendLine(
-      "Week: ${data.weekStartMonday.format(shortDateFormatter)} to ${data.weekEndSunday.format(shortDateFormatter)}"
+      "Period: ${data.weekStartDate.format(shortDateFormatter)} to ${data.weekEndDate.format(shortDateFormatter)}"
     )
     appendLine(
       "Assigned Slots: ${data.totalAssignedSlots} | Rest Entries: ${data.totalRestEntries} | On Leave: ${data.totalLeaveEntries}"
@@ -545,7 +545,7 @@ object WeeklyRosterExporter {
     canvas.drawRect(left, y, metaLabelRight, y + metaH, metaLabelFill)
     drawFittedText(
       canvas = canvas,
-      text = "SELECT WEEK (START DATE):",
+      text = "WEEK START DATE:",
       x = left + 10f,
       baselineY = textBaseline(y, metaH, metaLabelPaint),
       maxWidth = (metaLabelRight - left) - 18f,
@@ -555,7 +555,7 @@ object WeeklyRosterExporter {
 
     canvas.drawRect(metaLabelRight, y, metaDateRight, y + metaH, whiteFill)
     canvas.drawText(
-      data.weekStartMonday.toString(),
+      data.weekStartDate.toString(),
       (metaLabelRight + metaDateRight) / 2f,
       textBaseline(y, metaH, metaDatePaint),
       metaDatePaint
@@ -871,7 +871,7 @@ object WeeklyRosterExporter {
     val footerY = pageHeight - marginBottom - 4f
     footerPaint.textAlign = Paint.Align.LEFT
     canvas.drawText(
-      "PPIO Depot Weekly Roster • ${data.weekStartMonday.format(shortDateFormatter)} – ${data.weekEndSunday.format(shortDateFormatter)}",
+      "PPIO Depot Weekly Roster • ${data.weekStartDate.format(shortDateFormatter)} – ${data.weekEndDate.format(shortDateFormatter)}",
       left,
       footerY,
       footerPaint

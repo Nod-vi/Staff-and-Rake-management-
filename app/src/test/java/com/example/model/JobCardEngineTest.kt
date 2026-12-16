@@ -121,6 +121,13 @@ class JobCardEngineTest {
     val firstSlip = doc.slips.first()
     assertEquals("16/12/26", firstSlip.dateDisplay)
     assertEquals(16, firstSlip.coachCells.size)
+    assertEquals("198870", firstSlip.coachCells[0].coachNumberDisplay)
+    assertEquals("868", firstSlip.coachCells[1].coachNumberDisplay)
+    assertEquals("867", firstSlip.coachCells[2].coachNumberDisplay)
+    assertEquals("866", firstSlip.coachCells[3].coachNumberDisplay)
+    assertEquals("198866", firstSlip.coachCells[4].coachNumberDisplay)
+    assertEquals("876", firstSlip.coachCells[5].coachNumberDisplay)
+    assertEquals("198869", firstSlip.coachCells[11].coachNumberDisplay)
     assertEquals(0, firstSlip.coachCells[0].unitIndex)
     assertEquals(1, firstSlip.coachCells[4].unitIndex)
     assertEquals(2, firstSlip.coachCells[8].unitIndex)
@@ -137,7 +144,7 @@ class JobCardEngineTest {
   }
 
   @Test
-  fun buildSheetDocument_bhelMemu_excludesMedhaSection() {
+  fun buildSheetDocument_bhelMemu_excludesMedhaSectionAndKeepsMiddleDmcFull() {
     val date = LocalDate.of(2026, 12, 16)
     val rake = buildMemu12CarRake(RakeCategory.MEMU_BHEL)
     val entry = RakeScheduleEngine.createEntryForRake(
@@ -163,6 +170,14 @@ class JobCardEngineTest {
     )
     assertFalse(doc.slips.any { it.section == JobCardSection.MEDHA })
     assertEquals(3, doc.pageCount)
+
+    val firstSlip = doc.slips.first()
+    assertEquals("198870", firstSlip.coachCells[0].coachNumberDisplay)
+    assertEquals("868", firstSlip.coachCells[1].coachNumberDisplay)
+    assertEquals("198866", firstSlip.coachCells[4].coachNumberDisplay)
+    assertEquals("876", firstSlip.coachCells[5].coachNumberDisplay)
+    assertEquals("198869", firstSlip.coachCells[11].coachNumberDisplay)
+    assertEquals(listOf("198870", "198866", "198869"), firstSlip.repairLines.first().coachNumbers)
   }
 
   @Test

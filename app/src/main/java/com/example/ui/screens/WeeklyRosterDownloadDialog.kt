@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,12 +17,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,13 +57,17 @@ import com.example.model.StaffMember
 import com.example.share.WeeklyRosterDownloadResult
 import com.example.share.WeeklyRosterExporter
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val dialogWeekRangeFormatter = DateTimeFormatter.ofPattern("dd MMM", Locale.ENGLISH)
-private val dialogWeekEndFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)
+private val dialogStartDateFormatter = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale.ENGLISH)
+private val dialogRangeStartFormatter = DateTimeFormatter.ofPattern("dd MMM", Locale.ENGLISH)
+private val dialogRangeEndFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeeklyRosterDownloadDialog(
   initialReferenceDate: LocalDate,
@@ -72,18 +82,18 @@ fun WeeklyRosterDownloadDialog(
   val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
 
-  val currentWeekMonday = remember { WeeklyRosterExporter.mondayOfWeek(LocalDate.now()) }
-  var selectedMondayEpoch by rememberSaveable(initialReferenceDate) {
-    mutableStateOf(WeeklyRosterExporter.mondayOfWeek(initialReferenceDate).toEpochDay())
+  var selectedStartDateEpoch by rememberSaveable(initialReferenceDate) {
+    mutableStateOf(initialReferenceDate.toEpochDay())
   }
-  val selectedMonday = remember(selectedMondayEpoch) { LocalDate.ofEpochDay(selectedMondayEpoch) }
+  val selectedStartDate = remember(selectedStartDateEpoch) { LocalDate.ofEpochDay(selectedStartDateEpoch) }
 
+  var showStartDatePicker by remember { mutableStateOf(false) }
   var isGenerating by remember { mutableStateOf(false) }
   var lastDownloadResult by remember { mutableStateOf<WeeklyRosterDownloadResult?>(null) }
 
-  val weeklyData = remember(selectedMonday, staffList, assignments, leaves, includeShunter) {
+  val weeklyData = remember(selectedStartDate, staffList, assignments, leaves, includeShunter) {
     WeeklyRosterExporter.buildWeeklyRosterData(
-      weekStartDate = selectedMonday,
+      weekStartDate = selectedStartDate,
       staffList = staffList,
       assignments = assignments,
       leaves = leaves,
@@ -91,8 +101,8 @@ fun WeeklyRosterDownloadDialog(
     )
   }
 
-  val rangeLabel = remember(weeklyData.weekStartMonday, weeklyData.weekEndSunday) {
-    "${weeklyData.weekStartMonday.format(dialogWeekRangeFormatter)} – ${weeklyData.weekEndSunday.format(dialogWeekEndFormatter)}"
+  val rangeLabel = remember(weeklyData.weekStartDate, weeklyData.weekEndDate) {
+    "${weeklyData.weekStartDate.format(dialogRangeStartFormatter)} – ${weeklyData.weekEndDate.format(dialogRangeEndFormatter)}"
   }
 
   AlertDialog(
@@ -106,7 +116,7 @@ fun WeeklyRosterDownloadDialog(
           fontWeight = FontWeight.Bold
         )
         Text(
-          text = "Single-page schedule (Mon–Sun) with SC, UR, MED, Pointsman, Rest & Leave columns.",
+          text = "Select the week start date to download 7 days of roster data in a single-page PDF.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -114,94 +124,131 @@ fun WeeklyRosterDownloadDialog(
     },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Week picker strip
+        // Week Start Date selector card (tap center for calendar picker, or step day-by-day)
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = MaterialTheme.colorScheme.surfaceContainerHigh,
           border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-          Row(
+          Column(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+              .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
           ) {
-            IconButton(
-              onClick = {
-                selectedMondayEpoch -= 7L
-                lastDownloadResult = null
-              },
-              enabled = !isGenerating,
-              modifier = Modifier
-                .size(48.dp)
-                .testTag("weekly_roster_prev_week")
+            Text(
+              text = "WEEK START DATE",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                contentDescription = "Previous week"
-              )
+              IconButton(
+                onClick = {
+                  selectedStartDateEpoch -= 1L
+                  lastDownloadResult = null
+                },
+                enabled = !isGenerating,
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("weekly_roster_prev_day")
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                  contentDescription = "Previous start date"
+                )
+              }
+
+              Row(
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable(enabled = !isGenerating) { showStartDatePicker = true }
+                  .padding(horizontal = 8.dp, vertical = 6.dp)
+                  .testTag("weekly_roster_pick_start_date"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+              ) {
+                Icon(
+                  imageVector = Icons.Default.CalendarMonth,
+                  contentDescription = "Choose week start date",
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  Text(
+                    text = selectedStartDate.format(dialogStartDateFormatter),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                  Text(
+                    text = "Covers: $rangeLabel (7 days)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
+              }
+
+              IconButton(
+                onClick = {
+                  selectedStartDateEpoch += 1L
+                  lastDownloadResult = null
+                },
+                enabled = !isGenerating,
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("weekly_roster_next_day")
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                  contentDescription = "Next start date"
+                )
+              }
             }
 
-            Column(
-              modifier = Modifier.weight(1f),
-              horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-              Text(
-                text = rangeLabel,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
-              Text(
-                text = "Start Date: ${weeklyData.weekStartMonday}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-              )
-            }
-
-            IconButton(
-              onClick = {
-                selectedMondayEpoch += 7L
-                lastDownloadResult = null
-              },
-              enabled = !isGenerating,
-              modifier = Modifier
-                .size(48.dp)
-                .testTag("weekly_roster_next_week")
-            ) {
-              Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = "Next week"
-              )
-            }
+            Text(
+              text = "Tap date to pick from calendar",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
           }
         }
 
-        if (selectedMonday != currentWeekMonday) {
+        if (selectedStartDate != initialReferenceDate) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center
           ) {
             TextButton(
               onClick = {
-                selectedMondayEpoch = currentWeekMonday.toEpochDay()
+                selectedStartDateEpoch = initialReferenceDate.toEpochDay()
                 lastDownloadResult = null
               },
               enabled = !isGenerating,
               modifier = Modifier
                 .heightIn(min = 48.dp)
-                .testTag("weekly_roster_current_week")
+                .testTag("weekly_roster_reset_start_date")
             ) {
-              Text("Jump to Current Week ($currentWeekMonday)")
+              Text("Reset to ${initialReferenceDate.format(dialogRangeEndFormatter)}")
             }
           }
         }
 
-        // Compact week metrics
+        // Compact 7-day metrics
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -274,7 +321,7 @@ fun WeeklyRosterDownloadDialog(
               ) {
                 Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Open PDF")
+                Text("Open PDF", maxLines = 1, softWrap = false)
               }
             }
           }
@@ -314,6 +361,7 @@ fun WeeklyRosterDownloadDialog(
             Text(
               text = if (isGenerating) "Saving..." else "Download PDF",
               maxLines = 1,
+              softWrap = false,
               overflow = TextOverflow.Ellipsis
             )
           }
@@ -343,7 +391,7 @@ fun WeeklyRosterDownloadDialog(
             ) {
               Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(6.dp))
-              Text("Share")
+              Text("Share", maxLines = 1, softWrap = false)
             }
           }
         }
@@ -362,6 +410,39 @@ fun WeeklyRosterDownloadDialog(
       }
     }
   )
+
+  if (showStartDatePicker) {
+    val initialMillis = selectedStartDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+    DatePickerDialog(
+      onDismissRequest = { showStartDatePicker = false },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            datePickerState.selectedDateMillis?.let { millis ->
+              val pickedDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+              selectedStartDateEpoch = pickedDate.toEpochDay()
+              lastDownloadResult = null
+            }
+            showStartDatePicker = false
+          },
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("Select", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showStartDatePicker = false },
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("Cancel")
+        }
+      }
+    ) {
+      DatePicker(state = datePickerState)
+    }
+  }
 }
 
 @Composable

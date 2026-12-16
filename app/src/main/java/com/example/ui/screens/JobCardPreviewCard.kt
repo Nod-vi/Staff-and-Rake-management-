@@ -91,7 +91,7 @@ fun JobCardSlipPreviewCard(
         .padding(12.dp)
     ) {
       Column(
-        modifier = Modifier.width(680.dp)
+        modifier = Modifier.width(740.dp)
       ) {
         // Printed Header Title
         Text(
@@ -270,7 +270,7 @@ fun JobCardSlipPreviewCard(
                   ) {
                     Text(
                       text = cell.coachNumberDisplay,
-                      fontSize = 7.5.sp,
+                      fontSize = if (cell.coachNumberDisplay.length >= 5) 6.5.sp else 7.5.sp,
                       fontWeight = FontWeight.Bold,
                       color = handFillInk,
                       maxLines = 1,

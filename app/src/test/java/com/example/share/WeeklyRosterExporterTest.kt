@@ -179,15 +179,15 @@ class WeeklyRosterExporterTest {
     )
 
     val dataWithoutShunter = WeeklyRosterExporter.buildWeeklyRosterData(
-      weekStartDate = referenceDate,
+      weekStartDate = monday,
       staffList = staffList,
       assignments = assignments,
       leaves = leaves,
       includeShunter = false
     )
 
-    assertEquals(monday, dataWithoutShunter.weekStartMonday)
-    assertEquals(LocalDate.of(2026, 11, 29), dataWithoutShunter.weekEndSunday)
+    assertEquals(monday, dataWithoutShunter.weekStartDate)
+    assertEquals(LocalDate.of(2026, 11, 29), dataWithoutShunter.weekEndDate)
     assertEquals(7, dataWithoutShunter.days.size)
 
     val monBlock = dataWithoutShunter.days.first()
@@ -215,7 +215,7 @@ class WeeklyRosterExporterTest {
 
     // With includeShunter = true, shunter appears in shift and Monday rest
     val dataWithShunter = WeeklyRosterExporter.buildWeeklyRosterData(
-      weekStartDate = referenceDate,
+      weekStartDate = monday,
       staffList = staffList,
       assignments = assignments,
       leaves = leaves,
@@ -223,5 +223,22 @@ class WeeklyRosterExporterTest {
     )
     assertEquals("D. NAIDU", dataWithShunter.days.first().night.shunterName)
     assertEquals(listOf("B. RAO", "D. NAIDU"), dataWithShunter.days.first().restStaff)
+
+    // Selecting a Wednesday start date downloads 7 days starting from that Wednesday (Wed .. Tue)
+    val customStartData = WeeklyRosterExporter.buildWeeklyRosterData(
+      weekStartDate = referenceDate,
+      staffList = staffList,
+      assignments = assignments,
+      leaves = leaves,
+      includeShunter = false
+    )
+    assertEquals(referenceDate, customStartData.weekStartDate)
+    assertEquals(referenceDate.plusDays(6), customStartData.weekEndDate)
+    assertEquals(7, customStartData.days.size)
+    assertEquals("WEDNESDAY", customStartData.days.first().dayName)
+    assertEquals("25-Nov-2026", customStartData.days.first().dateLabel)
+    assertEquals("TUESDAY", customStartData.days.last().dayName)
+    assertEquals("01-Dec-2026", customStartData.days.last().dateLabel)
+    assertEquals(friday, customStartData.days[2].date)
   }
 }
