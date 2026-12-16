@@ -12,6 +12,11 @@ enum class JobCardSection(val label: String) {
   ROTARY("ROTARY"),
   BODY("BODY"),
   MEDHA("MEDHA");
+
+  companion object {
+    fun fromRaw(value: String?): JobCardSection? =
+      entries.firstOrNull { it.name.equals(value?.trim(), ignoreCase = true) }
+  }
 }
 
 data class ScheduledRakeJobOption(
@@ -571,6 +576,42 @@ object JobCardEngine {
   }
 
   /**
+   * Builds repair lines for defects marked "Added to Job Card" in Dashboard for [option]'s rake and date,
+   * grouped by their selected [JobCardSection] (restricted to sections applicable to that rake category).
+   */
+  fun buildArchivedDefectLinesBySection(
+    option: ScheduledRakeJobOption?,
+    onlineDefects: List<OnlineDefectRecord>
+  ): Map<JobCardSection, List<JobCardRepairLine>> {
+    if (option == null || onlineDefects.isEmpty()) return emptyMap()
+    val applicable = sectionsForCategory(option.categoryEnum).toSet()
+    val attendedOnDate = OnlineDefectEngine.attendedDefectsForRakeOnDate(
+      defects = onlineDefects,
+      rakeId = option.entry.rakeId,
+      rakeName = option.rakeName,
+      scheduleDateIso = option.date.toString()
+    )
+    if (attendedOnDate.isEmpty()) return emptyMap()
+    return attendedOnDate
+      .mapNotNull { defect ->
+        val section = defect.attendedJobCardSectionEnum ?: return@mapNotNull null
+        if (section !in applicable) return@mapNotNull null
+        val desc = defect.defectDescription.trim()
+        if (desc.isBlank()) return@mapNotNull null
+        val coachNum = defect.coachNumber.trim()
+        section to JobCardRepairLine(
+          id = "archived_defect_${defect.id}",
+          slNo = "",
+          coachNumbers = listOfNotNull(coachNum.takeIf { it.isNotBlank() }),
+          repairText = desc,
+          attentionPaid = "",
+          isAutoScheduleLine = false
+        )
+      }
+      .groupBy({ it.first }, { it.second })
+  }
+
+  /**
    * Builds ALL applicable Job Cards for [option] based on its rake category:
    * - 3-Phase EMU / 3-Phase MEMU / Spare Unit: 6 cards (ELECTRICAL, PNEUMATIC, MECHANICAL, ROTARY, BODY, MEDHA)
    * - BHEL MEMU / Conventional EMU: 5 cards (ELECTRICAL, PNEUMATIC, MECHANICAL, ROTARY, BODY — no MEDHA)
@@ -583,7 +624,8 @@ object JobCardEngine {
     issuedTime: String = "",
     issuedByName: String = "",
     customFirstLineText: String? = null,
-    extraLinesBySection: Map<JobCardSection, List<JobCardRepairLine>> = emptyMap()
+    extraLinesBySection: Map<JobCardSection, List<JobCardRepairLine>> = emptyMap(),
+    archivedDefects: List<OnlineDefectRecord> = emptyList()
   ): JobCardSheetDocument {
     val (coachCells, scheduleSpans) = buildCoachGrid(option)
 
@@ -614,13 +656,18 @@ object JobCardEngine {
     val autoFirst = buildAutoFirstLine(option)?.let { base ->
       if (!customFirstLineText.isNullOrBlank()) base.copy(repairText = customFirstLineText.trim()) else base
     }
+    val archivedBySection = buildArchivedDefectLinesBySection(option, archivedDefects)
     val sections = sectionsForCategory(option.categoryEnum)
 
     val slips = sections.map { section ->
+      val archivedLines = archivedBySection[section].orEmpty()
       val sectionExtras = extraLinesBySection[section].orEmpty()
+      val combinedBodyLines = (archivedLines + sectionExtras).mapIndexed { idx, line ->
+        line.copy(slNo = (idx + 2).toString())
+      }
       val lines = buildList {
         if (autoFirst != null) add(autoFirst)
-        addAll(sectionExtras)
+        addAll(combinedBodyLines)
       }
       JobCardSlipData(
         section = section,

@@ -330,4 +330,141 @@ class JobCardEngineTest {
       assertTrue(slip.repairLines.isEmpty())
     }
   }
+
+  @Test
+  fun buildSheetDocument_routesDashboardArchivedDefectsIntoSelectedSectionWithContinuousSlNo() {
+    val date = LocalDate.of(2026, 12, 16)
+    val rake = build3PhaseEmu12CarRake()
+    val entry = RakeScheduleEngine.createEntryForRake(
+      road = MaintenanceRoad.ROAD_1,
+      rake = rake,
+      existingSchedules = mapOf(
+        "U_1" to RakeScheduleType.TRIP.name,
+        "U_2" to RakeScheduleType.TRIP.name,
+        "U_3" to RakeScheduleType.IA.name,
+        "U_4" to RakeScheduleType.TRIP.name
+      )
+    )
+    val record = DailyRakeScheduleRecord(
+      id = date.toString(),
+      date = date.toString(),
+      roads = mapOf(MaintenanceRoad.ROAD_1.name to entry)
+    )
+    val option = JobCardEngine.scheduledOptionsForDate(date, listOf(rake), listOf(record)).first()
+
+    val defects = listOf(
+      OnlineDefectRecord(
+        id = "d_elec",
+        date = "2026-12-15",
+        rakeId = rake.id,
+        rakeName = rake.rakeName,
+        coachNumber = "188391",
+        defectDescription = "Panto pressure low",
+        status = DefectStatus.ATTENDED_IN_SHED.name,
+        attendedScheduleDate = date.toString(),
+        attendedJobCardSection = JobCardSection.ELECTRICAL.name
+      ),
+      OnlineDefectRecord(
+        id = "d_medha",
+        date = "2026-12-15",
+        rakeId = rake.id,
+        rakeName = rake.rakeName,
+        coachNumber = "188390",
+        defectDescription = "Medha speedo display blank",
+        status = DefectStatus.ATTENDED_IN_SHED.name,
+        attendedScheduleDate = date.toString(),
+        attendedJobCardSection = JobCardSection.MEDHA.name
+      ),
+      OnlineDefectRecord(
+        id = "d_other_date",
+        date = "2026-12-14",
+        rakeId = rake.id,
+        rakeName = rake.rakeName,
+        coachNumber = "188395",
+        defectDescription = "Old date defect",
+        status = DefectStatus.ATTENDED_IN_SHED.name,
+        attendedScheduleDate = date.minusDays(1).toString(),
+        attendedJobCardSection = JobCardSection.ELECTRICAL.name
+      )
+    )
+
+    val manualElecLine = JobCardRepairLine(
+      id = "manual_1",
+      slNo = "2",
+      coachNumbers = listOf("188392"),
+      repairText = "Manual check fuse",
+      attentionPaid = ""
+    )
+
+    val doc = JobCardEngine.buildSheetDocument(
+      scheduleDate = date,
+      option = option,
+      extraLinesBySection = mapOf(JobCardSection.ELECTRICAL to listOf(manualElecLine)),
+      archivedDefects = defects
+    )
+
+    val elecSlip = doc.slips.first { it.section == JobCardSection.ELECTRICAL }
+    assertEquals(3, elecSlip.repairLines.size)
+    assertEquals("", elecSlip.repairLines[0].slNo)
+    assertEquals("2", elecSlip.repairLines[1].slNo)
+    assertEquals(listOf("188391"), elecSlip.repairLines[1].coachNumbers)
+    assertEquals("Panto pressure low", elecSlip.repairLines[1].repairText)
+    assertEquals("3", elecSlip.repairLines[2].slNo)
+    assertEquals("Manual check fuse", elecSlip.repairLines[2].repairText)
+
+    val medhaSlip = doc.slips.first { it.section == JobCardSection.MEDHA }
+    assertEquals(2, medhaSlip.repairLines.size)
+    assertEquals("2", medhaSlip.repairLines[1].slNo)
+    assertEquals("Medha speedo display blank", medhaSlip.repairLines[1].repairText)
+
+    val pneuSlip = doc.slips.first { it.section == JobCardSection.PNEUMATIC }
+    assertEquals(1, pneuSlip.repairLines.size)
+  }
+
+  @Test
+  fun buildArchivedDefectLinesBySection_filtersOutInapplicableSectionForCategory() {
+    val date = LocalDate.of(2026, 12, 16)
+    val vbRake = buildVandeBharat20CarRake()
+    val entry = RakeScheduleEngine.createEntryForRake(
+      road = MaintenanceRoad.ROAD_1,
+      rake = vbRake,
+      existingSchedules = mapOf("U_1" to RakeScheduleType.WEEKLY.name)
+    )
+    val record = DailyRakeScheduleRecord(
+      id = date.toString(),
+      date = date.toString(),
+      roads = mapOf(MaintenanceRoad.ROAD_1.name to entry)
+    )
+    val option = JobCardEngine.scheduledOptionsForDate(date, listOf(vbRake), listOf(record)).first()
+
+    val defects = listOf(
+      OnlineDefectRecord(
+        id = "d_vb_body",
+        date = "2026-12-15",
+        rakeId = vbRake.id,
+        rakeName = vbRake.rakeName,
+        coachNumber = "240101",
+        defectDescription = "Body scratch",
+        status = DefectStatus.ATTENDED_IN_SHED.name,
+        attendedScheduleDate = date.toString(),
+        attendedJobCardSection = JobCardSection.BODY.name
+      ),
+      OnlineDefectRecord(
+        id = "d_vb_mech",
+        date = "2026-12-15",
+        rakeId = vbRake.id,
+        rakeName = vbRake.rakeName,
+        coachNumber = "240105",
+        defectDescription = "Coupler inspection",
+        status = DefectStatus.ATTENDED_IN_SHED.name,
+        attendedScheduleDate = date.toString(),
+        attendedJobCardSection = JobCardSection.MECHANICAL.name
+      )
+    )
+
+    val grouped = JobCardEngine.buildArchivedDefectLinesBySection(option, defects)
+    assertFalse(grouped.containsKey(JobCardSection.BODY))
+    assertEquals(1, grouped[JobCardSection.MECHANICAL]?.size)
+    assertEquals("Coupler inspection", grouped[JobCardSection.MECHANICAL]?.first()?.repairText)
+  }
 }

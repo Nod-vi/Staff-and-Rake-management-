@@ -75,6 +75,9 @@ import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
 import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.RakeScheduleEngine
+import com.example.model.ResolvedRoleAccess
+import com.example.model.RoleAccessPolicy
+import com.example.model.UserRole
 import com.example.share.JobCardDownloadResult
 import com.example.share.JobCardPdfExporter
 import com.example.ui.theme.GlassPillBadge
@@ -111,9 +114,12 @@ fun JobCardsScreen(
   rakeDrafts: List<RakeScheduleApprovalRequest> = emptyList(),
   stagedRakeSchedulesByDate: Map<String, StagedRakeScheduleDraft> = emptyMap(),
   onlineDefects: List<OnlineDefectRecord> = emptyList(),
+  roleAccess: ResolvedRoleAccess = RoleAccessPolicy.resolve(UserRole.ADMIN),
   defaultIssuedByName: String = "",
   onNotifyMessage: (String) -> Unit
 ) {
+  val canEditJobCards = roleAccess.canEditJobCards
+  val canImportOnlineDefects = canEditJobCards && roleAccess.canViewDefects
   val context = LocalContext.current
   val coroutineScope = rememberCoroutineScope()
 
@@ -204,13 +210,21 @@ fun JobCardsScreen(
     }
   }
 
+  val archivedLinesBySection = remember(selectedOption, onlineDefects) {
+    JobCardEngine.buildArchivedDefectLinesBySection(
+      option = selectedOption,
+      onlineDefects = onlineDefects
+    )
+  }
+
   val sheetDocument = remember(
     selectedDate,
     selectedOption,
     issuedTime,
     issuedByName,
     customFirstLineText,
-    extraLinesBySection
+    extraLinesBySection,
+    onlineDefects
   ) {
     JobCardEngine.buildSheetDocument(
       scheduleDate = selectedDate,
@@ -218,7 +232,8 @@ fun JobCardsScreen(
       issuedTime = issuedTime,
       issuedByName = issuedByName,
       customFirstLineText = customFirstLineText,
-      extraLinesBySection = extraLinesBySection
+      extraLinesBySection = extraLinesBySection,
+      archivedDefects = onlineDefects
     )
   }
 
@@ -424,6 +439,14 @@ fun JobCardsScreen(
                 borderColor = SafetyAmber
               )
             }
+            if (!canEditJobCards) {
+              GlassPillBadge(
+                text = "READ-ONLY ACCESS · VIEW & PDF DOWNLOAD ONLY",
+                tintColor = RailwayCobaltContainer.copy(alpha = 0.72f),
+                textColor = RailwayCobaltOnContainer,
+                borderColor = RailwayCobalt
+              )
+            }
 
             // Download & Share PDF buttons
             Row(
@@ -573,13 +596,14 @@ fun JobCardsScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
               ) {
                 applicableSections.forEach { section ->
-                  val extraCount = extraLinesBySection[section].orEmpty().size
+                  val totalAddedCount = archivedLinesBySection[section].orEmpty().size +
+                    extraLinesBySection[section].orEmpty().size
                   FilterChip(
                     selected = activeSection == section,
                     onClick = { activeSectionName = section.name },
                     label = {
                       Text(
-                        text = if (extraCount > 0) "${section.label} (+$extraCount)" else section.label,
+                        text = if (totalAddedCount > 0) "${section.label} (+$totalAddedCount)" else section.label,
                         maxLines = 1
                       )
                     },
@@ -590,203 +614,302 @@ fun JobCardsScreen(
                 }
               }
 
-              // Common fields across all prepared cards for this rake
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-              ) {
-                OutlinedTextField(
-                  value = issuedTime,
-                  onValueChange = {
-                    issuedTime = it
-                    lastDownload = null
-                  },
-                  label = {
-                    Text(
-                      text = "Issued Time",
-                      maxLines = 1,
-                      softWrap = false,
-                      overflow = TextOverflow.Ellipsis
-                    )
-                  },
-                  placeholder = { Text("08:30", maxLines = 1) },
-                  singleLine = true,
-                  modifier = Modifier
-                    .weight(0.9f)
-                    .testTag("job_card_issued_time_input")
-                )
-                OutlinedTextField(
-                  value = issuedByName,
-                  onValueChange = {
-                    issuedByName = it
-                    lastDownload = null
-                  },
-                  label = {
-                    Text(
-                      text = "Issued By (Optional)",
-                      maxLines = 1,
-                      softWrap = false,
-                      overflow = TextOverflow.Ellipsis
-                    )
-                  },
-                  singleLine = true,
-                  modifier = Modifier
-                    .weight(1.1f)
-                    .testTag("job_card_issued_by_input")
-                )
-              }
+              val activeArchivedLines = archivedLinesBySection[activeSection].orEmpty()
 
-              OutlinedTextField(
-                value = customFirstLineText,
-                onValueChange = {
-                  customFirstLineText = it
-                  lastDownload = null
-                },
-                label = {
-                  Text(
-                    text = "First Line (Auto-filled from Schedule)",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
-                },
-                singleLine = true,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("job_card_first_line_input")
-              )
-
-              // Add repair line / Import defects for the currently selected section
-              val activeExtraLines = extraLinesBySection[activeSection].orEmpty()
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-              ) {
-                OutlinedButton(
-                  onClick = { showAddRepairDialog = true },
-                  modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("job_card_add_repair_button"),
-                  shape = RoundedCornerShape(14.dp)
+              // Common fields & repair-line editing (editable roles only)
+              if (canEditJobCards) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically
                 ) {
-                  Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(
-                    text = "Add to ${activeSection.label}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                  OutlinedTextField(
+                    value = issuedTime,
+                    onValueChange = {
+                      issuedTime = it
+                      lastDownload = null
+                    },
+                    label = {
+                      Text(
+                        text = "Issued Time",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                    },
+                    placeholder = { Text("08:30", maxLines = 1) },
+                    singleLine = true,
+                    modifier = Modifier
+                      .weight(0.9f)
+                      .testTag("job_card_issued_time_input")
+                  )
+                  OutlinedTextField(
+                    value = issuedByName,
+                    onValueChange = {
+                      issuedByName = it
+                      lastDownload = null
+                    },
+                    label = {
+                      Text(
+                        text = "Issued By (Optional)",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                      .weight(1.1f)
+                      .testTag("job_card_issued_by_input")
                   )
                 }
 
-                if (activeDefectsForSelectedRake.isNotEmpty()) {
+                OutlinedTextField(
+                  value = customFirstLineText,
+                  onValueChange = {
+                    customFirstLineText = it
+                    lastDownload = null
+                  },
+                  label = {
+                    Text(
+                      text = "First Line (Auto-filled from Schedule)",
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                  },
+                  singleLine = true,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("job_card_first_line_input")
+                )
+
+                // Add repair line / Import defects for the currently selected section
+                val activeExtraLines = extraLinesBySection[activeSection].orEmpty()
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
                   OutlinedButton(
-                    onClick = {
-                      val existingKeys = activeExtraLines
-                        .map { "${it.coachNumbers.joinToString(",")}|${it.repairText}" }
-                        .toSet()
-                      val imported = activeDefectsForSelectedRake.mapNotNull { defect ->
-                        val coachNum = defect.coachNumber.trim()
-                        val desc = defect.defectDescription.trim()
-                        val key = "$coachNum|$desc"
-                        if (desc.isBlank() || key in existingKeys) {
-                          null
-                        } else {
-                          JobCardRepairLine(
-                            id = "defect_${defect.id}_${UUID.randomUUID()}",
-                            slNo = "",
-                            coachNumbers = listOfNotNull(coachNum.takeIf { it.isNotBlank() }),
-                            repairText = desc,
-                            attentionPaid = ""
-                          )
-                        }
-                      }
-                      if (imported.isEmpty()) {
-                        onNotifyMessage("All open defects are already added to ${activeSection.label}.")
-                      } else {
-                        val merged = renumberExtraLines(activeExtraLines + imported)
-                        extraLinesBySection = extraLinesBySection + (activeSection to merged)
-                        lastDownload = null
-                        onNotifyMessage("Imported ${imported.size} defect(s) into ${activeSection.label} Job Card.")
-                      }
-                    },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                      containerColor = RailwayCobaltContainer.copy(alpha = 0.55f),
-                      contentColor = RailwayCobaltOnContainer
-                    ),
-                    border = BorderStroke(1.dp, RailwayCobalt.copy(alpha = 0.4f)),
+                    onClick = { showAddRepairDialog = true },
                     modifier = Modifier
                       .weight(1f)
                       .heightIn(min = 48.dp)
-                      .testTag("job_card_import_defects_button"),
+                      .testTag("job_card_add_repair_button"),
                     shape = RoundedCornerShape(14.dp)
                   ) {
-                    Icon(Icons.Default.ReportProblem, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                      text = "Import Defects (${activeDefectsForSelectedRake.size})",
+                      text = "Add to ${activeSection.label}",
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis
                     )
                   }
-                }
-              }
 
-              if (activeExtraLines.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                  activeExtraLines.forEach { line ->
-                    Row(
+                  if (canImportOnlineDefects && activeDefectsForSelectedRake.isNotEmpty()) {
+                    OutlinedButton(
+                      onClick = {
+                        val existingKeys = (activeArchivedLines + activeExtraLines)
+                          .map { "${it.coachNumbers.joinToString(",")}|${it.repairText}" }
+                          .toSet()
+                        val imported = activeDefectsForSelectedRake.mapNotNull { defect ->
+                          val coachNum = defect.coachNumber.trim()
+                          val desc = defect.defectDescription.trim()
+                          val key = "$coachNum|$desc"
+                          if (desc.isBlank() || key in existingKeys) {
+                            null
+                          } else {
+                            JobCardRepairLine(
+                              id = "defect_${defect.id}_${UUID.randomUUID()}",
+                              slNo = "",
+                              coachNumbers = listOfNotNull(coachNum.takeIf { it.isNotBlank() }),
+                              repairText = desc,
+                              attentionPaid = ""
+                            )
+                          }
+                        }
+                        if (imported.isEmpty()) {
+                          onNotifyMessage("All open defects are already added to ${activeSection.label}.")
+                        } else {
+                          val merged = renumberExtraLines(activeExtraLines + imported)
+                          extraLinesBySection = extraLinesBySection + (activeSection to merged)
+                          lastDownload = null
+                          onNotifyMessage("Imported ${imported.size} defect(s) into ${activeSection.label} Job Card.")
+                        }
+                      },
+                      colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = RailwayCobaltContainer.copy(alpha = 0.55f),
+                        contentColor = RailwayCobaltOnContainer
+                      ),
+                      border = BorderStroke(1.dp, RailwayCobalt.copy(alpha = 0.4f)),
                       modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(GlassSurfaceSoft)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("job_card_import_defects_button"),
+                      shape = RoundedCornerShape(14.dp)
                     ) {
-                      Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                          text = buildString {
-                            if (line.slNo.isNotBlank()) append("#${line.slNo} · ")
-                            val c = line.coachNumbers.joinToString(", ")
-                            if (c.isNotBlank()) append("Coach $c") else append("General")
+                      Icon(Icons.Default.ReportProblem, contentDescription = null, modifier = Modifier.size(16.dp))
+                      Spacer(modifier = Modifier.width(6.dp))
+                      Text(
+                        text = "Import Defects (${activeDefectsForSelectedRake.size})",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                    }
+                  }
+                }
+
+                if (activeArchivedLines.isNotEmpty() || activeExtraLines.isNotEmpty()) {
+                  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    activeArchivedLines.forEachIndexed { idx, line ->
+                      val slNo = idx + 2
+                      Row(
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .clip(RoundedCornerShape(12.dp))
+                          .background(SignalEmeraldContainer.copy(alpha = 0.35f))
+                          .padding(horizontal = 10.dp, vertical = 8.dp)
+                          .testTag("job_card_archived_line_${line.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                        Column(
+                          modifier = Modifier.weight(1f),
+                          verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                          Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                          ) {
+                            Text(
+                              text = buildString {
+                                append("#$slNo · ")
+                                val c = line.coachNumbers.joinToString(", ")
+                                if (c.isNotBlank()) append("Coach $c") else append("General")
+                              },
+                              style = MaterialTheme.typography.labelMedium,
+                              fontWeight = FontWeight.Bold,
+                              color = SignalEmeraldOnContainer
+                            )
+                            GlassPillBadge(
+                              text = "FROM DASHBOARD",
+                              tintColor = SignalEmeraldContainer.copy(alpha = 0.72f),
+                              textColor = SignalEmeraldOnContainer,
+                              borderColor = SignalEmerald
+                            )
+                          }
+                          Text(
+                            text = line.repairText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                          )
+                        }
+                      }
+                    }
+
+                    activeExtraLines.forEachIndexed { idx, line ->
+                      val displaySlNo = activeArchivedLines.size + idx + 2
+                      Row(
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .clip(RoundedCornerShape(12.dp))
+                          .background(GlassSurfaceSoft)
+                          .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                          Text(
+                            text = buildString {
+                              append("#$displaySlNo · ")
+                              val c = line.coachNumbers.joinToString(", ")
+                              if (c.isNotBlank()) append("Coach $c") else append("General")
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                          )
+                          Text(
+                            text = line.repairText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                          )
+                          if (line.attentionPaid.isNotBlank()) {
+                            Text(
+                              text = "Attention: ${line.attentionPaid}",
+                              style = MaterialTheme.typography.labelSmall,
+                              color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                          }
+                        }
+                        IconButton(
+                          onClick = {
+                            val updated = renumberExtraLines(activeExtraLines.filterNot { it.id == line.id })
+                            extraLinesBySection = if (updated.isEmpty()) {
+                              extraLinesBySection - activeSection
+                            } else {
+                              extraLinesBySection + (activeSection to updated)
+                            }
+                            lastDownload = null
                           },
-                          style = MaterialTheme.typography.labelMedium,
-                          fontWeight = FontWeight.Bold,
-                          color = MaterialTheme.colorScheme.primary
-                        )
+                          modifier = Modifier
+                            .size(48.dp)
+                            .testTag("job_card_remove_line_${line.id}")
+                        ) {
+                          Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Remove repair line",
+                            tint = MaterialTheme.colorScheme.error
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              } else {
+                Text(
+                  text = "Read-only role: select a section above to inspect or download the prepared Job Cards.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (activeArchivedLines.isNotEmpty()) {
+                  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    activeArchivedLines.forEachIndexed { idx, line ->
+                      val slNo = idx + 2
+                      Column(
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .clip(RoundedCornerShape(12.dp))
+                          .background(SignalEmeraldContainer.copy(alpha = 0.35f))
+                          .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                      ) {
+                        Row(
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                          Text(
+                            text = buildString {
+                              append("#$slNo · ")
+                              val c = line.coachNumbers.joinToString(", ")
+                              if (c.isNotBlank()) append("Coach $c") else append("General")
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = SignalEmeraldOnContainer
+                          )
+                          GlassPillBadge(
+                            text = "FROM DASHBOARD",
+                            tintColor = SignalEmeraldContainer.copy(alpha = 0.72f),
+                            textColor = SignalEmeraldOnContainer,
+                            borderColor = SignalEmerald
+                          )
+                        }
                         Text(
                           text = line.repairText,
                           style = MaterialTheme.typography.bodySmall,
                           color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (line.attentionPaid.isNotBlank()) {
-                          Text(
-                            text = "Attention: ${line.attentionPaid}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                          )
-                        }
-                      }
-                      IconButton(
-                        onClick = {
-                          val updated = renumberExtraLines(activeExtraLines.filterNot { it.id == line.id })
-                          extraLinesBySection = if (updated.isEmpty()) {
-                            extraLinesBySection - activeSection
-                          } else {
-                            extraLinesBySection + (activeSection to updated)
-                          }
-                          lastDownload = null
-                        },
-                        modifier = Modifier
-                          .size(48.dp)
-                          .testTag("job_card_remove_line_${line.id}")
-                      ) {
-                        Icon(
-                          imageVector = Icons.Default.Delete,
-                          contentDescription = "Remove repair line",
-                          tint = MaterialTheme.colorScheme.error
                         )
                       }
                     }
@@ -890,7 +1013,7 @@ fun JobCardsScreen(
     }
   }
 
-  if (showAddRepairDialog && selectedOption != null) {
+  if (canEditJobCards && showAddRepairDialog && selectedOption != null) {
     AddJobCardRepairDialog(
       sectionLabel = activeSection.label,
       totalSectionCount = applicableSections.size,

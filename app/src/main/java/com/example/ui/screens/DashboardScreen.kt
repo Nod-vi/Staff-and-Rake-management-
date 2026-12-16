@@ -150,7 +150,7 @@ fun DashboardScreen(
   onlineDefects: List<OnlineDefectRecord> = emptyList(),
   onSaveRakePosition: (LocalDate, RakePositionSession, Map<String, String>, String, Map<String, String>, Map<String, String>) -> Unit = { _, _, _, _, _, _ -> },
   onToggleShowKzjRakesInShare: (Boolean) -> Unit = {},
-  onArchiveDefectsToJobCard: (List<OnlineDefectRecord>, LocalDate) -> Unit = { _, _ -> },
+  onArchiveDefectsToJobCard: (List<OnlineDefectRecord>, LocalDate, com.example.model.JobCardSection) -> Unit = { _, _, _ -> },
   onReassignRakeScheduleRoads: (LocalDate, Map<com.example.model.MaintenanceRoad, com.example.model.RoadScheduleEntry>) -> Unit = { _, _ -> },
   onOpenRakesTab: () -> Unit = {},
   onOpenRakeSchedule: (() -> Unit)? = null,

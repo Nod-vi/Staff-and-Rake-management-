@@ -19,6 +19,7 @@ class RoleAccessPolicyTest {
     assertEquals(MenuAccessLevel.FULL_CONTROL, access.accessFor(DepotMenuItem.LEAVE))
     assertEquals(MenuAccessLevel.FULL_CONTROL, access.accessFor(DepotMenuItem.PERMISSIONS))
     assertEquals(MenuAccessLevel.FULL_CONTROL, access.accessFor(DepotMenuItem.RAKES))
+    assertEquals(MenuAccessLevel.FULL_CONTROL, access.accessFor(DepotMenuItem.JOB_CARDS))
     assertEquals(MenuAccessLevel.EDIT_WITH_APPROVAL, access.accessFor(DepotMenuItem.STAFF))
     assertEquals(MenuAccessLevel.NONE, access.accessFor(DepotMenuItem.USERS))
     assertEquals(MenuAccessLevel.FULL_CONTROL, access.accessFor(DepotMenuItem.AI))
@@ -46,6 +47,7 @@ class RoleAccessPolicyTest {
     assertEquals(MenuAccessLevel.EDIT_WITH_APPROVAL, access.accessFor(DepotMenuItem.LEAVE))
     assertEquals(MenuAccessLevel.EDIT_WITH_APPROVAL, access.accessFor(DepotMenuItem.PERMISSIONS))
     assertEquals(MenuAccessLevel.FULL_CONTROL, access.accessFor(DepotMenuItem.RAKES))
+    assertEquals(MenuAccessLevel.FULL_CONTROL, access.accessFor(DepotMenuItem.JOB_CARDS))
     assertEquals(MenuAccessLevel.READ_ONLY, access.accessFor(DepotMenuItem.STAFF))
     assertEquals(MenuAccessLevel.NONE, access.accessFor(DepotMenuItem.USERS))
 
@@ -196,5 +198,54 @@ class RoleAccessPolicyTest {
     val techDefault = RoleAccessPolicy.resolve(UserRole.TECHNICIAN, emptyMap())
     assertEquals(MenuAccessLevel.READ_ONLY, techDefault.accessFor(DepotMenuItem.DUTIES))
     assertFalse(techDefault.canExportDuties)
+  }
+
+  @Test
+  fun jobCardsMenuAccess_defaultsAndOverridesControlVisibilityAndEditing() {
+    assertTrue(RoleAccessPolicy.resolve(UserRole.ADMIN).canViewJobCards)
+    assertTrue(RoleAccessPolicy.resolve(UserRole.ADMIN).canEditJobCards)
+
+    val supAccess = RoleAccessPolicy.resolve(UserRole.SUPERVISOR)
+    assertEquals(MenuAccessLevel.FULL_CONTROL, supAccess.jobCardsAccess)
+    assertTrue(supAccess.canViewJobCards)
+    assertTrue(supAccess.canEditJobCards)
+    assertTrue(supAccess.hasFullJobCardsControl)
+
+    val siAccess = RoleAccessPolicy.resolve(UserRole.SHIFT_INCHARGE)
+    assertEquals(MenuAccessLevel.FULL_CONTROL, siAccess.jobCardsAccess)
+    assertTrue(siAccess.canViewJobCards)
+    assertTrue(siAccess.canEditJobCards)
+
+    val storeAccess = RoleAccessPolicy.resolve(UserRole.STOREMATE)
+    assertEquals(MenuAccessLevel.EDIT_WITH_APPROVAL, storeAccess.jobCardsAccess)
+    assertTrue(storeAccess.canViewJobCards)
+    assertTrue(storeAccess.canEditJobCards)
+    assertFalse(storeAccess.hasFullJobCardsControl)
+
+    val techAccess = RoleAccessPolicy.resolve(UserRole.TECHNICIAN)
+    assertEquals(MenuAccessLevel.READ_ONLY, techAccess.jobCardsAccess)
+    assertTrue(techAccess.canViewJobCards)
+    assertFalse(techAccess.canEditJobCards)
+
+    // Admin hides Job Cards for Technician and grants Full Control to Storemate
+    var overrides = RoleAccessPolicy.withRoleOverride(
+      current = emptyMap(),
+      role = UserRole.TECHNICIAN,
+      menuLevels = mapOf(DepotMenuItem.JOB_CARDS to MenuAccessLevel.NONE)
+    )
+    overrides = RoleAccessPolicy.withRoleOverride(
+      current = overrides,
+      role = UserRole.STOREMATE,
+      menuLevels = mapOf(DepotMenuItem.JOB_CARDS to MenuAccessLevel.FULL_CONTROL)
+    )
+
+    val hiddenTech = RoleAccessPolicy.resolve(UserRole.TECHNICIAN, overrides)
+    assertFalse(hiddenTech.canViewJobCards)
+    assertFalse(hiddenTech.canEditJobCards)
+
+    val fullStore = RoleAccessPolicy.resolve(UserRole.STOREMATE, overrides)
+    assertTrue(fullStore.canViewJobCards)
+    assertTrue(fullStore.canEditJobCards)
+    assertTrue(fullStore.hasFullJobCardsControl)
   }
 }

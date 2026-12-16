@@ -10,6 +10,7 @@ enum class DepotMenuItem(
   LEAVE("Leave & Rest", "Leave applications, approvals, balances, and weekly rest"),
   PERMISSIONS("Permissions", "Duty relief permissions and control contacts"),
   RAKES("Rake Manager", "EMU, MEMU, Spare Unit, and Vande Bharat formations"),
+  JOB_CARDS("Job Cards", "Schedule-driven & blank MLY Job Card preparation & PDF export"),
   DEFECTS("Online Defects", "Log and track rake & coach online defects"),
   STAFF("Staff Directory", "Depot staff roster, contacts, and training due dates"),
   USERS("Users", "User accounts, invites, and role assignments"),
@@ -51,6 +52,12 @@ enum class DepotMenuItem(
       MenuAccessLevel.READ_ONLY -> "View & copy rake formations only"
       MenuAccessLevel.EDIT_WITH_APPROVAL -> "Edit rake formations (no delete) & draft Today's Schedule for approval"
       MenuAccessLevel.FULL_CONTROL -> "Create, edit, reverse, delete formations & approve/publish Today's Schedule"
+    }
+    JOB_CARDS -> when (level) {
+      MenuAccessLevel.NONE -> "Hidden from navigation"
+      MenuAccessLevel.READ_ONLY -> "View schedule-filled & blank Job Cards and download PDFs (editing disabled)"
+      MenuAccessLevel.EDIT_WITH_APPROVAL -> "Prepare Job Cards, edit repair lines & export PDFs"
+      MenuAccessLevel.FULL_CONTROL -> "Full Job Card preparation, online defect import & PDF export"
     }
     DEFECTS -> when (level) {
       MenuAccessLevel.NONE -> "Hidden from navigation"
@@ -127,6 +134,7 @@ data class ResolvedRoleAccess(
   val leaveAccess: MenuAccessLevel get() = accessFor(DepotMenuItem.LEAVE)
   val permissionsAccess: MenuAccessLevel get() = accessFor(DepotMenuItem.PERMISSIONS)
   val rakesAccess: MenuAccessLevel get() = accessFor(DepotMenuItem.RAKES)
+  val jobCardsAccess: MenuAccessLevel get() = accessFor(DepotMenuItem.JOB_CARDS)
   val defectsAccess: MenuAccessLevel get() = accessFor(DepotMenuItem.DEFECTS)
   val staffAccess: MenuAccessLevel get() = accessFor(DepotMenuItem.STAFF)
   val usersAccess: MenuAccessLevel get() = accessFor(DepotMenuItem.USERS)
@@ -169,6 +177,11 @@ data class ResolvedRoleAccess(
   val canDraftRakeSchedules: Boolean get() = rakesAccess == MenuAccessLevel.EDIT_WITH_APPROVAL
   val canApproveRakeDrafts: Boolean get() = rakesAccess.isFullControl
 
+  // Job Cards
+  val canViewJobCards: Boolean get() = jobCardsAccess.isAccessible
+  val canEditJobCards: Boolean get() = jobCardsAccess.isEditableWithApprovalOrAbove
+  val hasFullJobCardsControl: Boolean get() = jobCardsAccess.isFullControl
+
   // Online Defects (Station Duty Staff also gain log access via OnlineDefectEngine)
   val canViewDefects: Boolean get() = defectsAccess.isAccessible
   val canLogDefects: Boolean get() = defectsAccess.isEditableWithApprovalOrAbove
@@ -203,6 +216,7 @@ object RoleAccessPolicy {
         DepotMenuItem.LEAVE -> MenuAccessLevel.FULL_CONTROL
         DepotMenuItem.PERMISSIONS -> MenuAccessLevel.FULL_CONTROL
         DepotMenuItem.RAKES -> MenuAccessLevel.FULL_CONTROL
+        DepotMenuItem.JOB_CARDS -> MenuAccessLevel.FULL_CONTROL
         DepotMenuItem.DEFECTS -> MenuAccessLevel.FULL_CONTROL
         DepotMenuItem.STAFF -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.USERS -> MenuAccessLevel.NONE
@@ -215,6 +229,7 @@ object RoleAccessPolicy {
         DepotMenuItem.LEAVE -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.PERMISSIONS -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.RAKES -> MenuAccessLevel.FULL_CONTROL
+        DepotMenuItem.JOB_CARDS -> MenuAccessLevel.FULL_CONTROL
         DepotMenuItem.DEFECTS -> MenuAccessLevel.FULL_CONTROL
         DepotMenuItem.STAFF -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.USERS -> MenuAccessLevel.NONE
@@ -227,6 +242,7 @@ object RoleAccessPolicy {
         DepotMenuItem.LEAVE -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.PERMISSIONS -> MenuAccessLevel.FULL_CONTROL
         DepotMenuItem.RAKES -> MenuAccessLevel.FULL_CONTROL
+        DepotMenuItem.JOB_CARDS -> MenuAccessLevel.FULL_CONTROL
         DepotMenuItem.DEFECTS -> MenuAccessLevel.FULL_CONTROL
         DepotMenuItem.STAFF -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.USERS -> MenuAccessLevel.NONE
@@ -239,6 +255,7 @@ object RoleAccessPolicy {
         DepotMenuItem.LEAVE -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.PERMISSIONS -> MenuAccessLevel.NONE
         DepotMenuItem.RAKES -> MenuAccessLevel.EDIT_WITH_APPROVAL
+        DepotMenuItem.JOB_CARDS -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.DEFECTS -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.STAFF -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.USERS -> MenuAccessLevel.NONE
@@ -251,6 +268,7 @@ object RoleAccessPolicy {
         DepotMenuItem.LEAVE -> MenuAccessLevel.EDIT_WITH_APPROVAL
         DepotMenuItem.PERMISSIONS -> MenuAccessLevel.NONE
         DepotMenuItem.RAKES -> MenuAccessLevel.READ_ONLY
+        DepotMenuItem.JOB_CARDS -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.DEFECTS -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.STAFF -> MenuAccessLevel.READ_ONLY
         DepotMenuItem.USERS -> MenuAccessLevel.NONE

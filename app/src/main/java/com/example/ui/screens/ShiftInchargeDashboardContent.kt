@@ -123,7 +123,7 @@ fun ShiftInchargeDashboardContent(
   canArchiveDefectsToJobCard: Boolean = false,
   isBusy: Boolean = false,
   onSelectShiftIncharge: (String, StaffMember?) -> Unit = { _, _ -> },
-  onArchiveDefectsToJobCard: (List<com.example.model.OnlineDefectRecord>, java.time.LocalDate) -> Unit = { _, _ -> },
+  onArchiveDefectsToJobCard: (List<com.example.model.OnlineDefectRecord>, java.time.LocalDate, com.example.model.JobCardSection) -> Unit = { _, _, _ -> },
   onReassignRakeScheduleRoads: (java.time.LocalDate, Map<com.example.model.MaintenanceRoad, com.example.model.RoadScheduleEntry>) -> Unit = { _, _ -> },
   onOpenRakeSchedule: (() -> Unit)? = null,
   onOpenPermissionsTab: () -> Unit,

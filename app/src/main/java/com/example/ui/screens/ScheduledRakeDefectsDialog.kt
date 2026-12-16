@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -31,6 +32,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,9 +52,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.DefectSeverity
+import com.example.model.JobCardEngine
+import com.example.model.JobCardSection
 import com.example.model.MaintenanceRoad
 import com.example.model.OnlineDefectEngine
 import com.example.model.OnlineDefectRecord
+import com.example.model.RakeCategory
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DepotTealContainer
 import com.example.ui.theme.DepotTealOnContainer
@@ -84,7 +89,8 @@ internal data class ScheduledRakeDialogTarget(
   val rakeId: String,
   val rakeName: String,
   val categoryShortLabel: String,
-  val roadDisplayShortLabel: String = road.shortLabel
+  val roadDisplayShortLabel: String = road.shortLabel,
+  val category: RakeCategory = RakeCategory.EMU_3PHASE_12CAR
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -95,7 +101,7 @@ internal fun ScheduledRakeDefectsDialog(
   allDefects: List<OnlineDefectRecord>,
   canArchiveToJobCard: Boolean,
   isBusy: Boolean,
-  onArchiveSelectedToJobCard: (List<OnlineDefectRecord>, LocalDate) -> Unit,
+  onArchiveSelectedToJobCard: (List<OnlineDefectRecord>, LocalDate, JobCardSection) -> Unit,
   onDismiss: () -> Unit
 ) {
   val scheduleDateIso = remember(scheduleDate) { scheduleDate.toString() }
@@ -118,6 +124,16 @@ internal fun ScheduledRakeDefectsDialog(
   }
 
   var selectedIds by remember(target.rakeId) { mutableStateOf<Set<String>>(emptySet()) }
+  var pendingSectionDefects by remember(target.rakeId) {
+    mutableStateOf<List<OnlineDefectRecord>?>(null)
+  }
+  var selectedSectionForJobCard by remember(target.rakeId) {
+    mutableStateOf<JobCardSection?>(null)
+  }
+
+  val applicableSections = remember(target.category) {
+    JobCardEngine.sectionsForCategory(target.category)
+  }
 
   // Prune any selected IDs that are no longer active (e.g. just archived)
   LaunchedEffect(activeDefects) {
@@ -228,7 +244,8 @@ internal fun ScheduledRakeDefectsDialog(
               onClick = {
                 val chosen = activeDefects.filter { selectedIds.contains(it.id) }
                 if (chosen.isNotEmpty()) {
-                  onArchiveSelectedToJobCard(chosen, scheduleDate)
+                  selectedSectionForJobCard = null
+                  pendingSectionDefects = chosen
                 }
               },
               enabled = selectedIds.isNotEmpty() && !isBusy,
@@ -481,6 +498,14 @@ internal fun ScheduledRakeDefectsDialog(
                       textColor = archInk,
                       borderColor = archBorder
                     )
+                    archived.attendedJobCardSectionEnum?.let { section ->
+                      GlassPillBadge(
+                        text = section.label,
+                        tintColor = RailwayCobaltContainer.copy(alpha = 0.78f),
+                        textColor = RailwayCobaltOnContainer,
+                        borderColor = RailwayCobalt
+                      )
+                    }
                     Text(
                       text = "• Attended in Shed ($scheduleDateDisplay)",
                       style = MaterialTheme.typography.labelSmall,
@@ -499,5 +524,102 @@ internal fun ScheduledRakeDefectsDialog(
         }
       }
     }
+  }
+
+  val defectsToAssignSection = pendingSectionDefects
+  if (defectsToAssignSection != null) {
+    AlertDialog(
+      onDismissRequest = { pendingSectionDefects = null },
+      containerColor = GlassPopupSurface,
+      modifier = Modifier.testTag("select_job_card_section_dialog"),
+      title = {
+        Text(
+          text = "Select Job Card Section",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          val count = defectsToAssignSection.size
+          val remarkLabel = if (count == 1) "remark" else "remarks"
+          Text(
+            text = "Choose which section Job Card should receive $count selected $remarkLabel for ${target.rakeName} ($scheduleDateDisplay):",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          applicableSections.forEach { section ->
+            val isChosen = selectedSectionForJobCard == section
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = if (isChosen) DepotTealContainer.copy(alpha = 0.55f) else GlassSurfaceSoft,
+              border = BorderStroke(
+                width = if (isChosen) 1.5.dp else 1.dp,
+                color = if (isChosen) DepotTeal else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(enabled = !isBusy) { selectedSectionForJobCard = section }
+                .testTag("job_card_section_option_${section.name}")
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                RadioButton(
+                  selected = isChosen,
+                  onClick = { selectedSectionForJobCard = section },
+                  enabled = !isBusy
+                )
+                Text(
+                  text = section.label,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
+                  color = if (isChosen) DepotTealOnContainer else MaterialTheme.colorScheme.onSurface
+                )
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        val chosenSection = selectedSectionForJobCard
+        Button(
+          onClick = {
+            if (chosenSection != null) {
+              pendingSectionDefects = null
+              onArchiveSelectedToJobCard(defectsToAssignSection, scheduleDate, chosenSection)
+            }
+          },
+          enabled = chosenSection != null && !isBusy,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = DepotTeal,
+            contentColor = Color.White
+          ),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("confirm_job_card_section_btn")
+        ) {
+          Text(
+            text = chosenSection?.let { "Add to ${it.label}" } ?: "Add to Job Card",
+            maxLines = 1,
+            softWrap = false
+          )
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { pendingSectionDefects = null },
+          enabled = !isBusy,
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+          Text("Cancel")
+        }
+      }
+    )
   }
 }

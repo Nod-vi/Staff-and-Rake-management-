@@ -173,7 +173,7 @@ fun DashboardTodayScheduleCard(
   canChangeRoadNumbers: Boolean = false,
   canArchiveDefectsToJobCard: Boolean = false,
   isBusy: Boolean = false,
-  onArchiveDefectsToJobCard: (List<OnlineDefectRecord>, LocalDate) -> Unit = { _, _ -> },
+  onArchiveDefectsToJobCard: (List<OnlineDefectRecord>, LocalDate, com.example.model.JobCardSection) -> Unit = { _, _, _ -> },
   onReassignScheduleRoads: ((LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>) -> Unit)? = null,
   onOpenScheduleTab: (() -> Unit)? = null,
   modifier: Modifier = Modifier
@@ -608,7 +608,8 @@ internal fun TodayScheduleWhiteboardCard(
                         rakeId = entry.rakeId.trim(),
                         rakeName = rakeName,
                         categoryShortLabel = roadBoardTag,
-                        roadDisplayShortLabel = roadDisplayShort
+                        roadDisplayShortLabel = roadDisplayShort,
+                        category = category
                       )
                     )
                   }

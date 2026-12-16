@@ -133,7 +133,7 @@ fun TechnicianDashboardContent(
   rakeSchedules: List<com.example.model.DailyRakeScheduleRecord> = emptyList(),
   onlineDefects: List<com.example.model.OnlineDefectRecord> = emptyList(),
   canArchiveDefectsToJobCard: Boolean = false,
-  onArchiveDefectsToJobCard: (List<com.example.model.OnlineDefectRecord>, LocalDate) -> Unit = { _, _ -> },
+  onArchiveDefectsToJobCard: (List<com.example.model.OnlineDefectRecord>, LocalDate, com.example.model.JobCardSection) -> Unit = { _, _, _ -> },
   onOpenRakeSchedule: (() -> Unit)? = null,
   depotSettings: DepotSettings = DepotSettings()
 ) {

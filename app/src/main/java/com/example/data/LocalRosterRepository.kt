@@ -14,6 +14,7 @@ import com.example.model.DutyPermissionRecord
 import com.example.model.EmergencyOverrideLog
 import com.example.model.IMPORTANT_DEPOT_CONTACTS
 import com.example.model.ImportantContact
+import com.example.model.JobCardSection
 import com.example.model.LapUpdateStatus
 import com.example.domain.RakeFormationEngine
 import com.example.model.DefectSeverity
@@ -663,6 +664,7 @@ class LocalRosterRepository(
       resolvedByName = "",
       resolutionNotes = "",
       attendedScheduleDate = "",
+      attendedJobCardSection = "",
       photoBase64List = com.example.share.DefectPhotoCodec.sanitizePhotoBase64List(defect.photoBase64List),
       createdAt = now,
       updatedAt = now
@@ -684,13 +686,19 @@ class LocalRosterRepository(
     resolvedByUid: String,
     resolvedByName: String,
     resolutionNotes: String,
-    attendedScheduleDate: String
+    attendedScheduleDate: String,
+    attendedJobCardSection: String
   ) {
     mutex.withLock {
       val now = Timestamp.now()
       val isClosed = status == DefectStatus.RESOLVED || status == DefectStatus.ATTENDED_IN_SHED
       val cleanScheduleDate = if (status == DefectStatus.ATTENDED_IN_SHED) {
         attendedScheduleDate.trim().take(10)
+      } else {
+        ""
+      }
+      val cleanJobCardSection = if (status == DefectStatus.ATTENDED_IN_SHED) {
+        JobCardSection.fromRaw(attendedJobCardSection)?.name.orEmpty()
       } else {
         ""
       }
@@ -704,6 +712,7 @@ class LocalRosterRepository(
             resolvedByName = if (isClosed) resolvedByName.trim().take(100) else "",
             resolutionNotes = if (isClosed) resolutionNotes.trim().take(400) else "",
             attendedScheduleDate = cleanScheduleDate,
+            attendedJobCardSection = cleanJobCardSection,
             updatedAt = now
           )
         } else {
@@ -2272,6 +2281,7 @@ class LocalRosterRepository(
             resolvedByName = o.optString("resolvedByName", ""),
             resolutionNotes = o.optString("resolutionNotes", ""),
             attendedScheduleDate = o.optString("attendedScheduleDate", ""),
+            attendedJobCardSection = o.optString("attendedJobCardSection", ""),
             photoBase64List = run {
               val arr = o.optJSONArray("photoBase64List")
               if (arr == null) emptyList()
@@ -2921,6 +2931,7 @@ class LocalRosterRepository(
             put("resolvedByName", d.resolvedByName)
             put("resolutionNotes", d.resolutionNotes)
             put("attendedScheduleDate", d.attendedScheduleDate)
+            put("attendedJobCardSection", d.attendedJobCardSection)
             put("photoBase64List", JSONArray().apply {
               d.photoBase64List.forEach { put(it) }
             })

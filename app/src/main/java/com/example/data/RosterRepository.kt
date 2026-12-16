@@ -134,7 +134,8 @@ interface RosterRepository {
     resolvedByUid: String,
     resolvedByName: String,
     resolutionNotes: String,
-    attendedScheduleDate: String = ""
+    attendedScheduleDate: String = "",
+    attendedJobCardSection: String = ""
   )
   suspend fun deleteOnlineDefect(defectId: String)
 

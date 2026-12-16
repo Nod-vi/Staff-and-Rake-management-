@@ -13,6 +13,7 @@ import com.example.model.DutyPermissionRecord
 import com.example.model.EmergencyOverrideLog
 import com.example.model.IMPORTANT_DEPOT_CONTACTS
 import com.example.model.ImportantContact
+import com.example.model.JobCardSection
 import com.example.domain.RakeFormationEngine
 import com.example.model.CoachRole
 import com.example.model.DefectSeverity
@@ -1815,6 +1816,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
           "resolvedByName" to "",
           "resolutionNotes" to "",
           "attendedScheduleDate" to "",
+          "attendedJobCardSection" to "",
           "photoBase64List" to cleanPhotos,
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp()
@@ -1837,7 +1839,8 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     resolvedByUid: String,
     resolvedByName: String,
     resolutionNotes: String,
-    attendedScheduleDate: String
+    attendedScheduleDate: String,
+    attendedJobCardSection: String
   ) {
     requireAuthUid()
     val cleanId = defectId.trim()
@@ -1847,6 +1850,11 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     val isClosed = status == DefectStatus.RESOLVED || status == DefectStatus.ATTENDED_IN_SHED
     val cleanScheduleDate = if (status == DefectStatus.ATTENDED_IN_SHED) {
       attendedScheduleDate.trim().take(10)
+    } else {
+      ""
+    }
+    val cleanJobCardSection = if (status == DefectStatus.ATTENDED_IN_SHED) {
+      JobCardSection.fromRaw(attendedJobCardSection)?.name.orEmpty()
     } else {
       ""
     }
@@ -1860,6 +1868,7 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
           "resolvedByName" to if (isClosed) resolvedByName.trim().take(100) else "",
           "resolutionNotes" to if (isClosed) resolutionNotes.trim().take(400) else "",
           "attendedScheduleDate" to cleanScheduleDate,
+          "attendedJobCardSection" to cleanJobCardSection,
           "updatedAt" to FieldValue.serverTimestamp()
         )
       ).awaitLocalOrServer(OperationType.UPDATE, docRef.path)

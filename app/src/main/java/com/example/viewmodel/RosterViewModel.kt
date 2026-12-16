@@ -34,6 +34,7 @@ import com.example.model.DutyPermissionRecord
 import com.example.model.EmergencyOverrideLog
 import com.example.model.IMPORTANT_DEPOT_CONTACTS
 import com.example.model.ImportantContact
+import com.example.model.JobCardSection
 import com.example.model.LapUpdateStatus
 import com.example.model.DefectSeverity
 import com.example.model.DefectStatus
@@ -4026,7 +4027,8 @@ class RosterViewModel(
 
   fun archiveOnlineDefectsToJobCard(
     defects: List<OnlineDefectRecord>,
-    scheduleDate: LocalDate
+    scheduleDate: LocalDate,
+    section: JobCardSection
   ) {
     val access = currentAccess()
     if (!OnlineDefectEngine.canArchiveToJobCard(access)) {
@@ -4041,7 +4043,7 @@ class RosterViewModel(
     val scheduleDateIso = scheduleDate.toString()
     val displayDate = scheduleDate.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
     val actorName = _actorName.value.trim().ifBlank { _userRole.value.label }
-    val note = "Added to Job Card (Schedule $displayDate)"
+    val note = "Added to ${section.label} Job Card (Schedule $displayDate)"
     viewModelScope.launch {
       _isBusy.value = true
       try {
@@ -4056,13 +4058,14 @@ class RosterViewModel(
               resolvedByUid = _actorUid.value,
               resolvedByName = actorName,
               resolutionNotes = note,
-              attendedScheduleDate = scheduleDateIso
+              attendedScheduleDate = scheduleDateIso,
+              attendedJobCardSection = section.name
             )
             archivedCount += 1
           }
         }
         val label = if (archivedCount == 1) "remark" else "remarks"
-        _actionStatus.value = "Added $archivedCount $label to Job Card — archived under Attended in Shed ($displayDate)."
+        _actionStatus.value = "Added $archivedCount $label to ${section.label} Job Card ($displayDate)."
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {

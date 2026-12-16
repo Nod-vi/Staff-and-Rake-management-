@@ -34,8 +34,9 @@ class OnlineDefectJobCardArchiveTest {
     severity = DefectSeverity.NEED_SHED_ATTENTION.name,
     status = DefectStatus.ATTENDED_IN_SHED.name,
     resolvedByName = "Shift Incharge",
-    resolutionNotes = "Added to Job Card (Schedule 29/11/2026)",
-    attendedScheduleDate = "2026-11-29"
+    resolutionNotes = "Added to ELECTRICAL Job Card (Schedule 29/11/2026)",
+    attendedScheduleDate = "2026-11-29",
+    attendedJobCardSection = JobCardSection.ELECTRICAL.name
   )
 
   private val sampleResolved = OnlineDefectRecord(
@@ -61,6 +62,7 @@ class OnlineDefectJobCardArchiveTest {
     assertFalse(sampleAttended.isOpen)
     assertTrue(sampleAttended.isArchivedInShed)
     assertFalse(sampleAttended.isActiveInDefectsMenu)
+    assertEquals(JobCardSection.ELECTRICAL, sampleAttended.attendedJobCardSectionEnum)
 
     assertFalse(sampleResolved.isOpen)
     assertFalse(sampleResolved.isArchivedInShed)
@@ -80,12 +82,16 @@ class OnlineDefectJobCardArchiveTest {
   }
 
   @Test
-  fun searchQuery_matchesRakeNameCoachAndScheduleDateForAttendedInShedRemarks() {
+  fun searchQuery_matchesRakeNameCoachSectionAndScheduleDateForAttendedInShedRemarks() {
     assertTrue(OnlineDefectEngine.matchesSearchQuery(sampleAttended, "188396"))
     assertTrue(OnlineDefectEngine.matchesSearchQuery(sampleAttended, "388 blower"))
     assertTrue(OnlineDefectEngine.matchesSearchQuery(sampleAttended, "2026-11-29"))
+    assertTrue(OnlineDefectEngine.matchesSearchQuery(sampleAttended, "ELECTRICAL"))
     assertTrue(OnlineDefectEngine.matchesSearchQuery(sampleAttended, "Attended in Shed"))
     assertFalse(OnlineDefectEngine.matchesSearchQuery(sampleAttended, "218091"))
+
+    val shared = OnlineDefectEngine.formatShareText(listOf(sampleAttended))
+    assertTrue(shared.contains("ELECTRICAL Job Card"))
   }
 
   @Test

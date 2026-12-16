@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Groups
@@ -1121,6 +1122,7 @@ private fun iconForMenuItem(item: DepotMenuItem): ImageVector = when (item) {
   DepotMenuItem.LEAVE -> Icons.Filled.EventBusy
   DepotMenuItem.PERMISSIONS -> Icons.Filled.Schedule
   DepotMenuItem.RAKES -> Icons.Filled.Train
+  DepotMenuItem.JOB_CARDS -> Icons.Filled.Description
   DepotMenuItem.DEFECTS -> Icons.Filled.Build
   DepotMenuItem.STAFF -> Icons.Filled.Groups
   DepotMenuItem.USERS -> Icons.Filled.ManageAccounts

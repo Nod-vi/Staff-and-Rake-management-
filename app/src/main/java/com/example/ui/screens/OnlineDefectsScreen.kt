@@ -121,6 +121,8 @@ import com.example.ui.theme.GlassSurfaceMid
 import com.example.ui.theme.GlassSurfaceSoft
 import com.example.ui.theme.GlassTile
 import com.example.ui.theme.RailwayCobalt
+import com.example.ui.theme.RailwayCobaltContainer
+import com.example.ui.theme.RailwayCobaltOnContainer
 import com.example.ui.theme.SafetyAmber
 import com.example.ui.theme.SafetyAmberContainer
 import com.example.ui.theme.SafetyAmberOnContainer
@@ -1746,6 +1748,16 @@ private fun OnlineDefectCard(
             textColor = SignalEmeraldOnContainer,
             borderColor = SignalEmerald
           )
+        }
+        if (isAttendedInShed) {
+          defect.attendedJobCardSectionEnum?.let { section ->
+            GlassPillBadge(
+              text = "JOB CARD: ${section.label}",
+              tintColor = RailwayCobaltContainer.copy(alpha = 0.78f),
+              textColor = RailwayCobaltOnContainer,
+              borderColor = RailwayCobalt
+            )
+          }
         }
         GlassPillBadge(
           text = defect.severityEnum.label.uppercase(),

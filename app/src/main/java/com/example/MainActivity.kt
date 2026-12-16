@@ -751,7 +751,7 @@ private fun PpioRosterShell(
         DepotTab.LEAVE -> resolvedRoleAccess.canViewLeave
         DepotTab.PERMISSIONS -> resolvedRoleAccess.canViewPermissions
         DepotTab.RAKES -> resolvedRoleAccess.canViewRakes
-        DepotTab.JOB_CARDS -> resolvedRoleAccess.canViewRakes || resolvedRoleAccess.canManageDefectJobCard
+        DepotTab.JOB_CARDS -> resolvedRoleAccess.canViewJobCards
         DepotTab.DEFECTS -> resolvedRoleAccess.canViewDefects
         DepotTab.STAFF -> resolvedRoleAccess.canViewStaff
         DepotTab.USERS -> resolvedRoleAccess.canViewUsers
@@ -1321,6 +1321,7 @@ private fun PpioRosterShell(
                     rakeDrafts = rakeDrafts,
                     stagedRakeSchedulesByDate = stagedRakeSchedulesByDate,
                     onlineDefects = onlineDefects,
+                    roleAccess = resolvedRoleAccess,
                     onNotifyMessage = rosterViewModel::postStatusMessage
                   )
                   DepotTab.DEFECTS -> {

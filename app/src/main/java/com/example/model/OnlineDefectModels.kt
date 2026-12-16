@@ -116,6 +116,7 @@ data class OnlineDefectRecord(
   val resolvedByName: String = "",
   val resolutionNotes: String = "",
   val attendedScheduleDate: String = "",
+  val attendedJobCardSection: String = "",
   val photoBase64List: List<String> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null
@@ -125,6 +126,10 @@ data class OnlineDefectRecord(
 
   @get:Exclude
   val statusEnum: DefectStatus get() = DefectStatus.fromRaw(status)
+
+  @get:Exclude
+  val attendedJobCardSectionEnum: JobCardSection?
+    get() = JobCardSection.fromRaw(attendedJobCardSection)
 
   @get:Exclude
   val isOpen: Boolean get() = statusEnum == DefectStatus.OPEN
@@ -459,6 +464,7 @@ object OnlineDefectEngine {
       append(defect.resolutionNotes).append(' ')
       append(defect.date).append(' ')
       append(defect.attendedScheduleDate).append(' ')
+      append(defect.attendedJobCardSection).append(' ')
       append(defect.statusEnum.label).append(' ')
       append(defect.severityEnum.label)
     }.lowercase()
@@ -494,9 +500,11 @@ object OnlineDefectEngine {
         val statusTag = when (d.statusEnum) {
           DefectStatus.OPEN -> "OPEN"
           DefectStatus.RESOLVED -> "RESOLVED"
-          DefectStatus.ATTENDED_IN_SHED ->
-            if (d.attendedScheduleDate.isNotBlank()) "ATTENDED IN SHED · ${d.attendedScheduleDate}"
-            else "ATTENDED IN SHED"
+          DefectStatus.ATTENDED_IN_SHED -> buildString {
+            append("ATTENDED IN SHED")
+            if (d.attendedScheduleDate.isNotBlank()) append(" · ${d.attendedScheduleDate}")
+            d.attendedJobCardSectionEnum?.let { append(" · ${it.label}") }
+          }
         }
         appendLine("${idx + 1}. [$statusTag | ${d.severityEnum.label.uppercase()}] ${d.rakeName} — Coach ${d.coachNumber}$posRole")
         appendLine("   Defect: ${d.defectDescription}")
