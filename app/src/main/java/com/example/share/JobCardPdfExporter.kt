@@ -254,20 +254,20 @@ object JobCardPdfExporter {
 
     val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#111827")
-      textSize = 22f
+      textSize = 24f
       typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
       textAlign = Paint.Align.CENTER
     }
     val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#111827")
       textSize = 17.5f
-      typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+      typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
       textAlign = Paint.Align.LEFT
     }
     val colHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#111827")
-      textSize = 17f
-      typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+      textSize = 17.5f
+      typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
       textAlign = Paint.Align.CENTER
     }
     val sigLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -286,26 +286,26 @@ object JobCardPdfExporter {
     }
     val gridCoachInkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#1E3A8A")
-      textSize = 15.5f
+      textSize = 17f
       typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
       textAlign = Paint.Align.CENTER
     }
     val gridScheduleInkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#1E3A8A")
-      textSize = 15.5f
+      textSize = 16.5f
       typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
       textAlign = Paint.Align.CENTER
     }
-    val tableInkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val baseTableInkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#1E3A8A")
-      textSize = 17f
+      textSize = 24f
       typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
       textAlign = Paint.Align.LEFT
     }
     val bracePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#1E3A8A")
       style = Paint.Style.STROKE
-      strokeWidth = 1.8f
+      strokeWidth = 2.0f
     }
 
     // 1. Printed Form Title above outer rectangle
@@ -319,16 +319,16 @@ object JobCardPdfExporter {
 
     val boxTop = top + titleH + 4f
     val boxBottom = bottom
-    val sigH = 34f
-    val headerBandH = 88f
-    val colHdrH = 28f
+    val sigH = 30f
+    val headerBandH = 82f
+    val colHdrH = 26f
 
     // Outer rectangle
     canvas.drawRect(left, boxTop, right, boxBottom, borderPaint)
 
-    // 2. Top Metadata & 16-Column Coach/Schedule Strip
+    // 2. Top Metadata & 16-Column Coach/Schedule Strip (32.5% metadata / 67.5% coach grid matching original)
     val headerBottom = boxTop + headerBandH
-    val metaRight = left + width * 0.375f
+    val metaRight = left + width * 0.325f
     canvas.drawLine(left, headerBottom, right, headerBottom, borderPaint)
     canvas.drawLine(metaRight, boxTop, metaRight, headerBottom, borderPaint)
 
@@ -337,7 +337,7 @@ object JobCardPdfExporter {
     val dateRowTop = boxTop
     val sectionRowTop = boxTop + metaRowH
     val issuedRowTop = boxTop + metaRowH * 2f
-    val rakeLabelX = left + (metaRight - left) * 0.44f
+    val rakeLabelX = left + (metaRight - left) * 0.40f
 
     // Row 1: Date: ___   Rake no: ___
     val dateLabel = "Date: "
@@ -494,20 +494,21 @@ object JobCardPdfExporter {
       }
     }
 
-    // 3. Main Repairs Table Header & Vertical Dividers
+    // 3. Main Repairs Table Header & Vertical Dividers (matching original form column proportions)
     val colHdrTop = headerBottom
     val colHdrBottom = colHdrTop + colHdrH
     val bodyTop = colHdrBottom
     val sigTop = boxBottom - sigH
 
-    val col1X = left + width * 0.055f // Sl no.
-    val col2X = left + width * 0.185f // Coach no
-    val col3X = left + width * 0.680f // Repairs | Attention paid
+    val col1X = left + width * 0.050f // Sl no. (5%)
+    val col2X = left + width * 0.140f // Coach no (9%)
+    val col3X = left + width * 0.560f // Repairs (42%) | Attention paid (44%)
 
     canvas.drawLine(left, colHdrBottom, right, colHdrBottom, borderPaint)
-    canvas.drawLine(col1X, colHdrTop, col1X, sigTop, thinLinePaint)
-    canvas.drawLine(col2X, colHdrTop, col2X, sigTop, thinLinePaint)
-    canvas.drawLine(col3X, colHdrTop, col3X, sigTop, thinLinePaint)
+    // Vertical column dividers start below the column header bar, matching original printed form
+    canvas.drawLine(col1X, colHdrBottom, col1X, sigTop, thinLinePaint)
+    canvas.drawLine(col2X, colHdrBottom, col2X, sigTop, thinLinePaint)
+    canvas.drawLine(col3X, colHdrBottom, col3X, sigTop, thinLinePaint)
 
     val hdrBaseY = textBaseline(colHdrTop, colHdrH, colHeaderPaint)
     canvas.drawText("Sl no.", (left + col1X) / 2f, hdrBaseY, colHeaderPaint)
@@ -515,9 +516,22 @@ object JobCardPdfExporter {
     canvas.drawText("Repairs", (col2X + col3X) / 2f, hdrBaseY, colHeaderPaint)
     canvas.drawText("Attention paid", (col3X + right) / 2f, hdrBaseY, colHeaderPaint)
 
-    // 4. Repairs Table Rows (Line 1 auto-filled from schedule + optional additional lines)
+    // 4. Repairs Table Rows (all repair lines share one uniform font size adjusted to the Repairs box)
     var rowY = bodyTop + 10f
     val maxBodyY = sigTop - 8f
+    val repairsMaxW = (col3X - col2X) - 28f
+    val attnMaxW = (right - col3X) - 24f
+    val availableBodyH = (maxBodyY - rowY).coerceAtLeast(80f)
+    val uniformFontSize = resolveUniformPdfRepairFontSize(
+      repairLines = slip.repairLines,
+      basePaint = baseTableInkPaint,
+      repairsMaxW = repairsMaxW,
+      attnMaxW = attnMaxW,
+      availableBodyH = availableBodyH
+    )
+    val uniformTableInkPaint = Paint(baseTableInkPaint).apply {
+      textSize = uniformFontSize
+    }
 
     slip.repairLines.forEachIndexed { idx, line ->
       if (rowY >= maxBodyY - 12f) return@forEachIndexed
@@ -532,23 +546,19 @@ object JobCardPdfExporter {
         col2X = col2X,
         col3X = col3X,
         right = right,
-        textPaint = tableInkPaint,
+        textPaint = uniformTableInkPaint,
         bracePaint = bracePaint,
         dividerPaint = faintRowPaint
       )
     }
 
-    // 5. Bottom Signature Band (matches reference photo footer exactly)
+    // 5. Bottom Signature Band (aligned under Repairs / Attention paid like reference original)
     canvas.drawLine(left, sigTop, right, sigTop, borderPaint)
     val sigBaseY = textBaseline(sigTop, sigH, sigLabelPaint)
 
-    val sigCol1 = left + width * 0.25f
-    val sigCol2 = left + width * 0.56f
-    val sigCol3 = left + width * 0.84f
-
-    canvas.drawText("Issued sign of in charge", left + width * 0.14f, sigBaseY, sigLabelPaint)
-    canvas.drawText("Attended sign of supervisor", (sigCol1 + sigCol2) / 2f + 35f, sigBaseY, sigLabelPaint)
-    canvas.drawText("Verified sign of PPO shift in-charge", sigCol3, sigBaseY, sigLabelPaint)
+    canvas.drawText("Issued sign of in charge", left + width * 0.140f, sigBaseY, sigLabelPaint)
+    canvas.drawText("Attended sign of supervisor", left + width * 0.405f, sigBaseY, sigLabelPaint)
+    canvas.drawText("Verified sign of PPO shift in-charge", left + width * 0.760f, sigBaseY, sigLabelPaint)
 
     // Optional issued-by name neatly placed above "Issued sign of in charge"
     if (slip.issuedByName.isNotBlank()) {
@@ -559,13 +569,43 @@ object JobCardPdfExporter {
       drawFittedText(
         canvas = canvas,
         text = slip.issuedByName,
-        x = left + width * 0.14f,
+        x = left + width * 0.140f,
         baselineY = sigTop - 8f,
         maxWidth = width * 0.24f,
         basePaint = signerPaint,
         alignCenter = true
       )
     }
+  }
+
+  private fun resolveUniformPdfRepairFontSize(
+    repairLines: List<JobCardRepairLine>,
+    basePaint: Paint,
+    repairsMaxW: Float,
+    attnMaxW: Float,
+    availableBodyH: Float
+  ): Float {
+    if (repairLines.isEmpty()) return 26f
+    var candidate = 26f
+    val minSize = 12.5f
+    while (candidate >= minSize) {
+      val probePaint = Paint(basePaint).apply { textSize = candidate }
+      val lineStep = candidate * 1.32f
+      var totalH = 0f
+      repairLines.forEachIndexed { idx, line ->
+        val wrappedRepairs = wrapText(line.repairText, probePaint, repairsMaxW)
+        val wrappedAttn = wrapText(line.attentionPaid, probePaint, attnMaxW)
+        val coachRows = line.coachNumbers.filter { it.isNotBlank() }
+        val contentLines = maxOf(1, coachRows.size, wrappedRepairs.size, wrappedAttn.size)
+        totalH += contentLines * lineStep + 14f
+        if (idx > 0) totalH += 6f
+      }
+      if (totalH <= availableBodyH) {
+        return candidate
+      }
+      candidate -= 0.5f
+    }
+    return minSize
   }
 
   private fun drawRepairLine(
@@ -583,7 +623,8 @@ object JobCardPdfExporter {
     bracePaint: Paint,
     dividerPaint: Paint
   ): Float {
-    val lineStep = 23f
+    val lineStep = textPaint.textSize * 1.32f
+    val baselineOffset = (-textPaint.fontMetrics.ascent + 2f).coerceAtLeast(textPaint.textSize * 0.95f)
     val repairsMaxW = (col3X - col2X) - 28f
     val attnMaxW = (right - col3X) - 24f
 
@@ -600,24 +641,23 @@ object JobCardPdfExporter {
     val blockHeight = contentLineCount * lineStep + 14f
     val blockBottom = (startY + blockHeight).coerceAtMost(maxY)
 
-    // Sl no.
+    // Sl no. (same uniform font size and style)
     if (line.slNo.isNotBlank()) {
       val slPaint = Paint(textPaint).apply { textAlign = Paint.Align.CENTER }
-      canvas.drawText(line.slNo, (left + col1X) / 2f, startY + 20f, slPaint)
+      canvas.drawText(line.slNo, (left + col1X) / 2f, startY + baselineOffset, slPaint)
     }
 
-    // Coach no (stacked vertically with a neat right-pointing brace when multiple unit coaches like reference photo)
+    // Coach no (stacked vertically with a right-pointing brace when multiple unit coaches like reference photo)
     val hasBrace = coachRows.size >= 2
-    val coachColW = col2X - col1X
-    val coachTextRight = if (hasBrace) col2X - 24f else col2X - 10f
-    val coachMaxW = (coachTextRight - col1X) - 8f
+    val coachTextRight = if (hasBrace) col2X - 22f else col2X - 8f
+    val coachMaxW = (coachTextRight - col1X) - 6f
     val coachPaint = Paint(textPaint).apply {
-      textSize = if (coachRows.size >= 3) 15.5f else 16.5f
+      textSize = if (hasBrace) textPaint.textSize.coerceAtMost(20f) else textPaint.textSize.coerceAtMost(22f)
       textAlign = Paint.Align.CENTER
     }
     val coachCenterX = (col1X + coachTextRight) / 2f
     coachRows.forEachIndexed { cIdx, cNum ->
-      val cy = startY + 19f + cIdx * lineStep
+      val cy = startY + baselineOffset + cIdx * lineStep
       if (cy <= maxY) {
         drawFittedText(
           canvas = canvas,
@@ -632,11 +672,11 @@ object JobCardPdfExporter {
     }
 
     if (hasBrace) {
-      val braceTop = startY + 5f
+      val braceTop = startY + 6f
       val braceBottom = (startY + coachRows.size * lineStep).coerceAtMost(maxY)
       val braceMidY = (braceTop + braceBottom) / 2f
-      val bx = col2X - 19f
-      val tipX = col2X - 7f
+      val bx = col2X - 18f
+      val tipX = col2X - 6f
       val path = Path().apply {
         moveTo(bx, braceTop)
         quadTo(bx + 7f, braceTop, bx + 6f, braceMidY - 6f)
@@ -654,15 +694,15 @@ object JobCardPdfExporter {
       0f
     }
     wrappedRepairs.forEachIndexed { rIdx, textLine ->
-      val ry = startY + 20f + repairStartOffset + rIdx * lineStep
+      val ry = startY + baselineOffset + repairStartOffset + rIdx * lineStep
       if (ry <= maxY) {
         canvas.drawText(textLine, col2X + 14f, ry, textPaint)
       }
     }
 
-    // Attention paid column
+    // Attention paid column (same uniform font)
     wrappedAttn.forEachIndexed { aIdx, textLine ->
-      val ay = startY + 20f + aIdx * lineStep
+      val ay = startY + baselineOffset + aIdx * lineStep
       if (ay <= maxY) {
         canvas.drawText(textLine, col3X + 12f, ay, textPaint)
       }

@@ -691,4 +691,69 @@ object JobCardEngine {
       slips = slips
     )
   }
+
+  /**
+   * Computes one uniform font size (between [maxFontSizeSp] and [minFontSizeSp]) to be shared across
+   * ALL repair lines inside the Repairs box so every inserted repair keeps the exact same font and
+   * automatically scales to fit comfortably inside the available box area.
+   */
+  fun resolveUniformRepairFontSizeSp(
+    repairLines: List<JobCardRepairLine>,
+    repairsColWidthDp: Float = 296f,
+    attnColWidthDp: Float = 304f,
+    availableHeightDp: Float = 158f,
+    maxFontSizeSp: Float = 15.0f,
+    minFontSizeSp: Float = 8.5f
+  ): Float {
+    if (repairLines.isEmpty()) return maxFontSizeSp
+    val safeHeight = availableHeightDp.coerceAtLeast(48f)
+    val safeRepairsW = repairsColWidthDp.coerceAtLeast(80f)
+    val safeAttnW = attnColWidthDp.coerceAtLeast(80f)
+
+    var candidate = maxFontSizeSp
+    while (candidate >= minFontSizeSp) {
+      val avgCharWidthDp = candidate * 0.54f
+      val repairsCharsPerLine = (safeRepairsW / avgCharWidthDp).toInt().coerceAtLeast(8)
+      val attnCharsPerLine = (safeAttnW / avgCharWidthDp).toInt().coerceAtLeast(8)
+      val lineStepDp = candidate * 1.32f
+
+      var totalHeight = 0f
+      repairLines.forEachIndexed { idx, line ->
+        val repairWrappedCount = estimateWrappedLineCount(line.repairText, repairsCharsPerLine)
+        val attnWrappedCount = estimateWrappedLineCount(line.attentionPaid, attnCharsPerLine)
+        val coachCount = line.coachNumbers.count { it.isNotBlank() }
+        val rowLines = maxOf(1, coachCount, repairWrappedCount, attnWrappedCount)
+        totalHeight += rowLines * lineStepDp + 6f
+        if (idx > 0) totalHeight += 6f
+      }
+      if (totalHeight <= safeHeight) {
+        return candidate
+      }
+      candidate -= 0.5f
+    }
+    return minFontSizeSp
+  }
+
+  private fun estimateWrappedLineCount(text: String, maxCharsPerLine: Int): Int {
+    val clean = text.trim()
+    if (clean.isEmpty()) return 0
+    var lines = 0
+    clean.split("\n").forEach { paragraph ->
+      val words = paragraph.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+      if (words.isEmpty()) return@forEach
+      var currentLen = 0
+      words.forEach { word ->
+        if (currentLen == 0) {
+          currentLen = word.length
+          lines += 1
+        } else if (currentLen + 1 + word.length <= maxCharsPerLine) {
+          currentLen += 1 + word.length
+        } else {
+          currentLen = word.length
+          lines += 1
+        }
+      }
+    }
+    return lines
+  }
 }

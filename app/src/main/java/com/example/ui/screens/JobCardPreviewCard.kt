@@ -118,10 +118,10 @@ fun JobCardSlipPreviewCard(
               .fillMaxWidth()
               .height(IntrinsicSize.Min)
           ) {
-            // Left metadata block (38%)
+            // Left metadata block (33% matching original proportions)
             Column(
               modifier = Modifier
-                .weight(0.38f)
+                .weight(0.33f)
                 .padding(horizontal = 6.dp, vertical = 4.dp),
               verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -130,10 +130,11 @@ fun JobCardSlipPreviewCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
               ) {
-                Row(modifier = Modifier.weight(0.45f), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.weight(0.42f), verticalAlignment = Alignment.CenterVertically) {
                   Text(
                     text = "Date: ",
                     fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     color = printedInk
                   )
@@ -147,10 +148,11 @@ fun JobCardSlipPreviewCard(
                     overflow = TextOverflow.Ellipsis
                   )
                 }
-                Row(modifier = Modifier.weight(0.55f), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.weight(0.58f), verticalAlignment = Alignment.CenterVertically) {
                   Text(
                     text = "Rake no: ",
                     fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     color = printedInk
                   )
@@ -170,6 +172,7 @@ fun JobCardSlipPreviewCard(
                 Text(
                   text = "Section: ",
                   fontFamily = FontFamily.Serif,
+                  fontWeight = FontWeight.Bold,
                   fontSize = 10.sp,
                   color = printedInk
                 )
@@ -186,7 +189,7 @@ fun JobCardSlipPreviewCard(
 
               Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Row(
@@ -196,6 +199,7 @@ fun JobCardSlipPreviewCard(
                   Text(
                     text = "Issued time: ",
                     fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     color = printedInk,
                     maxLines = 1,
@@ -214,6 +218,7 @@ fun JobCardSlipPreviewCard(
                 Text(
                   text = "Type of schedule:-",
                   fontFamily = FontFamily.Serif,
+                  fontWeight = FontWeight.Bold,
                   fontSize = 10.sp,
                   color = printedInk,
                   maxLines = 1,
@@ -224,7 +229,7 @@ fun JobCardSlipPreviewCard(
 
             VerticalDivider(thickness = 1.dp, color = printedInk)
 
-            // Right Coach + Unit-Grouped Schedule Grid (62%)
+            // Right Coach + Unit-Grouped Schedule Grid (67%)
             val cells = slip.coachCells.ifEmpty {
               List(JobCardEngine.DEFAULT_GRID_COLUMNS) { idx ->
                 JobCardCoachCell(idx + 1, "", "", null)
@@ -242,7 +247,7 @@ fun JobCardSlipPreviewCard(
             }
             Column(
               modifier = Modifier
-                .weight(0.62f)
+                .weight(0.67f)
                 .fillMaxHeight()
             ) {
               // Coach numbers row (grouped visually by unit boundary)
@@ -324,107 +329,120 @@ fun JobCardSlipPreviewCard(
 
           HorizontalDivider(thickness = 1.dp, color = printedInk)
 
-          // 2. Main Repairs Table Header
+          // 2. Main Repairs Table Header (bold serif, clean bar without inner vertical dividers like original)
           Row(
             modifier = Modifier
               .fillMaxWidth()
               .height(IntrinsicSize.Min)
           ) {
-            TableHeaderCell("Sl no.", printedInk, Modifier.weight(0.06f))
-            VerticalDivider(thickness = 0.75.dp, color = printedInk)
-            TableHeaderCell("Coach no", printedInk, Modifier.weight(0.14f))
-            VerticalDivider(thickness = 0.75.dp, color = printedInk)
-            TableHeaderCell("Repairs", printedInk, Modifier.weight(0.48f))
-            VerticalDivider(thickness = 0.75.dp, color = printedInk)
-            TableHeaderCell("Attention paid", printedInk, Modifier.weight(0.32f))
+            TableHeaderCell("Sl no.", printedInk, Modifier.weight(0.055f))
+            TableHeaderCell("Coach no", printedInk, Modifier.weight(0.095f))
+            TableHeaderCell("Repairs", printedInk, Modifier.weight(0.420f))
+            TableHeaderCell("Attention paid", printedInk, Modifier.weight(0.430f))
           }
 
           HorizontalDivider(thickness = 1.dp, color = printedInk)
 
-          // 3. Main Repairs Table Body
-          Row(
+          // 3. Main Repairs Table Body (uniform font shared across ALL inserted repairs & full-height borders)
+          val uniformRepairFontSp = JobCardEngine.resolveUniformRepairFontSizeSp(slip.repairLines)
+          val uniformRepairLineHeightSp = uniformRepairFontSp * 1.30f
+
+          Box(
             modifier = Modifier
               .fillMaxWidth()
-              .heightIn(min = 112.dp)
+              .heightIn(min = 168.dp)
               .height(IntrinsicSize.Min)
           ) {
-            // Sl no. column
+            // Full-height column divider frame
+            Row(modifier = Modifier.matchParentSize()) {
+              Spacer(modifier = Modifier.weight(0.055f))
+              VerticalDivider(thickness = 0.75.dp, color = printedInk)
+              Spacer(modifier = Modifier.weight(0.095f))
+              VerticalDivider(thickness = 0.75.dp, color = printedInk)
+              Spacer(modifier = Modifier.weight(0.420f))
+              VerticalDivider(thickness = 0.75.dp, color = printedInk)
+              Spacer(modifier = Modifier.weight(0.430f))
+            }
+
+            // Aligned repair rows
             Column(
               modifier = Modifier
-                .weight(0.06f)
-                .fillMaxHeight()
+                .fillMaxWidth()
                 .padding(vertical = 6.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-              horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-              slip.repairLines.forEach { line ->
-                Text(
-                  text = line.slNo,
-                  fontSize = 10.sp,
-                  fontWeight = FontWeight.Bold,
-                  fontStyle = FontStyle.Italic,
-                  color = handFillInk
-                )
-              }
-            }
-
-            VerticalDivider(thickness = 0.75.dp, color = printedInk)
-
-            // Coach no column
-            Column(
-              modifier = Modifier
-                .weight(0.14f)
-                .fillMaxHeight()
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-              horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-              slip.repairLines.forEach { line ->
-                PreviewCoachCell(line = line, inkColor = handFillInk)
-              }
-            }
-
-            VerticalDivider(thickness = 0.75.dp, color = printedInk)
-
-            // Repairs column
-            Column(
-              modifier = Modifier
-                .weight(0.48f)
-                .fillMaxHeight()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
               slip.repairLines.forEach { line ->
-                Text(
-                  text = line.repairText,
-                  fontSize = 10.5.sp,
-                  fontWeight = FontWeight.Bold,
-                  fontStyle = FontStyle.Italic,
-                  color = handFillInk,
-                  lineHeight = 14.sp
-                )
-              }
-            }
+                val coachRows = line.coachNumbers.filter { it.isNotBlank() }
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = if (line.isAutoScheduleLine && coachRows.size >= 2) {
+                    Alignment.CenterVertically
+                  } else {
+                    Alignment.Top
+                  }
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .weight(0.055f)
+                      .padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    Text(
+                      text = line.slNo,
+                      fontFamily = FontFamily.SansSerif,
+                      fontSize = uniformRepairFontSp.sp,
+                      fontWeight = FontWeight.Bold,
+                      fontStyle = FontStyle.Italic,
+                      color = handFillInk,
+                      lineHeight = uniformRepairLineHeightSp.sp
+                    )
+                  }
 
-            VerticalDivider(thickness = 0.75.dp, color = printedInk)
+                  Box(
+                    modifier = Modifier
+                      .weight(0.095f)
+                      .padding(horizontal = 3.dp),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    PreviewCoachCell(
+                      line = line,
+                      inkColor = handFillInk,
+                      fontSizeSp = uniformRepairFontSp.coerceAtMost(11.5f)
+                    )
+                  }
 
-            // Attention paid column
-            Column(
-              modifier = Modifier
-                .weight(0.32f)
-                .fillMaxHeight()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              slip.repairLines.forEach { line ->
-                Text(
-                  text = line.attentionPaid,
-                  fontSize = 10.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  fontStyle = FontStyle.Italic,
-                  color = handFillInk,
-                  lineHeight = 14.sp
-                )
+                  Box(
+                    modifier = Modifier
+                      .weight(0.420f)
+                      .padding(horizontal = 8.dp)
+                  ) {
+                    Text(
+                      text = line.repairText,
+                      fontFamily = FontFamily.SansSerif,
+                      fontSize = uniformRepairFontSp.sp,
+                      fontWeight = FontWeight.Bold,
+                      fontStyle = FontStyle.Italic,
+                      color = handFillInk,
+                      lineHeight = uniformRepairLineHeightSp.sp
+                    )
+                  }
+
+                  Box(
+                    modifier = Modifier
+                      .weight(0.430f)
+                      .padding(horizontal = 8.dp)
+                  ) {
+                    Text(
+                      text = line.attentionPaid,
+                      fontFamily = FontFamily.SansSerif,
+                      fontSize = uniformRepairFontSp.sp,
+                      fontWeight = FontWeight.Bold,
+                      fontStyle = FontStyle.Italic,
+                      color = handFillInk,
+                      lineHeight = uniformRepairLineHeightSp.sp
+                    )
+                  }
+                }
               }
             }
           }
@@ -481,6 +499,7 @@ private fun TableHeaderCell(
     Text(
       text = text,
       fontFamily = FontFamily.Serif,
+      fontWeight = FontWeight.Bold,
       fontSize = 10.sp,
       color = textColor,
       textAlign = TextAlign.Center,
@@ -492,7 +511,8 @@ private fun TableHeaderCell(
 @Composable
 private fun PreviewCoachCell(
   line: JobCardRepairLine,
-  inkColor: Color
+  inkColor: Color,
+  fontSizeSp: Float = 9.5f
 ) {
   val coaches = line.coachNumbers.filter { it.isNotBlank() }
   if (coaches.isEmpty()) {
@@ -501,17 +521,20 @@ private fun PreviewCoachCell(
   }
   Row(
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(3.dp)
+    horizontalArrangement = Arrangement.spacedBy(2.dp)
   ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
       coaches.forEach { num ->
         Text(
           text = num,
-          fontSize = 9.5.sp,
+          fontFamily = FontFamily.SansSerif,
+          fontSize = fontSizeSp.sp,
           fontWeight = FontWeight.Bold,
           fontStyle = FontStyle.Italic,
           color = inkColor,
-          lineHeight = 12.sp
+          maxLines = 1,
+          softWrap = false,
+          lineHeight = (fontSizeSp * 1.25f).sp
         )
       }
     }
