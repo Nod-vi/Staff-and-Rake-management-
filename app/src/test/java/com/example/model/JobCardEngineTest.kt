@@ -469,7 +469,7 @@ class JobCardEngineTest {
   }
 
   @Test
-  fun resolveUniformRepairFontSizeSp_usesLargerFontForSparseRepairsAndShrinksUniformlyWhenFull() {
+  fun resolveUniformRepairFontSizeSp_usesNormalUniformFontForSparseRepairsAndShrinksUniformlyWhenFull() {
     val singleLine = listOf(
       JobCardRepairLine(
         id = "1",
@@ -480,7 +480,7 @@ class JobCardEngineTest {
         isAutoScheduleLine = true
       )
     )
-    val manyLines = singleLine + (2..9).map { idx ->
+    val manyLines = singleLine + (2..12).map { idx ->
       JobCardRepairLine(
         id = "line_$idx",
         slNo = idx.toString(),
@@ -493,8 +493,8 @@ class JobCardEngineTest {
     val sparseSize = JobCardEngine.resolveUniformRepairFontSizeSp(singleLine)
     val denseSize = JobCardEngine.resolveUniformRepairFontSizeSp(manyLines)
 
-    assertTrue("Sparse repairs should expand to a larger uniform font ($sparseSize)", sparseSize >= 14.0f)
+    assertEquals(10.5f, sparseSize, 0.01f)
     assertTrue("Dense repairs must shrink uniformly to stay inside Repairs box ($denseSize < $sparseSize)", denseSize < sparseSize)
-    assertTrue("Uniform font stays readable (>= min 8.5f)", denseSize >= 8.5f)
+    assertTrue("Uniform font stays readable (>= min 7.5f)", denseSize >= 7.5f)
   }
 }

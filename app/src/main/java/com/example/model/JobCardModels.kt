@@ -702,8 +702,8 @@ object JobCardEngine {
     repairsColWidthDp: Float = 296f,
     attnColWidthDp: Float = 304f,
     availableHeightDp: Float = 158f,
-    maxFontSizeSp: Float = 15.0f,
-    minFontSizeSp: Float = 8.5f
+    maxFontSizeSp: Float = 10.5f,
+    minFontSizeSp: Float = 7.5f
   ): Float {
     if (repairLines.isEmpty()) return maxFontSizeSp
     val safeHeight = availableHeightDp.coerceAtLeast(48f)

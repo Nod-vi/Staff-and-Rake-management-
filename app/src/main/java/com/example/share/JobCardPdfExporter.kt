@@ -298,7 +298,7 @@ object JobCardPdfExporter {
     }
     val baseTableInkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.parseColor("#1E3A8A")
-      textSize = 24f
+      textSize = 17f
       typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD_ITALIC)
       textAlign = Paint.Align.LEFT
     }
@@ -505,10 +505,10 @@ object JobCardPdfExporter {
     val col3X = left + width * 0.560f // Repairs (42%) | Attention paid (44%)
 
     canvas.drawLine(left, colHdrBottom, right, colHdrBottom, borderPaint)
-    // Vertical column dividers start below the column header bar, matching original printed form
-    canvas.drawLine(col1X, colHdrBottom, col1X, sigTop, thinLinePaint)
-    canvas.drawLine(col2X, colHdrBottom, col2X, sigTop, thinLinePaint)
-    canvas.drawLine(col3X, colHdrBottom, col3X, sigTop, thinLinePaint)
+    // Vertical column dividers run through both the header bar and repairs body
+    canvas.drawLine(col1X, colHdrTop, col1X, sigTop, thinLinePaint)
+    canvas.drawLine(col2X, colHdrTop, col2X, sigTop, thinLinePaint)
+    canvas.drawLine(col3X, colHdrTop, col3X, sigTop, thinLinePaint)
 
     val hdrBaseY = textBaseline(colHdrTop, colHdrH, colHeaderPaint)
     canvas.drawText("Sl no.", (left + col1X) / 2f, hdrBaseY, colHeaderPaint)
@@ -585,9 +585,9 @@ object JobCardPdfExporter {
     attnMaxW: Float,
     availableBodyH: Float
   ): Float {
-    if (repairLines.isEmpty()) return 26f
-    var candidate = 26f
-    val minSize = 12.5f
+    if (repairLines.isEmpty()) return 17f
+    var candidate = 17f
+    val minSize = 12f
     while (candidate >= minSize) {
       val probePaint = Paint(basePaint).apply { textSize = candidate }
       val lineStep = candidate * 1.32f
@@ -652,7 +652,7 @@ object JobCardPdfExporter {
     val coachTextRight = if (hasBrace) col2X - 22f else col2X - 8f
     val coachMaxW = (coachTextRight - col1X) - 6f
     val coachPaint = Paint(textPaint).apply {
-      textSize = if (hasBrace) textPaint.textSize.coerceAtMost(20f) else textPaint.textSize.coerceAtMost(22f)
+      textSize = if (hasBrace) textPaint.textSize.coerceAtMost(15.5f) else textPaint.textSize.coerceAtMost(16.5f)
       textAlign = Paint.Align.CENTER
     }
     val coachCenterX = (col1X + coachTextRight) / 2f

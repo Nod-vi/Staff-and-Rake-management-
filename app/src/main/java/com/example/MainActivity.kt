@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.outlined.AdminPanelSettings
@@ -167,6 +168,7 @@ import com.example.ui.screens.AppUpdateStatusDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChangePasswordDialog
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.FeaturePresentationDialog
 import com.example.ui.screens.JobCardsScreen
 import com.example.ui.screens.LeaveAndRestScreen
 import com.example.ui.screens.MandatoryUpdateGateScreen
@@ -873,6 +875,7 @@ private fun PpioRosterShell(
     }
   }
   var showRolePermissionsDialog by remember { mutableStateOf(false) }
+  var showFeaturePresentationDialog by remember { mutableStateOf(false) }
   var showAppUpdateDialog by remember { mutableStateOf(false) }
   var showAdminAppUpdatesScreen by rememberSaveable(shellKey) { mutableStateOf(false) }
   var dismissedUpdateVersionCode by rememberSaveable(shellKey) { mutableIntStateOf(0) }
@@ -1004,6 +1007,7 @@ private fun PpioRosterShell(
                   onOpenUserDetails = { showUserDetailsDialog = true },
                   onOpenChangePassword = { showChangePasswordDialog = true },
                   onOpenRolePermissions = { showRolePermissionsDialog = true },
+                  onOpenFeaturePresentation = { showFeaturePresentationDialog = true },
                   onOpenAppUpdates = { showAppUpdateDialog = true },
                   onOpenAdminAppUpdates = { showAdminAppUpdatesScreen = true },
                   onLogout = onLogout
@@ -1077,6 +1081,7 @@ private fun PpioRosterShell(
                     onOpenUserDetails = { showUserDetailsDialog = true },
                     onOpenChangePassword = { showChangePasswordDialog = true },
                     onOpenRolePermissions = { showRolePermissionsDialog = true },
+                    onOpenFeaturePresentation = { showFeaturePresentationDialog = true },
                     onOpenAppUpdates = { showAppUpdateDialog = true },
                     onOpenAdminAppUpdates = { showAdminAppUpdatesScreen = true },
                     onLogout = onLogout
@@ -1430,6 +1435,7 @@ private fun PpioRosterShell(
                         showAdminAppUpdatesScreen = true
                       }
                     },
+                    onOpenFeaturePresentation = { showFeaturePresentationDialog = true },
                     publishedAppVersionLabel = if (appReleaseConfig.hasActiveRelease) {
                       appReleaseConfig.latestVersionName
                     } else {
@@ -1585,6 +1591,14 @@ private fun PpioRosterShell(
       badgeBorder = badgeBorder,
       roleAccess = resolvedRoleAccess,
       onDismiss = { showRolePermissionsDialog = false }
+    )
+  }
+
+  if (showFeaturePresentationDialog) {
+    FeaturePresentationDialog(
+      appVersionLabel = appUpdateEvaluation.installedVersionName,
+      onNotifyMessage = rosterViewModel::postStatusMessage,
+      onDismiss = { showFeaturePresentationDialog = false }
     )
   }
 
@@ -1904,6 +1918,7 @@ private fun UserAccountMenuAction(
   onOpenUserDetails: () -> Unit,
   onOpenChangePassword: () -> Unit,
   onOpenRolePermissions: () -> Unit,
+  onOpenFeaturePresentation: () -> Unit = {},
   onOpenAppUpdates: () -> Unit,
   onOpenAdminAppUpdates: () -> Unit,
   onLogout: () -> Unit
@@ -2016,6 +2031,24 @@ private fun UserAccountMenuAction(
         modifier = Modifier
           .heightIn(min = 48.dp)
           .testTag("menu_role_permissions")
+      )
+
+      DropdownMenuItem(
+        text = { Text(androidx.compose.ui.res.stringResource(R.string.ppt_menu_item)) },
+        leadingIcon = {
+          Icon(
+            imageVector = Icons.Default.Slideshow,
+            contentDescription = null,
+            tint = RailwayCobalt
+          )
+        },
+        onClick = {
+          onShowUserMenuChange(false)
+          onOpenFeaturePresentation()
+        },
+        modifier = Modifier
+          .heightIn(min = 48.dp)
+          .testTag("menu_feature_presentation")
       )
 
       DropdownMenuItem(

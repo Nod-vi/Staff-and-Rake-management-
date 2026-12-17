@@ -329,15 +329,18 @@ fun JobCardSlipPreviewCard(
 
           HorizontalDivider(thickness = 1.dp, color = printedInk)
 
-          // 2. Main Repairs Table Header (bold serif, clean bar without inner vertical dividers like original)
+          // 2. Main Repairs Table Header (bold serif with vertical column dividers)
           Row(
             modifier = Modifier
               .fillMaxWidth()
               .height(IntrinsicSize.Min)
           ) {
             TableHeaderCell("Sl no.", printedInk, Modifier.weight(0.055f))
+            VerticalDivider(thickness = 0.75.dp, color = printedInk)
             TableHeaderCell("Coach no", printedInk, Modifier.weight(0.095f))
+            VerticalDivider(thickness = 0.75.dp, color = printedInk)
             TableHeaderCell("Repairs", printedInk, Modifier.weight(0.420f))
+            VerticalDivider(thickness = 0.75.dp, color = printedInk)
             TableHeaderCell("Attention paid", printedInk, Modifier.weight(0.430f))
           }
 
@@ -407,7 +410,7 @@ fun JobCardSlipPreviewCard(
                     PreviewCoachCell(
                       line = line,
                       inkColor = handFillInk,
-                      fontSizeSp = uniformRepairFontSp.coerceAtMost(11.5f)
+                      fontSizeSp = uniformRepairFontSp.coerceAtMost(9.5f)
                     )
                   }
 

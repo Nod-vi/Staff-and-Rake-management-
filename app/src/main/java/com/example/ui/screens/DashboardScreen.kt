@@ -142,6 +142,7 @@ fun DashboardScreen(
   onOpenUsersTab: () -> Unit = {},
   onOpenRolesTab: () -> Unit = {},
   onOpenAppUpdatesManager: () -> Unit = {},
+  onOpenFeaturePresentation: () -> Unit = {},
   publishedAppVersionLabel: String = "",
   rakesCount: Int = 0,
   rakes: List<RakeFormation> = emptyList(),
@@ -858,6 +859,16 @@ fun DashboardScreen(
                   onDeleteContact = onDeleteImportantContact
                 )
               }
+            }
+
+            item(key = "dash_feature_presentation", contentType = "feature_presentation") {
+              val presentationSlideCount = remember(publishedAppVersionLabel) {
+                com.example.model.FeaturePresentationCatalog.buildSlides(publishedAppVersionLabel).size
+              }
+              FeaturePresentationDashboardCard(
+                slideCount = presentationSlideCount,
+                onOpenPresentation = onOpenFeaturePresentation
+              )
             }
 
             item(key = "dash_bottom_spacer", contentType = "spacer") {

@@ -31,7 +31,9 @@ import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -76,6 +78,8 @@ import com.example.ui.theme.GlassSurfaceMid
 import com.example.ui.theme.GlassSurfaceSoft
 import com.example.ui.theme.GlassTile
 import com.example.ui.theme.RailwayCobalt
+import com.example.ui.theme.RailwayCobaltContainer
+import com.example.ui.theme.RailwayCobaltOnContainer
 import com.example.ui.theme.SafetyAmber
 import com.example.ui.theme.SafetyAmberContainer
 import com.example.ui.theme.SafetyAmberOnContainer
@@ -944,3 +948,94 @@ fun AdminUserGovernanceCard(
     }
   }
 }
+
+@Composable
+fun FeaturePresentationDashboardCard(
+  slideCount: Int,
+  onOpenPresentation: () -> Unit
+) {
+  GlassTile(
+    shape = RoundedCornerShape(24.dp),
+    topColor = GlassSurfaceBright,
+    bottomColor = GlassSurfaceMid,
+    tintColor = RailwayCobalt.copy(alpha = 0.08f),
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("dash_feature_presentation_card")
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(16.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+      GlassIconOrb(
+        shape = RoundedCornerShape(14.dp),
+        tintColor = RailwayCobaltContainer.copy(alpha = 0.8f),
+        modifier = Modifier.size(44.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Default.Slideshow,
+          contentDescription = null,
+          tint = RailwayCobalt,
+          modifier = Modifier.size(22.dp)
+        )
+      }
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          Text(
+            text = stringResource(R.string.ppt_dash_card_title),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          GlassPillBadge(
+            text = "${slideCount} SLIDES",
+            tintColor = RailwayCobaltContainer.copy(alpha = 0.72f),
+            textColor = RailwayCobaltOnContainer,
+            borderColor = RailwayCobalt
+          )
+        }
+        Text(
+          text = stringResource(R.string.ppt_dash_card_subtitle),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis
+        )
+      }
+      Button(
+        onClick = onOpenPresentation,
+        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White),
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier
+          .heightIn(min = 48.dp)
+          .liquidGlassAccent(shape = RoundedCornerShape(14.dp))
+          .testTag("dash_open_feature_ppt_btn")
+      ) {
+        Icon(
+          imageVector = Icons.Default.OpenInNew,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = stringResource(R.string.ppt_dash_open_button),
+          maxLines = 1,
+          softWrap = false
+        )
+      }
+    }
+  }
+}
+
