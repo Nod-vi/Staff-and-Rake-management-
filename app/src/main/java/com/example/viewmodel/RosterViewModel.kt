@@ -13,6 +13,7 @@ import com.example.data.RosterRepository
 import com.example.data.StagedRakeScheduleDraft
 import com.example.data.StagedShiftDraftSnapshot
 import com.example.data.StagedShiftDraftStorage
+import com.example.domain.CoachMasterEngine
 import com.example.domain.LeaveBalanceEngine
 import com.example.domain.RakeFormationEngine
 import com.example.domain.ShiftSchedulerEngine
@@ -20,6 +21,8 @@ import com.example.domain.VacatedLeaveSlotInfo
 import com.example.model.AppReleaseConfig
 import com.example.model.AppUpdateEvaluation
 import com.example.model.AppUpdateEvaluator
+import com.example.model.CoachAttachmentInfo
+import com.example.model.CoachMasterRecord
 import com.example.model.Competency
 import com.example.model.DepotMenuItem
 import com.example.model.DepotSettings
@@ -518,6 +521,36 @@ class RosterViewModel(
     }
     .stateIn(viewModelScope, SharingStarted.Eagerly, DefaultRakeFormations.all)
 
+  // Centralized Coach Master registry (unique by fullCoachNumber when short coachNumber collides)
+  val coachMasterState: StateFlow<List<CoachMasterRecord>> = _syncRetryTrigger
+    .flatMapLatest {
+      combine(
+        repository.observeCoachMaster(depotId)
+          .catch { error ->
+            Log.w(TAG, "Error observing coach master", unwrapFirestoreError(error))
+            emit(emptyList())
+          },
+        rakesState
+      ) { storedCoaches, rakes ->
+        storedCoaches.ifEmpty {
+          CoachMasterEngine.extractMissingCoachesFromRakes(
+            rakes = rakes,
+            existingCoaches = emptyList(),
+            userId = depotId
+          )
+        }
+      }
+    }
+    .stateIn(
+      viewModelScope,
+      SharingStarted.Eagerly,
+      CoachMasterEngine.extractMissingCoachesFromRakes(
+        rakes = DefaultRakeFormations.all,
+        existingCoaches = emptyList(),
+        userId = depotId
+      )
+    )
+
   // Daily Morning & Evening Rake Position records visible to all signed-in depot staff
   val rakePositionsState: StateFlow<List<RakePositionRecord>> = _syncRetryTrigger
     .flatMapLatest {
@@ -539,6 +572,13 @@ class RosterViewModel(
         }
     }
     .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  // Tracks which rake formation each Coach Master record is currently running in (absent = Detached / Spare)
+  val coachAttachmentsState: StateFlow<Map<String, CoachAttachmentInfo>> =
+    combine(coachMasterState, rakesState, rakeSchedulesState) { coaches, rakes, schedules ->
+      val maintByKey = RakeScheduleEngine.computeAllLastMaintenanceDates(rakes, schedules)
+      CoachMasterEngine.buildAttachmentMap(coaches, rakes, maintByKey)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
   // Storemate rake schedule approval drafts awaiting Supervisor/Full-Control approval
   val rakeDraftsState: StateFlow<List<RakeScheduleApprovalRequest>> = _syncRetryTrigger
@@ -589,6 +629,13 @@ class RosterViewModel(
         }
         if (!isCloudMode || resolvedRole.canManageRakes) {
           runCatching { repository.seedDefaultRakesIfNeeded(uid, _actorName.value) }
+          runCatching {
+            repository.seedCoachMasterIfNeeded(
+              rakes = rakesState.value,
+              updatedByUid = uid,
+              updatedByName = _actorName.value
+            )
+          }
         }
         if (isCloudMode && localCacheRepository != null) {
           syncPendingLocalChangesToCloud(resolvedRole)
@@ -682,6 +729,11 @@ class RosterViewModel(
         viewModelScope.launch {
           rakesState.collect { rakes ->
             localCacheRepository.mirrorCloudSnapshot(rakes = rakes)
+          }
+        }
+        viewModelScope.launch {
+          coachMasterState.collect { coaches ->
+            localCacheRepository.mirrorCloudSnapshot(coachMaster = coaches)
           }
         }
         viewModelScope.launch {
@@ -3296,8 +3348,10 @@ class RosterViewModel(
       _actionStatus.value = "Every coach in the formation must have a coach number."
       return
     }
-
     val existingRakes = rakesState.value
+    val prevRake = if (isEdit && rake.id.isNotBlank()) {
+      existingRakes.firstOrNull { it.id == rake.id }
+    } else null
     val nextSortOrder = if (isEdit && rake.sortOrder > 0L) {
       rake.sortOrder
     } else {
@@ -3335,6 +3389,10 @@ class RosterViewModel(
             updatedByUid = _actorUid.value,
             updatedByName = _actorName.value
           )
+          // Snapshot Last IA, Last IC & Last POH dates onto any coaches detached from this rake
+          if (prevRake != null) {
+            snapshotMaintenanceOnDetachedCoaches(prevRake, normalized.coaches)
+          }
         }
         _actionStatus.value = if (isEdit) {
           "Updated $cleanName (${cleanedCoaches.size}-Car)."
@@ -3345,6 +3403,182 @@ class RosterViewModel(
         throw e
       } catch (e: Exception) {
         _actionStatus.value = "Failed to save rake: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  private suspend fun snapshotMaintenanceOnDetachedCoaches(
+    oldRake: RakeFormation,
+    newCoaches: List<com.example.model.RakeCoach>
+  ) {
+    val allMaster = coachMasterState.value
+    if (allMaster.isEmpty()) return
+    val detachedMasterRecords = oldRake.sortedCoaches.mapNotNull { oldCoach ->
+      val stillInRake = newCoaches.any { nc ->
+        CoachMasterEngine.areSameCoach(
+          oldCoach.coachNumber, oldCoach.fullCoachNumber,
+          nc.coachNumber, nc.fullCoachNumber
+        ) && (oldCoach.altNumber.isBlank() || nc.altNumber.isBlank() ||
+          CoachMasterEngine.normalizeToken(oldCoach.altNumber) == CoachMasterEngine.normalizeToken(nc.altNumber))
+      }
+      if (stillInRake) return@mapNotNull null
+      allMaster.firstOrNull { CoachMasterEngine.matchesRakeCoach(it, oldCoach) }
+    }.distinctBy { it.id }
+
+    if (detachedMasterRecords.isEmpty()) return
+    val maintByKey = RakeScheduleEngine.computeAllLastMaintenanceDates(listOf(oldRake), rakeSchedulesState.value)
+    val maint = maintByKey[oldRake.id.ifBlank { oldRake.rakeName }] ?: com.example.model.RakeLastMaintenanceDates()
+    val effIa = RakeScheduleEngine.maxIsoDate(oldRake.lastIaDate, maint.lastIaDate)
+    val effIc = RakeScheduleEngine.maxIsoDate(oldRake.lastIcDate, maint.lastIcDate)
+    val effPoh = RakeScheduleEngine.maxIsoDate(oldRake.lastPohDate, maint.lastPohDate)
+
+    val updates = detachedMasterRecords.mapNotNull { master ->
+      val nextIa = RakeScheduleEngine.maxIsoDate(master.lastIaDate, effIa)
+      val nextIc = RakeScheduleEngine.maxIsoDate(master.lastIcDate, effIc)
+      val nextPoh = RakeScheduleEngine.maxIsoDate(master.lastPohDate, effPoh)
+      if (nextIa != master.lastIaDate || nextIc != master.lastIcDate || nextPoh != master.lastPohDate) {
+        master.copy(lastIaDate = nextIa, lastIcDate = nextIc, lastPohDate = nextPoh)
+      } else null
+    }
+    if (updates.isNotEmpty()) {
+      runCatching {
+        repository.batchSaveCoachMaster(
+          coaches = updates,
+          existingIds = updates.map { it.id }.toSet(),
+          updatedByUid = _actorUid.value,
+          updatedByName = _actorName.value
+        )
+      }.onFailure { err ->
+        Log.w(TAG, "Non-fatal maintenance snapshot failed for detached coaches", err)
+      }
+    }
+  }
+
+  fun saveCoachMaster(coach: CoachMasterRecord, isEdit: Boolean) {
+    if (!currentAccess().canEditRakes) {
+      _actionStatus.value = "Edit or Full Control on Rake Manager is required to modify Coach Master."
+      return
+    }
+    val cleanNum = coach.coachNumber.trim().take(24)
+    val cleanFull = coach.fullCoachNumber.trim().take(32)
+    if (cleanNum.isBlank()) {
+      _actionStatus.value = "Coach number is required."
+      return
+    }
+    val normalized = coach.copy(
+      coachNumber = cleanNum,
+      fullCoachNumber = cleanFull,
+      coachType = coach.coachRoleEnum.name,
+      rakeCategory = coach.rakeCategoryEnum.name,
+      altNumber = coach.altNumber.trim().take(24),
+      make = coach.make.trim().take(30),
+      endTag = coach.endTag.trim().take(16),
+      lastPohDate = RakeScheduleEngine.normalizeIsoDate(coach.lastPohDate),
+      pohDueDate = RakeScheduleEngine.normalizeIsoDate(coach.pohDueDate),
+      lastIaDate = RakeScheduleEngine.normalizeIsoDate(coach.lastIaDate),
+      lastIcDate = RakeScheduleEngine.normalizeIsoDate(coach.lastIcDate),
+      remarks = coach.remarks.trim().take(300)
+    )
+    val duplicate = CoachMasterEngine.findDuplicate(
+      candidate = normalized,
+      existingCoaches = coachMasterState.value,
+      ignoreId = if (isEdit) normalized.id else ""
+    )
+    if (duplicate != null) {
+      _actionStatus.value = if (CoachMasterEngine.normalizeToken(duplicate.coachNumber) == CoachMasterEngine.normalizeToken(cleanNum) &&
+        cleanFull.isBlank()
+      ) {
+        "Coach $cleanNum already exists. Enter a unique Full Coach Number to differentiate."
+      } else {
+        "Duplicate coach detected: matches ${duplicate.displayTitle} in Coach Master."
+      }
+      return
+    }
+
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.saveCoachMaster(
+            coach = normalized,
+            existingDocPresent = isEdit && normalized.id.isNotBlank(),
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        _actionStatus.value = if (isEdit) {
+          "Updated coach ${normalized.displayTitle} in Coach Master."
+        } else {
+          "Added coach ${normalized.displayTitle} to Coach Master."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to save coach: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun deleteCoachMaster(coach: CoachMasterRecord) {
+    if (!currentAccess().canDeleteRakes) {
+      _actionStatus.value = "Full Control on Rake Manager is required to delete coaches."
+      return
+    }
+    if (coach.id.isBlank()) return
+    val attachment = coachAttachmentsState.value[coach.id]
+    if (attachment != null) {
+      _actionStatus.value = "Cannot delete ${coach.displayTitle} while running in ${attachment.rakeName}. Detach it first."
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.deleteCoachMaster(
+            coachId = coach.id,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        _actionStatus.value = "Deleted coach ${coach.displayTitle} from Coach Master."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Failed to delete coach: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun syncMissingCoachesFromRakes() {
+    if (!currentAccess().canEditRakes) {
+      _actionStatus.value = "Edit or Full Control on Rake Manager is required to sync Coach Master."
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val addedCount = withContext(NonCancellable) {
+          repository.seedCoachMasterIfNeeded(
+            rakes = rakesState.value,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        _actionStatus.value = if (addedCount > 0) {
+          "Synced $addedCount coach${if (addedCount == 1) "" else "es"} from formations into Coach Master."
+        } else {
+          "All formation coaches are already present in Coach Master."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _actionStatus.value = "Coach Master sync failed: ${e.localizedMessage ?: "Error"}"
       } finally {
         _isBusy.value = false
       }
@@ -3370,13 +3604,14 @@ class RosterViewModel(
       _isBusy.value = true
       try {
         withContext(NonCancellable) {
+          snapshotMaintenanceOnDetachedCoaches(rake, emptyList())
           repository.deleteRakeFormation(
             rakeId = rake.id,
             updatedByUid = _actorUid.value,
             updatedByName = _actorName.value
           )
         }
-        _actionStatus.value = "Deleted ${rake.rakeName}."
+        _actionStatus.value = "Deleted ${rake.rakeName}. Coaches detached to Coach Master."
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {

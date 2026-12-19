@@ -109,6 +109,13 @@ class LocalRosterRepository(
   private val _dutyPermissions = MutableStateFlow<List<DutyPermissionRecord>>(emptyList())
   private val _importantContacts = MutableStateFlow<List<ImportantContact>>(IMPORTANT_DEPOT_CONTACTS)
   private val _rakes = MutableStateFlow<List<RakeFormation>>(DefaultRakeFormations.all)
+  private val _coachMaster = MutableStateFlow(
+    com.example.domain.CoachMasterEngine.extractMissingCoachesFromRakes(
+      rakes = DefaultRakeFormations.all,
+      existingCoaches = emptyList(),
+      userId = LOCAL_USER_ID
+    )
+  )
   private val _rakePositions = MutableStateFlow<List<RakePositionRecord>>(emptyList())
   private val _rakeSchedules = MutableStateFlow<List<DailyRakeScheduleRecord>>(emptyList())
   private val _rakeDrafts = MutableStateFlow<List<RakeScheduleApprovalRequest>>(emptyList())
@@ -427,6 +434,9 @@ class LocalRosterRepository(
   }
 
   override fun observeRakes(depotId: String): Flow<List<RakeFormation>> = _rakes.asStateFlow()
+
+  override fun observeCoachMaster(depotId: String): Flow<List<com.example.model.CoachMasterRecord>> =
+    _coachMaster.asStateFlow()
 
   override fun observeRakePositions(depotId: String): Flow<List<RakePositionRecord>> =
     _rakePositions.asStateFlow()
@@ -1022,6 +1032,151 @@ class LocalRosterRepository(
     }
   }
 
+  override suspend fun seedCoachMasterIfNeeded(
+    rakes: List<RakeFormation>,
+    updatedByUid: String,
+    updatedByName: String
+  ): Int = mutex.withLock {
+    val sourceRakes = rakes.ifEmpty { _rakes.value }
+    val missing = com.example.domain.CoachMasterEngine.extractMissingCoachesFromRakes(
+      rakes = sourceRakes,
+      existingCoaches = _coachMaster.value,
+      userId = LOCAL_USER_ID
+    )
+    if (missing.isEmpty()) return@withLock 0
+    val now = Timestamp.now()
+    val actorUid = updatedByUid.trim().take(128).ifBlank { DepotRoleManager.ADMIN_ACCOUNT_ID }
+    val actorName = updatedByName.trim().take(100).ifBlank { "Depot Control" }
+    val stamped = missing.map { c ->
+      c.copy(
+        userId = LOCAL_USER_ID,
+        updatedByUid = actorUid,
+        updatedByName = actorName,
+        createdAt = now,
+        updatedAt = now
+      )
+    }
+    _coachMaster.value = (_coachMaster.value + stamped).sortedWith(
+      compareBy(
+        { it.rakeCategoryEnum.ordinal },
+        { com.example.domain.CoachMasterEngine.naturalSortKey(it.coachNumber) },
+        { it.fullCoachNumber.uppercase() }
+      )
+    )
+    persistToDisk()
+    stamped.size
+  }
+
+  override suspend fun saveCoachMaster(
+    coach: com.example.model.CoachMasterRecord,
+    existingDocPresent: Boolean,
+    updatedByUid: String,
+    updatedByName: String
+  ): String = mutex.withLock {
+    val now = Timestamp.now()
+    val id = coach.id.trim().takeIf { it.isNotBlank() }
+      ?: com.example.domain.CoachMasterEngine.deterministicIdFor(
+        category = coach.rakeCategoryEnum,
+        coachNumber = coach.coachNumber,
+        fullCoachNumber = coach.fullCoachNumber,
+        altNumber = coach.altNumber
+      )
+    val existing = _coachMaster.value.firstOrNull { it.id == id }
+    val saved = coach.copy(
+      id = id,
+      userId = LOCAL_USER_ID,
+      coachNumber = coach.coachNumber.trim().take(24),
+      fullCoachNumber = coach.fullCoachNumber.trim().take(32),
+      coachType = coach.coachRoleEnum.name,
+      rakeCategory = coach.rakeCategoryEnum.name,
+      altNumber = coach.altNumber.trim().take(24),
+      make = coach.make.trim().take(30),
+      endTag = coach.endTag.trim().take(16),
+      lastPohDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(coach.lastPohDate),
+      pohDueDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(coach.pohDueDate),
+      lastIaDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(coach.lastIaDate),
+      lastIcDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(coach.lastIcDate),
+      remarks = coach.remarks.trim().take(300),
+      updatedByUid = updatedByUid.trim().take(128).ifBlank { DepotRoleManager.ADMIN_ACCOUNT_ID },
+      updatedByName = updatedByName.trim().take(100).ifBlank { "Depot Control" },
+      createdAt = existing?.createdAt ?: now,
+      updatedAt = now
+    )
+    _coachMaster.value = (_coachMaster.value.filterNot { it.id == id } + saved).sortedWith(
+      compareBy(
+        { it.rakeCategoryEnum.ordinal },
+        { com.example.domain.CoachMasterEngine.naturalSortKey(it.coachNumber) },
+        { it.fullCoachNumber.uppercase() }
+      )
+    )
+    persistToDisk()
+    id
+  }
+
+  override suspend fun batchSaveCoachMaster(
+    coaches: List<com.example.model.CoachMasterRecord>,
+    existingIds: Set<String>,
+    updatedByUid: String,
+    updatedByName: String
+  ) {
+    if (coaches.isEmpty()) return
+    mutex.withLock {
+      val now = Timestamp.now()
+      val actorUid = updatedByUid.trim().take(128).ifBlank { DepotRoleManager.ADMIN_ACCOUNT_ID }
+      val actorName = updatedByName.trim().take(100).ifBlank { "Depot Control" }
+      val map = _coachMaster.value.associateBy { it.id }.toMutableMap()
+      coaches.forEach { coach ->
+        val id = coach.id.trim().takeIf { it.isNotBlank() }
+          ?: com.example.domain.CoachMasterEngine.deterministicIdFor(
+            category = coach.rakeCategoryEnum,
+            coachNumber = coach.coachNumber,
+            fullCoachNumber = coach.fullCoachNumber,
+            altNumber = coach.altNumber
+          )
+        val existing = map[id]
+        map[id] = coach.copy(
+          id = id,
+          userId = LOCAL_USER_ID,
+          coachNumber = coach.coachNumber.trim().take(24),
+          fullCoachNumber = coach.fullCoachNumber.trim().take(32),
+          coachType = coach.coachRoleEnum.name,
+          rakeCategory = coach.rakeCategoryEnum.name,
+          altNumber = coach.altNumber.trim().take(24),
+          make = coach.make.trim().take(30),
+          endTag = coach.endTag.trim().take(16),
+          lastPohDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(coach.lastPohDate),
+          pohDueDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(coach.pohDueDate),
+          lastIaDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(coach.lastIaDate),
+          lastIcDate = com.example.model.RakeScheduleEngine.normalizeIsoDate(coach.lastIcDate),
+          remarks = coach.remarks.trim().take(300),
+          updatedByUid = actorUid,
+          updatedByName = actorName,
+          createdAt = existing?.createdAt ?: now,
+          updatedAt = now
+        )
+      }
+      _coachMaster.value = map.values.sortedWith(
+        compareBy(
+          { it.rakeCategoryEnum.ordinal },
+          { com.example.domain.CoachMasterEngine.naturalSortKey(it.coachNumber) },
+          { it.fullCoachNumber.uppercase() }
+        )
+      )
+      persistToDisk()
+    }
+  }
+
+  override suspend fun deleteCoachMaster(
+    coachId: String,
+    updatedByUid: String,
+    updatedByName: String
+  ) {
+    mutex.withLock {
+      _coachMaster.value = _coachMaster.value.filterNot { it.id == coachId }
+      persistToDisk()
+    }
+  }
+
   override suspend fun ensureUserProfile(
     uid: String,
     email: String,
@@ -1612,6 +1767,7 @@ class LocalRosterRepository(
     leaveAccounts: List<StaffLeaveAccount>? = null,
     dutyPermissions: List<DutyPermissionRecord>? = null,
     rakes: List<RakeFormation>? = null,
+    coachMaster: List<com.example.model.CoachMasterRecord>? = null,
     rakeSchedules: List<DailyRakeScheduleRecord>? = null,
     rakeDrafts: List<RakeScheduleApprovalRequest>? = null
   ) {
@@ -1661,6 +1817,19 @@ class LocalRosterRepository(
         val sorted = rakes.sortedWith(compareBy<RakeFormation>({ it.sortOrder }, { it.rakeName.uppercase() }))
         if (_rakes.value != sorted) {
           _rakes.value = sorted
+          changed = true
+        }
+      }
+      if (coachMaster != null) {
+        val sorted = coachMaster.sortedWith(
+          compareBy(
+            { it.rakeCategoryEnum.ordinal },
+            { com.example.domain.CoachMasterEngine.naturalSortKey(it.coachNumber) },
+            { it.fullCoachNumber.uppercase() }
+          )
+        )
+        if (_coachMaster.value != sorted) {
+          _coachMaster.value = sorted
           changed = true
         }
       }
@@ -2095,7 +2264,8 @@ class LocalRosterRepository(
                   coachNumber = co.optString("coachNumber", ""),
                   coachType = co.optString("coachType", "TC"),
                   altNumber = co.optString("altNumber", ""),
-                  endTag = co.optString("endTag", "")
+                  endTag = co.optString("endTag", ""),
+                  fullCoachNumber = co.optString("fullCoachNumber", "")
                 )
               }.getOrNull()
             }
@@ -2127,6 +2297,51 @@ class LocalRosterRepository(
         _rakes.value = DefaultRakeFormations.all
       }
     }.onFailure { Log.w(TAG, "Failed loading rakes section", it) }
+
+    runCatching {
+      if (root.has("coachMaster")) {
+        val cmArr = root.optJSONArray("coachMaster") ?: JSONArray()
+        _coachMaster.value = (0 until cmArr.length()).mapNotNull { idx ->
+          runCatching {
+            val o = cmArr.getJSONObject(idx)
+            val id = o.optString("id", "")
+            val num = o.optString("coachNumber", "")
+            if (id.isBlank() || num.isBlank()) return@runCatching null
+            com.example.model.CoachMasterRecord(
+              id = id,
+              userId = LOCAL_USER_ID,
+              coachNumber = num,
+              fullCoachNumber = o.optString("fullCoachNumber", ""),
+              coachType = o.optString("coachType", "TC"),
+              rakeCategory = o.optString("rakeCategory", "EMU_3PHASE_12CAR"),
+              altNumber = o.optString("altNumber", ""),
+              make = o.optString("make", ""),
+              tcasFitted = o.optBoolean("tcasFitted", false),
+              endTag = o.optString("endTag", ""),
+              lastPohDate = o.optString("lastPohDate", ""),
+              pohDueDate = o.optString("pohDueDate", ""),
+              lastIaDate = o.optString("lastIaDate", ""),
+              lastIcDate = o.optString("lastIcDate", ""),
+              remarks = o.optString("remarks", ""),
+              updatedByUid = o.optString("updatedByUid", ""),
+              updatedByName = o.optString("updatedByName", "")
+            )
+          }.getOrNull()
+        }.sortedWith(
+          compareBy(
+            { it.rakeCategoryEnum.ordinal },
+            { com.example.domain.CoachMasterEngine.naturalSortKey(it.coachNumber) },
+            { it.fullCoachNumber.uppercase() }
+          )
+        )
+      } else {
+        _coachMaster.value = com.example.domain.CoachMasterEngine.extractMissingCoachesFromRakes(
+          rakes = _rakes.value,
+          existingCoaches = emptyList(),
+          userId = LOCAL_USER_ID
+        )
+      }
+    }.onFailure { Log.w(TAG, "Failed loading coachMaster section", it) }
 
     runCatching {
       val posArr = root.optJSONArray("rakePositions") ?: JSONArray()
@@ -2814,6 +3029,7 @@ class LocalRosterRepository(
               put("coachType", coach.coachType)
               put("altNumber", coach.altNumber)
               put("endTag", coach.endTag)
+              put("fullCoachNumber", coach.fullCoachNumber)
             }
           )
         }
@@ -2842,6 +3058,31 @@ class LocalRosterRepository(
         )
       }
       root.put("rakes", rakesArr)
+
+      val cmArr = JSONArray()
+      _coachMaster.value.forEach { c ->
+        cmArr.put(
+          JSONObject().apply {
+            put("id", c.id)
+            put("coachNumber", c.coachNumber)
+            put("fullCoachNumber", c.fullCoachNumber)
+            put("coachType", c.coachType)
+            put("rakeCategory", c.rakeCategory)
+            put("altNumber", c.altNumber)
+            put("make", c.make)
+            put("tcasFitted", c.tcasFitted)
+            put("endTag", c.endTag)
+            put("lastPohDate", c.lastPohDate)
+            put("pohDueDate", c.pohDueDate)
+            put("lastIaDate", c.lastIaDate)
+            put("lastIcDate", c.lastIcDate)
+            put("remarks", c.remarks)
+            put("updatedByUid", c.updatedByUid)
+            put("updatedByName", c.updatedByName)
+          }
+        )
+      }
+      root.put("coachMaster", cmArr)
 
       val rakePosArr = JSONArray()
       _rakePositions.value.forEach { rec ->

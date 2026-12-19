@@ -170,18 +170,18 @@ object FeaturePresentationCatalog {
       PresentationSlideSpec(
         number = 4,
         sectionTag = "Fleet & Yard Visibility",
-        title = "Rake Manager & Live Morning/Evening Rake Position",
-        subtitle = "Complete digital twin of EMU, MEMU & Vande Bharat formations paired with daily yard/link positioning",
+        title = "Rake Manager, Coach Master & Live Rake Position",
+        subtitle = "Unique Coach Master registry, digital twin of EMU, MEMU & Vande Bharat formations, and daily yard positioning",
         cards = listOf(
           PresentationSlideCard(
-            title = "Comprehensive Rake Formations Database",
+            title = "Coach Master & Formation Database",
             accentHex = COBALT,
             bullets = listOf(
-              "5 Fleet Categories + Spare Units:" to "3-Ph EMU (12/9), Conv EMU (9/12/6), 3-Ph MEMU (12/8), BHEL MEMU (12/8) & Vande Bharat (16/20).",
-              "Detailed Coach Composition:" to "Ordered coaches with exact numbers, roles (DTC, DMC, MC, TC1–3, NDTC, EC, CC) & end tags.",
-              "Technical Metadata:" to "Tracks rake make, Kavach/TCAS fitment flag, direction ends (KZJ / SC) & remarks.",
-              "Formation Tools:" to "Template builder, coach reordering, Reverse direction flip, Copy rake & full coach search.",
-              "Last Maintenance Tracker:" to "Stores Last IA, IC, IC2, POH, Monthly, Quarterly, 9-Monthly & SS1 — auto-updated on schedule save."
+              "Coach Master Registry:" to "Create, edit & delete unique coaches in Rakes → Coach Master; full fleet pre-loaded with zero duplicates.",
+              "Full-Number Deduplication:" to "Distinguishes matching short numbers (e.g. 26B / 401026B vs 26B / 104626B) by comparing full coach numbers.",
+              "POH & Detached Tracking:" to "Tracks Last POH & POH Due dates (overdue alerts), and displays Last IA & Last IC dates when detached/spare.",
+              "Smart Formation Dropdown:" to "Formation/spare editor lists only unassigned coaches of the matching rake type & auto-fills all coach fields.",
+              "5 Fleet Categories + Spare Units:" to "3-Ph EMU, Conv EMU, 3-Ph MEMU, BHEL MEMU & Vande Bharat with Reverse flip, Copy & full search."
             )
           ),
           PresentationSlideCard(

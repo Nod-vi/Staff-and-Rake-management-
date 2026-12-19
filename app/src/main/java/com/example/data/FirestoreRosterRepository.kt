@@ -1325,6 +1325,212 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     }
   }
 
+  override fun observeCoachMaster(depotId: String): Flow<List<com.example.model.CoachMasterRecord>> = flow {
+    requireAuthUid()
+    val col = db.collection("depots").document(depotId).collection("coachMaster")
+    emitAll(
+      col.snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { doc ->
+            runCatching { doc.toSafeCoachMaster() }
+              .onFailure { android.util.Log.w("FirestoreRosterRepo", "Skipping malformed coachMaster doc ${doc.id}", it) }
+              .getOrNull()
+          }.sortedWith(
+            compareBy(
+              { it.rakeCategoryEnum.ordinal },
+              { com.example.domain.CoachMasterEngine.naturalSortKey(it.coachNumber) },
+              { it.fullCoachNumber.uppercase() }
+            )
+          )
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, col.path)
+          throw error
+        }
+    )
+  }
+
+  override suspend fun seedCoachMasterIfNeeded(
+    rakes: List<RakeFormation>,
+    updatedByUid: String,
+    updatedByName: String
+  ): Int {
+    val authUid = requireAuthUid()
+    val actorUid = updatedByUid.trim().take(128).ifBlank { authUid }
+    val actorName = updatedByName.trim().take(100).ifBlank { "Depot Control" }
+    val col = depotDoc().collection("coachMaster")
+    try {
+      val existingSnap = withTimeoutOrNull(5_000L) {
+        runCatching { col.get(Source.SERVER).await() }.getOrNull()
+      } ?: return 0
+      val existingRecords = existingSnap.documents.mapNotNull { doc ->
+        runCatching { doc.toSafeCoachMaster() }.getOrNull()
+      }
+      val sourceRakes = if (rakes.isNotEmpty()) rakes else DefaultRakeFormations.all
+      val missing = com.example.domain.CoachMasterEngine.extractMissingCoachesFromRakes(
+        rakes = sourceRakes,
+        existingCoaches = existingRecords,
+        userId = depotId
+      )
+      if (missing.isEmpty()) return 0
+
+      missing.chunked(400).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { coach ->
+          val docRef = col.document(coach.id)
+          batch.set(docRef, coach.toFirestoreCreateMap(depotId, actorUid, actorName))
+        }
+        batch.commit().awaitLocalOrServer(OperationType.WRITE, col.path)
+      }
+      return missing.size
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      logStreamError(e, OperationType.WRITE, col.path)
+      throw e
+    }
+  }
+
+  override suspend fun saveCoachMaster(
+    coach: com.example.model.CoachMasterRecord,
+    existingDocPresent: Boolean,
+    updatedByUid: String,
+    updatedByName: String
+  ): String {
+    val authUid = requireAuthUid()
+    val actorUid = updatedByUid.trim().take(128).ifBlank { authUid }
+    val actorName = updatedByName.trim().take(100).ifBlank { "Depot Control" }
+    val id = coach.id.trim().takeIf { it.isNotBlank() }
+      ?: com.example.domain.CoachMasterEngine.deterministicIdFor(
+        category = coach.rakeCategoryEnum,
+        coachNumber = coach.coachNumber,
+        fullCoachNumber = coach.fullCoachNumber,
+        altNumber = coach.altNumber
+      )
+    val docRef = depotDoc().collection("coachMaster").document(id)
+    try {
+      val exists = existingDocPresent || docRef.existsOfflineAware()
+      if (exists) {
+        docRef.update(coach.toFirestoreUpdateMap(actorUid, actorName))
+          .awaitLocalOrServer(OperationType.UPDATE, docRef.path)
+      } else {
+        docRef.set(coach.toFirestoreCreateMap(depotId, actorUid, actorName))
+          .awaitLocalOrServer(OperationType.CREATE, docRef.path)
+      }
+      return id
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, docRef.path)
+      throw e
+    }
+  }
+
+  override suspend fun batchSaveCoachMaster(
+    coaches: List<com.example.model.CoachMasterRecord>,
+    existingIds: Set<String>,
+    updatedByUid: String,
+    updatedByName: String
+  ) {
+    if (coaches.isEmpty()) return
+    val authUid = requireAuthUid()
+    val actorUid = updatedByUid.trim().take(128).ifBlank { authUid }
+    val actorName = updatedByName.trim().take(100).ifBlank { "Depot Control" }
+    val col = depotDoc().collection("coachMaster")
+    try {
+      coaches.chunked(400).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { coach ->
+          val id = coach.id.trim().takeIf { it.isNotBlank() }
+            ?: com.example.domain.CoachMasterEngine.deterministicIdFor(
+              category = coach.rakeCategoryEnum,
+              coachNumber = coach.coachNumber,
+              fullCoachNumber = coach.fullCoachNumber,
+              altNumber = coach.altNumber
+            )
+          val docRef = col.document(id)
+          if (id in existingIds) {
+            batch.update(docRef, coach.toFirestoreUpdateMap(actorUid, actorName))
+          } else {
+            batch.set(docRef, coach.toFirestoreCreateMap(depotId, actorUid, actorName))
+          }
+        }
+        batch.commit().awaitLocalOrServer(OperationType.WRITE, col.path)
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, col.path)
+      throw e
+    }
+  }
+
+  override suspend fun deleteCoachMaster(
+    coachId: String,
+    updatedByUid: String,
+    updatedByName: String
+  ) {
+    requireAuthUid()
+    val cleanId = coachId.trim()
+    if (cleanId.isBlank()) return
+    val docRef = depotDoc().collection("coachMaster").document(cleanId)
+    try {
+      docRef.delete().awaitLocalOrServer(OperationType.DELETE, docRef.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docRef.path)
+      throw e
+    }
+  }
+
+  private fun com.example.model.CoachMasterRecord.toFirestoreCreateMap(
+    depotIdValue: String,
+    actorUid: String,
+    actorName: String
+  ): Map<String, Any> = mapOf(
+    "userId" to depotIdValue,
+    "coachNumber" to coachNumber.trim().take(24),
+    "fullCoachNumber" to fullCoachNumber.trim().take(32),
+    "coachType" to coachRoleEnum.name,
+    "rakeCategory" to rakeCategoryEnum.name,
+    "altNumber" to altNumber.trim().take(24),
+    "make" to make.trim().take(30),
+    "tcasFitted" to tcasFitted,
+    "endTag" to endTag.trim().take(16),
+    "lastPohDate" to com.example.model.RakeScheduleEngine.normalizeIsoDate(lastPohDate),
+    "pohDueDate" to com.example.model.RakeScheduleEngine.normalizeIsoDate(pohDueDate),
+    "lastIaDate" to com.example.model.RakeScheduleEngine.normalizeIsoDate(lastIaDate),
+    "lastIcDate" to com.example.model.RakeScheduleEngine.normalizeIsoDate(lastIcDate),
+    "remarks" to remarks.trim().take(300),
+    "updatedByUid" to actorUid,
+    "updatedByName" to actorName,
+    "createdAt" to FieldValue.serverTimestamp(),
+    "updatedAt" to FieldValue.serverTimestamp()
+  )
+
+  private fun com.example.model.CoachMasterRecord.toFirestoreUpdateMap(
+    actorUid: String,
+    actorName: String
+  ): Map<String, Any> = mapOf(
+    "coachNumber" to coachNumber.trim().take(24),
+    "fullCoachNumber" to fullCoachNumber.trim().take(32),
+    "coachType" to coachRoleEnum.name,
+    "rakeCategory" to rakeCategoryEnum.name,
+    "altNumber" to altNumber.trim().take(24),
+    "make" to make.trim().take(30),
+    "tcasFitted" to tcasFitted,
+    "endTag" to endTag.trim().take(16),
+    "lastPohDate" to com.example.model.RakeScheduleEngine.normalizeIsoDate(lastPohDate),
+    "pohDueDate" to com.example.model.RakeScheduleEngine.normalizeIsoDate(pohDueDate),
+    "lastIaDate" to com.example.model.RakeScheduleEngine.normalizeIsoDate(lastIaDate),
+    "lastIcDate" to com.example.model.RakeScheduleEngine.normalizeIsoDate(lastIcDate),
+    "remarks" to remarks.trim().take(300),
+    "updatedByUid" to actorUid,
+    "updatedByName" to actorName,
+    "updatedAt" to FieldValue.serverTimestamp()
+  )
+
   override fun observeRakePositions(depotId: String): Flow<List<RakePositionRecord>> = flow {
     requireAuthUid()
     val col = db.collection("depots").document(depotId).collection("rakePositions")
@@ -3583,7 +3789,8 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
         coachNumber = map["coachNumber"].asSafeString(),
         coachType = map["coachType"].asSafeString(CoachRole.TC.name),
         altNumber = map["altNumber"].asSafeString(),
-        endTag = map["endTag"].asSafeString()
+        endTag = map["endTag"].asSafeString(),
+        fullCoachNumber = map["fullCoachNumber"].asSafeString()
       )
     }
     return RakeFormation(
@@ -3605,6 +3812,31 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       lastQuarterlyDate = data["lastQuarterlyDate"].asSafeString(),
       lastNinthMonthlyDate = data["lastNinthMonthlyDate"].asSafeString(),
       lastSs1Date = data["lastSs1Date"].asSafeString(),
+      updatedByUid = data["updatedByUid"].asSafeString(),
+      updatedByName = data["updatedByName"].asSafeString(),
+      createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
+      updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
+    )
+  }
+
+  private fun DocumentSnapshot.toSafeCoachMaster(): com.example.model.CoachMasterRecord {
+    val data = getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+    return com.example.model.CoachMasterRecord(
+      id = id,
+      userId = data["userId"].asSafeString(),
+      coachNumber = data["coachNumber"].asSafeString(),
+      fullCoachNumber = data["fullCoachNumber"].asSafeString(),
+      coachType = data["coachType"].asSafeString(CoachRole.TC.name),
+      rakeCategory = data["rakeCategory"].asSafeString(RakeCategory.EMU_3PHASE_12CAR.name),
+      altNumber = data["altNumber"].asSafeString(),
+      make = data["make"].asSafeString(),
+      tcasFitted = data["tcasFitted"].asSafeBoolean(false),
+      endTag = data["endTag"].asSafeString(),
+      lastPohDate = data["lastPohDate"].asSafeString(),
+      pohDueDate = data["pohDueDate"].asSafeString(),
+      lastIaDate = data["lastIaDate"].asSafeString(),
+      lastIcDate = data["lastIcDate"].asSafeString(),
+      remarks = data["remarks"].asSafeString(),
       updatedByUid = data["updatedByUid"].asSafeString(),
       updatedByName = data["updatedByName"].asSafeString(),
       createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),

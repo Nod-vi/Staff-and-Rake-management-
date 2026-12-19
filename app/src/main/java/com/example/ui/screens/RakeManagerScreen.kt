@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DirectionsRailway
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -59,9 +60,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.RakeFormationEngine
+import com.example.model.CoachAttachmentInfo
+import com.example.model.CoachMasterRecord
 import com.example.model.CoachRole
 import com.example.model.DailyRakeScheduleRecord
 import com.example.model.MaintenanceRoad
@@ -98,6 +102,7 @@ import com.example.ui.theme.SignalEmeraldOnContainer
 
 private enum class RakeManagerSubTab {
   FORMATIONS,
+  COACH_MASTER,
   SCHEDULE
 }
 
@@ -105,6 +110,8 @@ private enum class RakeManagerSubTab {
 @Composable
 fun RakeManagerScreen(
   rakes: List<RakeFormation>,
+  coachMaster: List<CoachMasterRecord> = emptyList(),
+  coachAttachments: Map<String, CoachAttachmentInfo> = emptyMap(),
   rakeSchedules: List<DailyRakeScheduleRecord> = emptyList(),
   rakeDrafts: List<com.example.model.RakeScheduleApprovalRequest> = emptyList(),
   stagedRakeSchedulesByDate: Map<String, com.example.data.StagedRakeScheduleDraft> = emptyMap(),
@@ -116,6 +123,9 @@ fun RakeManagerScreen(
   onSaveRake: (RakeFormation, Boolean) -> Unit,
   onReverseRake: (RakeFormation) -> Unit,
   onDeleteRake: (RakeFormation) -> Unit,
+  onSaveCoachMaster: (CoachMasterRecord, Boolean) -> Unit = { _, _ -> },
+  onDeleteCoachMaster: (CoachMasterRecord) -> Unit = {},
+  onSyncCoachesFromRakes: () -> Unit = {},
   onStageRakeSchedule: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit = { _, _, _ -> },
   onDiscardStagedRakeSchedule: (LocalDate) -> Unit = {},
   onSaveRakeSchedule: (LocalDate, Map<MaintenanceRoad, RoadScheduleEntry>, String) -> Unit = { _, _, _ -> },
@@ -190,7 +200,7 @@ fun RakeManagerScreen(
     modifier = Modifier.fillMaxSize(),
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
-    // Sub-tab switcher: Formations | Today's Schedule
+    // Sub-tab switcher: Formations | Coach Master | Today's Schedule
     GlassTile(
       shape = RoundedCornerShape(18.dp),
       topColor = GlassSurfaceBright,
@@ -205,7 +215,7 @@ fun RakeManagerScreen(
         modifier = Modifier
           .fillMaxWidth()
           .padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
       ) {
         val formationsSelected = activeSubTab == RakeManagerSubTab.FORMATIONS
         Surface(
@@ -220,7 +230,7 @@ fun RakeManagerScreen(
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 10.dp, vertical = 10.dp),
+              .padding(horizontal = 6.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
           ) {
@@ -228,15 +238,51 @@ fun RakeManagerScreen(
               imageVector = Icons.Default.Train,
               contentDescription = null,
               tint = if (formationsSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp)
+              modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
               text = stringResource(R.string.rake_subtab_formations),
-              style = MaterialTheme.typography.labelLarge,
+              style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.Bold,
               color = if (formationsSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+
+        val coachMasterSelected = activeSubTab == RakeManagerSubTab.COACH_MASTER
+        Surface(
+          onClick = { activeSubTabName = RakeManagerSubTab.COACH_MASTER.name },
+          shape = RoundedCornerShape(14.dp),
+          color = if (coachMasterSelected) SafetyAmber else Color.Transparent,
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .testTag("rake_subtab_coach_master")
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 6.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+          ) {
+            Icon(
+              imageVector = Icons.Default.DirectionsRailway,
+              contentDescription = null,
+              tint = if (coachMasterSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+              text = stringResource(R.string.rake_subtab_coach_master),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              color = if (coachMasterSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
         }
@@ -254,7 +300,7 @@ fun RakeManagerScreen(
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 10.dp, vertical = 10.dp),
+              .padding(horizontal = 6.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
           ) {
@@ -262,13 +308,13 @@ fun RakeManagerScreen(
               imageVector = Icons.AutoMirrored.Filled.EventNote,
               contentDescription = null,
               tint = if (scheduleSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp)
+              modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             val baseScheduleLabel = if (todayScheduleRoadsCount > 0) {
-              "${stringResource(R.string.rake_subtab_schedule)} ($todayScheduleRoadsCount/3)"
+              "Schedule ($todayScheduleRoadsCount/3)"
             } else {
-              stringResource(R.string.rake_subtab_schedule)
+              "Schedule"
             }
             val scheduleTabLabel = if (roleAccess.canApproveRakeDrafts && pendingRakeDraftsCount > 0) {
               "$baseScheduleLabel · $pendingRakeDraftsCount"
@@ -277,17 +323,32 @@ fun RakeManagerScreen(
             }
             Text(
               text = scheduleTabLabel,
-              style = MaterialTheme.typography.labelLarge,
+              style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.Bold,
               color = if (scheduleSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
         }
       }
     }
 
-    if (activeSubTab == RakeManagerSubTab.SCHEDULE) {
+    if (activeSubTab == RakeManagerSubTab.COACH_MASTER) {
+      CoachMasterTabContent(
+        coachMaster = coachMaster,
+        coachAttachments = coachAttachments,
+        rakes = rakes,
+        maintenanceDatesByRakeKey = maintenanceDatesByRakeKey,
+        canEdit = canEdit,
+        canDelete = canDelete,
+        isBusy = isBusy,
+        onSaveCoach = onSaveCoachMaster,
+        onDeleteCoach = onDeleteCoachMaster,
+        onSyncFromRakes = onSyncCoachesFromRakes,
+        modifier = Modifier.weight(1f)
+      )
+    } else if (activeSubTab == RakeManagerSubTab.SCHEDULE) {
       RakeScheduleTabContent(
         rakes = rakes,
         rakeSchedules = rakeSchedules,
@@ -601,6 +662,9 @@ fun RakeManagerScreen(
     RakeEditorDialog(
       initialRake = null,
       initialMaintenanceDates = null,
+      coachMaster = coachMaster,
+      allRakes = rakes,
+      maintenanceDatesByRakeKey = maintenanceDatesByRakeKey,
       isBusy = isBusy,
       onSave = { created, isEdit ->
         onSaveRake(created, isEdit)
@@ -615,6 +679,9 @@ fun RakeManagerScreen(
     RakeEditorDialog(
       initialRake = target,
       initialMaintenanceDates = maintenanceDatesByRakeKey[targetKey],
+      coachMaster = coachMaster,
+      allRakes = rakes,
+      maintenanceDatesByRakeKey = maintenanceDatesByRakeKey,
       isBusy = isBusy,
       onSave = { updated, isEdit ->
         onSaveRake(updated, isEdit)

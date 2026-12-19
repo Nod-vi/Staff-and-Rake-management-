@@ -4965,3 +4965,72 @@ test("Storemate defaults to EDIT_WITH_APPROVAL for RAKES: cannot directly edit r
   await assertSucceeds(adminDepot.collection("rakeSchedules").doc(targetDate).delete());
 });
 
+test("Coach Master collection enforces depot read, RAKES edit/full control write, and valid POH/IA/IC schema", async () => {
+  await seedSharedDepotBase();
+  const unauthDepot = testEnv.unauthenticatedContext().firestore().collection("depots").doc(DEPOT_ID);
+  const techDepot = techContext().firestore().collection("depots").doc(DEPOT_ID);
+  const supDepot = supervisorContext().firestore().collection("depots").doc(DEPOT_ID);
+  const adminDepot = adminContext().firestore().collection("depots").doc(DEPOT_ID);
+
+  const validCoach = {
+    userId: DEPOT_ID,
+    coachNumber: "26B",
+    fullCoachNumber: "401026B",
+    coachType: "TC",
+    rakeCategory: "EMU_CONV_9CAR",
+    altNumber: "13B",
+    make: "ICF",
+    tcasFitted: false,
+    endTag: "KZJ",
+    lastPohDate: "2026-01-15",
+    pohDueDate: "2027-07-15",
+    lastIaDate: "2026-10-10",
+    lastIcDate: "2026-09-01",
+    remarks: "Duplicate short no test",
+    updatedByUid: ADMIN_UID,
+    updatedByName: "Vinod Chinthawar",
+    createdAt: serverTs(),
+    updatedAt: serverTs(),
+  };
+
+  // Unauthenticated cannot read or write
+  await assertFails(unauthDepot.collection("coachMaster").get());
+  await assertFails(unauthDepot.collection("coachMaster").doc("cm_26b_401026b").set(validCoach));
+
+  // Admin can create and read
+  await assertSucceeds(adminDepot.collection("coachMaster").doc("cm_26b_401026b").set(validCoach));
+  await assertSucceeds(techDepot.collection("coachMaster").get());
+  await assertSucceeds(supDepot.collection("coachMaster").doc("cm_26b_401026b").get());
+
+  // Technician cannot create, update, or delete
+  await assertFails(techDepot.collection("coachMaster").doc("cm_26b_104626b").set({
+    ...validCoach,
+    fullCoachNumber: "104626B",
+    updatedByUid: TECH_UID,
+    updatedByName: "P. RAM KUMAR",
+  }));
+  await assertFails(techDepot.collection("coachMaster").doc("cm_26b_401026b").update({
+    remarks: "Unauthorized edit",
+    updatedByUid: TECH_UID,
+    updatedByName: "P. RAM KUMAR",
+    updatedAt: serverTs(),
+  }));
+  await assertFails(techDepot.collection("coachMaster").doc("cm_26b_401026b").delete());
+
+  // Invalid date format rejected even for Admin
+  await assertFails(adminDepot.collection("coachMaster").doc("cm_bad_date").set({
+    ...validCoach,
+    pohDueDate: "15-07-2027",
+  }));
+
+  // Supervisor (full control on RAKES) can update and delete
+  await assertSucceeds(supDepot.collection("coachMaster").doc("cm_26b_401026b").update({
+    pohDueDate: "2027-08-01",
+    updatedByUid: SUP_UID,
+    updatedByName: "VENKATA KRISHNA",
+    updatedAt: serverTs(),
+  }));
+  await assertSucceeds(supDepot.collection("coachMaster").doc("cm_26b_401026b").delete());
+});
+
+

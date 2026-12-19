@@ -22,16 +22,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -65,11 +70,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.domain.CoachMasterEngine
 import com.example.domain.RakeFormationEngine
+import com.example.model.CoachMasterRecord
 import com.example.model.CoachRole
 import com.example.model.RakeCategory
 import com.example.model.RakeCoach
@@ -77,12 +85,23 @@ import com.example.model.RakeFormation
 import com.example.model.RakeLastMaintenanceDates
 import com.example.model.RakeScheduleEngine
 import com.example.ui.theme.DepotTeal
+import com.example.ui.theme.DepotTealContainer
+import com.example.ui.theme.DepotTealOnContainer
+import com.example.ui.theme.GlassPillBadge
 import com.example.ui.theme.GlassPopupSurface
 import com.example.ui.theme.GlassSurfaceSoft
 import com.example.ui.theme.RailwayCobalt
+import com.example.ui.theme.RailwayCobaltContainer
+import com.example.ui.theme.RailwayCobaltOnContainer
 import com.example.ui.theme.SafetyAmber
+import com.example.ui.theme.SafetyAmberContainer
+import com.example.ui.theme.SafetyAmberOnContainer
 import com.example.ui.theme.SignalCrimson
+import com.example.ui.theme.SignalCrimsonContainer
+import com.example.ui.theme.SignalCrimsonOnContainer
 import com.example.ui.theme.SignalEmerald
+import com.example.ui.theme.SignalEmeraldContainer
+import com.example.ui.theme.SignalEmeraldOnContainer
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -104,6 +123,9 @@ private enum class MaintenanceDateField(val label: String) {
 fun RakeEditorDialog(
   initialRake: RakeFormation?,
   initialMaintenanceDates: RakeLastMaintenanceDates? = null,
+  coachMaster: List<CoachMasterRecord> = emptyList(),
+  allRakes: List<RakeFormation> = emptyList(),
+  maintenanceDatesByRakeKey: Map<String, RakeLastMaintenanceDates> = emptyMap(),
   isBusy: Boolean,
   onSave: (RakeFormation, Boolean) -> Unit,
   onDismiss: () -> Unit
@@ -205,6 +227,7 @@ fun RakeEditorDialog(
     )
   }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+  var pickingCoachSlotIndex by remember { mutableStateOf<Int?>(null) }
 
   fun updateCoachesAndSyncName(nextCoaches: List<RakeCoach>, category: RakeCategory = selectedCategory) {
     coaches = nextCoaches
@@ -213,9 +236,10 @@ fun RakeEditorDialog(
     }
   }
 
-  fun applyTemplate(category: RakeCategory, carCount: Int) {
+  fun applyTemplate(category: RakeCategory, carCount: Int, preserveMatchingCoaches: Boolean = false) {
     val template = RakeFormationEngine.buildTemplateCoaches(category, carCount)
-    val expandingFromTwoCabs = coaches.size == 2 &&
+    val expandingFromTwoCabs = preserveMatchingCoaches &&
+      coaches.size == 2 &&
       coaches.all { it.coachRoleEnum.isDrivingCab } &&
       template.size > 2
     val next = if (expandingFromTwoCabs) {
@@ -225,23 +249,26 @@ fun RakeEditorDialog(
         when (idx) {
           0 -> slot.copy(
             coachNumber = leadCab.coachNumber,
+            fullCoachNumber = leadCab.fullCoachNumber,
             altNumber = leadCab.altNumber,
             endTag = leadCab.endTag
           )
           template.lastIndex -> slot.copy(
             coachNumber = tailCab.coachNumber,
+            fullCoachNumber = tailCab.fullCoachNumber,
             altNumber = tailCab.altNumber,
             endTag = tailCab.endTag
           )
           else -> slot
         }
       }
-    } else {
+    } else if (preserveMatchingCoaches) {
       template.mapIndexed { idx, slot ->
         val prev = coaches.getOrNull(idx)
         if (prev != null) {
           slot.copy(
             coachNumber = prev.coachNumber,
+            fullCoachNumber = prev.fullCoachNumber,
             altNumber = prev.altNumber,
             endTag = prev.endTag
           )
@@ -249,6 +276,8 @@ fun RakeEditorDialog(
           slot
         }
       }
+    } else {
+      template
     }
     updateCoachesAndSyncName(next, category)
   }
@@ -342,10 +371,11 @@ fun RakeEditorDialog(
               FilterChip(
                 selected = selectedCategory == cat,
                 onClick = {
+                  val categoryChanged = selectedCategory != cat
                   selectedCategory = cat
                   selectedPresetCars = cat.defaultCarCount
                   if (!isEdit) {
-                    applyTemplate(cat, cat.defaultCarCount)
+                    applyTemplate(cat, cat.defaultCarCount, preserveMatchingCoaches = !categoryChanged)
                   } else if (autoTrackName) {
                     rakeName = RakeFormationEngine.deriveRakeName(cat, coaches)
                   }
@@ -372,7 +402,7 @@ fun RakeEditorDialog(
             )
             TextButton(
               onClick = {
-                applyTemplate(selectedCategory, selectedPresetCars)
+                applyTemplate(selectedCategory, selectedPresetCars, preserveMatchingCoaches = true)
                 errorMessage = null
               },
               modifier = Modifier
@@ -391,7 +421,7 @@ fun RakeEditorDialog(
                 selected = selectedPresetCars == presetCount,
                 onClick = {
                   selectedPresetCars = presetCount
-                  applyTemplate(selectedCategory, presetCount)
+                  applyTemplate(selectedCategory, presetCount, preserveMatchingCoaches = true)
                   errorMessage = null
                 },
                 label = {
@@ -659,7 +689,7 @@ fun RakeEditorDialog(
                 fontWeight = FontWeight.Bold
               )
               Text(
-                text = "Enter coach numbers in order; use arrows to swap positions",
+                text = "Select available ${selectedCategory.shortLabel} coaches from Coach Master; fields auto-fill",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
               )
@@ -723,10 +753,28 @@ fun RakeEditorDialog(
 
           // Coach Rows
           coaches.forEachIndexed { index, coach ->
+            val matchedMaster = remember(coach, coachMaster) {
+              if (coach.coachNumber.isBlank() && coach.fullCoachNumber.isBlank()) null
+              else coachMaster.firstOrNull { CoachMasterEngine.matchesRakeCoach(it, coach) }
+            }
             CoachEditorRow(
               index = index,
               totalCount = coaches.size,
               coach = coach,
+              matchedMaster = matchedMaster,
+              onOpenCoachPicker = { pickingCoachSlotIndex = index },
+              onClearCoach = {
+                updateCoachesAndSyncName(
+                  coaches.toMutableList().also { list ->
+                    list[index] = coach.copy(
+                      coachNumber = "",
+                      fullCoachNumber = "",
+                      altNumber = ""
+                    )
+                  }
+                )
+                errorMessage = null
+              },
               onCoachChange = { updated ->
                 updateCoachesAndSyncName(
                   coaches.toMutableList().also { list -> list[index] = updated }
@@ -880,6 +928,67 @@ fun RakeEditorDialog(
       DatePicker(state = datePickerState)
     }
   }
+
+  pickingCoachSlotIndex?.let { slotIndex ->
+    val currentSlot = coaches.getOrNull(slotIndex)
+    if (currentSlot != null) {
+      val otherSlots = remember(coaches, slotIndex) {
+        coaches.filterIndexed { idx, _ -> idx != slotIndex }
+      }
+      val availableCoaches = remember(
+        coachMaster,
+        allRakes,
+        selectedCategory,
+        currentSlot,
+        otherSlots,
+        initialRake,
+        maintenanceDatesByRakeKey
+      ) {
+        CoachMasterEngine.availableCoachesForSlot(
+          coachMaster = coachMaster,
+          allRakes = allRakes,
+          category = selectedCategory,
+          slotRole = currentSlot.coachRoleEnum,
+          editingRakeId = initialRake?.id.orEmpty(),
+          currentSlotCoach = currentSlot,
+          otherSlotsInDialog = otherSlots,
+          maintenanceByRakeKey = maintenanceDatesByRakeKey
+        )
+      }
+      CoachMasterPickerDialog(
+        category = selectedCategory,
+        availableCoaches = availableCoaches,
+        selectedCoach = currentSlot,
+        onSelect = { master ->
+          val filledCoach = master.toRakeCoach(
+            position = (slotIndex + 1).toLong(),
+            fallbackEndTag = currentSlot.endTag
+          )
+          updateCoachesAndSyncName(
+            coaches.toMutableList().also { list -> list[slotIndex] = filledCoach }
+          )
+          if (make.isBlank() && master.make.isNotBlank()) {
+            make = master.make
+          }
+          if (master.tcasFitted) {
+            tcasFitted = true
+          }
+          if (lastPohDate.isBlank() && master.lastPohDate.isNotBlank()) {
+            lastPohDate = master.lastPohDate
+          }
+          if (lastIaDate.isBlank() && master.lastIaDate.isNotBlank()) {
+            lastIaDate = master.lastIaDate
+          }
+          if (lastIcDate.isBlank() && master.lastIcDate.isNotBlank()) {
+            lastIcDate = master.lastIcDate
+          }
+          errorMessage = null
+          pickingCoachSlotIndex = null
+        },
+        onDismiss = { pickingCoachSlotIndex = null }
+      )
+    }
+  }
 }
 
 @Composable
@@ -950,11 +1059,15 @@ private fun MaintenanceDatePickerField(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CoachEditorRow(
   index: Int,
   totalCount: Int,
   coach: RakeCoach,
+  matchedMaster: CoachMasterRecord?,
+  onOpenCoachPicker: () -> Unit,
+  onClearCoach: () -> Unit,
   onCoachChange: (RakeCoach) -> Unit,
   onMoveUp: () -> Unit,
   onMoveDown: () -> Unit,
@@ -968,6 +1081,7 @@ private fun CoachEditorRow(
     role == CoachRole.EC || role == CoachRole.CC -> DepotTeal
     else -> MaterialTheme.colorScheme.outline
   }
+  val hasCoach = coach.coachNumber.isNotBlank()
 
   Surface(
     shape = RoundedCornerShape(14.dp),
@@ -1010,7 +1124,7 @@ private fun CoachEditorRow(
               color = MaterialTheme.colorScheme.surface,
               border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
               modifier = Modifier
-                .heightIn(min = 40.dp)
+                .heightIn(min = 48.dp)
                 .clickable { showRoleMenu = true }
                 .testTag("rake_editor_coach_role_$index")
             ) {
@@ -1055,7 +1169,7 @@ private fun CoachEditorRow(
           IconButton(
             onClick = onMoveUp,
             enabled = index > 0,
-            modifier = Modifier.size(44.dp)
+            modifier = Modifier.size(48.dp)
           ) {
             Icon(
               imageVector = Icons.Default.KeyboardArrowUp,
@@ -1066,7 +1180,7 @@ private fun CoachEditorRow(
           IconButton(
             onClick = onMoveDown,
             enabled = index < totalCount - 1,
-            modifier = Modifier.size(44.dp)
+            modifier = Modifier.size(48.dp)
           ) {
             Icon(
               imageVector = Icons.Default.KeyboardArrowDown,
@@ -1077,7 +1191,7 @@ private fun CoachEditorRow(
           IconButton(
             onClick = onRemove,
             enabled = totalCount > 1,
-            modifier = Modifier.size(44.dp)
+            modifier = Modifier.size(48.dp)
           ) {
             Icon(
               imageVector = Icons.Default.Delete,
@@ -1091,37 +1205,378 @@ private fun CoachEditorRow(
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        OutlinedTextField(
-          value = coach.coachNumber,
-          onValueChange = { onCoachChange(coach.copy(coachNumber = it.take(24))) },
-          label = { Text("Coach No.*", maxLines = 1) },
-          singleLine = true,
+        // Coach Master Dropdown Picker (replaces plain Coach No.* text box)
+        Surface(
           shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surface,
+          border = BorderStroke(
+            width = if (hasCoach) 1.5.dp else 1.dp,
+            color = if (hasCoach) accentColor.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline
+          ),
           modifier = Modifier
-            .weight(1.15f)
-            .testTag("rake_editor_coach_num_$index")
-        )
+            .weight(1.25f)
+            .heightIn(min = 56.dp)
+            .clickable(onClick = onOpenCoachPicker)
+            .testTag("rake_editor_coach_picker_$index")
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Coach No.* (Master)",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (hasCoach) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+              )
+              Text(
+                text = if (hasCoach) coach.coachNumber else stringResource(R.string.coach_master_picker_placeholder),
+                style = if (hasCoach) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall,
+                fontWeight = if (hasCoach) FontWeight.Bold else FontWeight.Normal,
+                color = if (hasCoach) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
+            if (hasCoach) {
+              IconButton(
+                onClick = onClearCoach,
+                modifier = Modifier.size(48.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Clear,
+                  contentDescription = stringResource(R.string.coach_master_picker_clear_cd, index + 1),
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(18.dp)
+                )
+              }
+            } else {
+              Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 8.dp)
+              )
+            }
+          }
+        }
+
         DirectionDropdownField(
           value = coach.endTag,
           label = "Direction",
           onSelect = { onCoachChange(coach.copy(endTag = it)) },
           testTag = "rake_editor_coach_end_$index",
           cornerRadius = 12,
-          modifier = Modifier.weight(1f)
+          modifier = Modifier.weight(0.9f)
         )
       }
-      OutlinedTextField(
-        value = coach.altNumber,
-        onValueChange = { onCoachChange(coach.copy(altNumber = it.take(24))) },
-        label = { Text("Alt / Old No. (Optional)", maxLines = 1) },
-        singleLine = true,
-        shape = RoundedCornerShape(12.dp),
+
+      // Auto-filled read-only summary pills from Coach Master
+      if (hasCoach) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          val fullNo = coach.fullCoachNumber.ifBlank { matchedMaster?.fullCoachNumber.orEmpty() }
+          if (fullNo.isNotBlank() && !fullNo.equals(coach.coachNumber, ignoreCase = true)) {
+            GlassPillBadge(
+              text = "FULL: $fullNo",
+              tintColor = RailwayCobaltContainer.copy(alpha = 0.65f),
+              textColor = RailwayCobaltOnContainer,
+              borderColor = RailwayCobalt
+            )
+          }
+          if (coach.altNumber.isNotBlank()) {
+            GlassPillBadge(
+              text = "ALT: ${coach.altNumber}",
+              tintColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+              textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              borderColor = MaterialTheme.colorScheme.outlineVariant
+            )
+          }
+          matchedMaster?.let { master ->
+            if (master.make.isNotBlank()) {
+              GlassPillBadge(
+                text = master.make.uppercase(),
+                tintColor = DepotTealContainer.copy(alpha = 0.65f),
+                textColor = DepotTealOnContainer,
+                borderColor = DepotTeal
+              )
+            }
+            if (master.tcasFitted) {
+              GlassPillBadge(
+                text = "TCAS ✓",
+                tintColor = SignalEmeraldContainer.copy(alpha = 0.80f),
+                textColor = SignalEmeraldOnContainer,
+                borderColor = SignalEmerald
+              )
+            }
+            val ia = RakeScheduleEngine.formatMaintenanceDate(master.lastIaDate)
+            val ic = RakeScheduleEngine.formatMaintenanceDate(master.lastIcDate)
+            val pohDue = RakeScheduleEngine.formatMaintenanceDate(master.pohDueDate)
+            if (ia.isNotBlank()) {
+              GlassPillBadge(
+                text = "IA: $ia",
+                tintColor = RailwayCobaltContainer.copy(alpha = 0.50f),
+                textColor = RailwayCobaltOnContainer,
+                borderColor = RailwayCobalt.copy(alpha = 0.6f)
+              )
+            }
+            if (ic.isNotBlank()) {
+              GlassPillBadge(
+                text = "IC: $ic",
+                tintColor = SignalEmeraldContainer.copy(alpha = 0.50f),
+                textColor = SignalEmeraldOnContainer,
+                borderColor = SignalEmerald.copy(alpha = 0.6f)
+              )
+            }
+            if (pohDue.isNotBlank()) {
+              val status = CoachMasterEngine.pohDueStatus(master.pohDueDate)
+              GlassPillBadge(
+                text = "POH DUE: $pohDue",
+                tintColor = if (status == CoachMasterEngine.PohDueStatus.OVERDUE) {
+                  SignalCrimsonContainer.copy(alpha = 0.78f)
+                } else {
+                  SafetyAmberContainer.copy(alpha = 0.72f)
+                },
+                textColor = if (status == CoachMasterEngine.PohDueStatus.OVERDUE) {
+                  SignalCrimsonOnContainer
+                } else {
+                  SafetyAmberOnContainer
+                },
+                borderColor = if (status == CoachMasterEngine.PohDueStatus.OVERDUE) SignalCrimson else SafetyAmber
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CoachMasterPickerDialog(
+  category: RakeCategory,
+  availableCoaches: List<CoachMasterRecord>,
+  selectedCoach: RakeCoach,
+  onSelect: (CoachMasterRecord) -> Unit,
+  onDismiss: () -> Unit
+) {
+  var query by remember { mutableStateOf("") }
+  val filtered = remember(availableCoaches, query) {
+    availableCoaches.filter { CoachMasterEngine.matchesQuery(it, null, query) }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(
+      usePlatformDefaultWidth = false,
+      decorFitsSystemWindows = true
+    )
+  ) {
+    BoxWithConstraints(
+      modifier = Modifier
+        .fillMaxSize()
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+        .padding(horizontal = 16.dp, vertical = 24.dp),
+      contentAlignment = Alignment.Center
+    ) {
+      val maxDialogHeight = (maxHeight * 0.80f).coerceAtLeast(300.dp)
+      Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = GlassPopupSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        tonalElevation = 8.dp,
         modifier = Modifier
           .fillMaxWidth()
-          .testTag("rake_editor_coach_alt_$index")
-      )
+          .widthIn(max = 560.dp)
+          .heightIn(max = maxDialogHeight)
+          .testTag("coach_master_picker_dialog")
+      ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = stringResource(R.string.coach_master_picker_title, category.shortLabel),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+              )
+              Text(
+                text = stringResource(R.string.coach_master_picker_subtitle, category.label),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            IconButton(
+              onClick = onDismiss,
+              modifier = Modifier.size(48.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = stringResource(R.string.coach_master_picker_close_cd)
+              )
+            }
+          }
+
+          OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text(stringResource(R.string.coach_master_picker_search_placeholder)) },
+            leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+              if (query.isNotBlank()) {
+                IconButton(
+                  onClick = { query = "" },
+                  modifier = Modifier.size(48.dp)
+                ) {
+                  Icon(imageVector = Icons.Default.Clear, contentDescription = null)
+                }
+              }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 6.dp)
+              .testTag("coach_master_picker_search")
+          )
+
+          HorizontalDivider(modifier = Modifier.padding(top = 6.dp))
+
+          if (filtered.isEmpty()) {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+              contentAlignment = Alignment.Center
+            ) {
+              Text(
+                text = stringResource(R.string.coach_master_picker_empty, category.label),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          } else {
+            LazyColumn(
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
+              contentPadding = PaddingValues(12.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              itemsIndexed(
+                items = filtered,
+                key = { idx, item -> "${item.id}_$idx" }
+              ) { _, master ->
+                val isCurrent = (selectedCoach.coachNumber.isNotBlank() || selectedCoach.fullCoachNumber.isNotBlank()) &&
+                  CoachMasterEngine.matchesRakeCoach(master, selectedCoach)
+                Surface(
+                  shape = RoundedCornerShape(14.dp),
+                  color = if (isCurrent) RailwayCobaltContainer.copy(alpha = 0.55f) else GlassSurfaceSoft,
+                  border = BorderStroke(
+                    width = if (isCurrent) 1.5.dp else 1.dp,
+                    color = if (isCurrent) RailwayCobalt else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                  ),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(master) }
+                    .testTag("coach_master_picker_item_${master.id}")
+                ) {
+                  Column(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                      Text(
+                        text = master.displayTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                      GlassPillBadge(
+                        text = master.coachRoleEnum.code,
+                        tintColor = DepotTealContainer.copy(alpha = 0.78f),
+                        textColor = DepotTealOnContainer,
+                        borderColor = DepotTeal
+                      )
+                    }
+                    FlowRow(
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                      if (master.altNumber.isNotBlank()) {
+                        Text(
+                          text = "Alt: ${master.altNumber}",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                      }
+                      if (master.make.isNotBlank()) {
+                        Text(
+                          text = "Make: ${master.make}",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                      }
+                      if (master.tcasFitted) {
+                        Text(
+                          text = "TCAS ✓",
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.Bold,
+                          color = SignalEmerald
+                        )
+                      }
+                      val ia = RakeScheduleEngine.formatMaintenanceDate(master.lastIaDate)
+                      if (ia.isNotBlank()) {
+                        Text(
+                          text = "IA: $ia",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = RailwayCobalt
+                        )
+                      }
+                      val ic = RakeScheduleEngine.formatMaintenanceDate(master.lastIcDate)
+                      if (ic.isNotBlank()) {
+                        Text(
+                          text = "IC: $ic",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = DepotTeal
+                        )
+                      }
+                      val pohDue = RakeScheduleEngine.formatMaintenanceDate(master.pohDueDate)
+                      if (pohDue.isNotBlank()) {
+                        Text(
+                          text = "POH Due: $pohDue",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = SignalCrimson
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

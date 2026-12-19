@@ -88,18 +88,23 @@ data class RakeCoach(
   val coachNumber: String = "",
   val coachType: String = CoachRole.TC.name,
   val altNumber: String = "",
-  val endTag: String = ""
+  val endTag: String = "",
+  val fullCoachNumber: String = ""
 ) {
   @get:Exclude
   val coachRoleEnum: CoachRole get() = CoachRole.fromRaw(coachType)
 
-  fun toFirestoreMap(): Map<String, Any> = mapOf(
-    "position" to position.coerceIn(1L, 24L),
-    "coachNumber" to coachNumber.trim().take(24),
-    "coachType" to coachRoleEnum.name,
-    "altNumber" to altNumber.trim().take(24),
-    "endTag" to endTag.trim().take(16)
-  )
+  fun toFirestoreMap(): Map<String, Any> = buildMap {
+    put("position", position.coerceIn(1L, 24L))
+    put("coachNumber", coachNumber.trim().take(24))
+    put("coachType", coachRoleEnum.name)
+    put("altNumber", altNumber.trim().take(24))
+    put("endTag", endTag.trim().take(16))
+    val cleanFull = fullCoachNumber.trim().take(32)
+    if (cleanFull.isNotEmpty()) {
+      put("fullCoachNumber", cleanFull)
+    }
+  }
 }
 
 @Keep

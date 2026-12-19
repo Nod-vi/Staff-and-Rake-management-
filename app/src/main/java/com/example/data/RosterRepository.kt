@@ -13,6 +13,7 @@ import com.example.model.DefectStatus
 import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
+import com.example.model.CoachMasterRecord
 import com.example.model.DailyRakeScheduleRecord
 import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
@@ -92,6 +93,26 @@ interface RosterRepository {
     updatedByName: String
   ): String
   suspend fun deleteRakeFormation(rakeId: String, updatedByUid: String, updatedByName: String)
+
+  fun observeCoachMaster(depotId: String): Flow<List<CoachMasterRecord>> = flowOf(emptyList())
+  suspend fun seedCoachMasterIfNeeded(
+    rakes: List<RakeFormation>,
+    updatedByUid: String,
+    updatedByName: String
+  ): Int = 0
+  suspend fun saveCoachMaster(
+    coach: CoachMasterRecord,
+    existingDocPresent: Boolean,
+    updatedByUid: String,
+    updatedByName: String
+  ): String = coach.id
+  suspend fun batchSaveCoachMaster(
+    coaches: List<CoachMasterRecord>,
+    existingIds: Set<String>,
+    updatedByUid: String,
+    updatedByName: String
+  ) {}
+  suspend fun deleteCoachMaster(coachId: String, updatedByUid: String, updatedByName: String) {}
 
   fun observeRakePositions(depotId: String): Flow<List<RakePositionRecord>>
   suspend fun saveRakePosition(

@@ -641,6 +641,8 @@ private fun PpioRosterShell(
   val dutyPermissions by rosterViewModel.dutyPermissionsState.collectAsStateWithLifecycle()
   val importantContacts by rosterViewModel.importantContactsState.collectAsStateWithLifecycle()
   val rakes by rosterViewModel.rakesState.collectAsStateWithLifecycle()
+  val coachMaster by rosterViewModel.coachMasterState.collectAsStateWithLifecycle()
+  val coachAttachments by rosterViewModel.coachAttachmentsState.collectAsStateWithLifecycle()
   val rakePositions by rosterViewModel.rakePositionsState.collectAsStateWithLifecycle()
   val rakeSchedules by rosterViewModel.rakeSchedulesState.collectAsStateWithLifecycle()
   val rakeDrafts by rosterViewModel.rakeDraftsState.collectAsStateWithLifecycle()
@@ -1300,6 +1302,8 @@ private fun PpioRosterShell(
                   )
                   DepotTab.RAKES -> RakeManagerScreen(
                     rakes = rakes,
+                    coachMaster = coachMaster,
+                    coachAttachments = coachAttachments,
                     rakeSchedules = rakeSchedules,
                     rakeDrafts = rakeDrafts,
                     stagedRakeSchedulesByDate = stagedRakeSchedulesByDate,
@@ -1311,6 +1315,9 @@ private fun PpioRosterShell(
                     onSaveRake = rosterViewModel::saveRakeFormation,
                     onReverseRake = rosterViewModel::reverseRakeFormation,
                     onDeleteRake = rosterViewModel::deleteRakeFormation,
+                    onSaveCoachMaster = rosterViewModel::saveCoachMaster,
+                    onDeleteCoachMaster = rosterViewModel::deleteCoachMaster,
+                    onSyncCoachesFromRakes = rosterViewModel::syncMissingCoachesFromRakes,
                     onSaveRakeSchedule = rosterViewModel::saveDailyRakeSchedule,
                     onSubmitRakeDraft = rosterViewModel::submitRakeDraftForApproval,
                     onStageRakeSchedule = rosterViewModel::stageRakeScheduleEdit,

@@ -739,6 +739,25 @@ service cloud.firestore {
              data.updatedByName is string && data.updatedByName.size() <= 100;
     }
 
+    function isValidCoachMaster(data, depotId) {
+      return data.userId is string && data.userId == depotId &&
+             data.coachNumber is string && data.coachNumber.size() >= 1 && data.coachNumber.size() <= 24 &&
+             (!('fullCoachNumber' in data) || (data.fullCoachNumber is string && data.fullCoachNumber.size() <= 32)) &&
+             data.coachType in ['DTC', 'DMC', 'MC', 'MC1', 'MC2', 'TC', 'TC1', 'TC2', 'TC3', 'NDTC', 'EC', 'CC'] &&
+             data.rakeCategory in ['EMU_3PHASE_12CAR', 'EMU_CONV_9CAR', 'MEMU_3PHASE_12CAR', 'MEMU_BHEL', 'VANDE_BHARAT', 'SPARE_UNIT'] &&
+             (!('altNumber' in data) || (data.altNumber is string && data.altNumber.size() <= 24)) &&
+             (!('make' in data) || (data.make is string && data.make.size() <= 30)) &&
+             (!('tcasFitted' in data) || data.tcasFitted is bool) &&
+             (!('endTag' in data) || (data.endTag is string && data.endTag.size() <= 16)) &&
+             (!('lastPohDate' in data) || data.lastPohDate == '' || isValidDateString(data.lastPohDate)) &&
+             (!('pohDueDate' in data) || data.pohDueDate == '' || isValidDateString(data.pohDueDate)) &&
+             (!('lastIaDate' in data) || data.lastIaDate == '' || isValidDateString(data.lastIaDate)) &&
+             (!('lastIcDate' in data) || data.lastIcDate == '' || isValidDateString(data.lastIcDate)) &&
+             (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 300)) &&
+             data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
+             data.updatedByName is string && data.updatedByName.size() <= 100;
+    }
+
     function isValidAppReleaseConfig(data) {
       return data.latestVersionCode is int && data.latestVersionCode >= 0 && data.latestVersionCode <= 999999 &&
              data.latestVersionName is string && data.latestVersionName.size() <= 40 &&
@@ -1419,6 +1438,29 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['rakeName', 'category', 'make', 'tcasFitted', 'startEnd', 'finishEnd', 'remarks', 'sortOrder', 'coaches', 'lastIaDate', 'lastIcDate', 'lastPohDate', 'lastMonthlyDate', 'lastQuarterlyDate', 'lastNinthMonthlyDate', 'lastSs1Date', 'updatedByUid', 'updatedByName', 'updatedAt']);
+      }
+
+      match /coachMaster/{coachId} {
+        // Viewable by signed-in depot staff; Create/Edit governed by RAKES edit/full control; Delete governed by RAKES full control
+        allow list: if isSignedIn() && isSharedDepot(depotId);
+        allow get: if isSignedIn() && isSharedDepot(depotId) && isValidId(coachId);
+        allow delete: if hasFullControl('RAKES') && isSharedDepot(depotId) && isValidId(coachId);
+        allow create: if hasEditOrFullControl('RAKES') &&
+                         isSharedDepot(depotId) &&
+                         isValidId(coachId) &&
+                         incoming().keys().hasAll(['userId', 'coachNumber', 'coachType', 'rakeCategory', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'coachNumber', 'fullCoachNumber', 'coachType', 'rakeCategory', 'altNumber', 'make', 'tcasFitted', 'endTag', 'lastPohDate', 'pohDueDate', 'lastIaDate', 'lastIcDate', 'remarks', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidCoachMaster(incoming(), depotId);
+        allow update: if hasEditOrFullControl('RAKES') &&
+                         isSharedDepot(depotId) &&
+                         isValidId(coachId) &&
+                         isValidCoachMaster(incoming(), depotId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['coachNumber', 'fullCoachNumber', 'coachType', 'rakeCategory', 'altNumber', 'make', 'tcasFitted', 'endTag', 'lastPohDate', 'pohDueDate', 'lastIaDate', 'lastIcDate', 'remarks', 'updatedByUid', 'updatedByName', 'updatedAt']);
       }
 
       match /appRelease/{releaseId} {
