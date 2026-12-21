@@ -224,7 +224,7 @@ fun WeeklyRosterCalendarGrid(
   val sheetScrollState = rememberScrollState()
 
   val weekStart = remember(selectedDate) {
-    selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
   }
   val weekDays = remember(weekStart) {
     (0L..6L).map { weekStart.plusDays(it) }
@@ -239,15 +239,14 @@ fun WeeklyRosterCalendarGrid(
   val daySummaries = remember(weekDays, visibleAssignments, leaves, activeDutyStaff, lockDateSet) {
     weekDays.map { dutyDate ->
       val dutyDateStr = dutyDate.toString()
-      val coverageByShift = ShiftSchedulerEngine.computeDutyDayCoverage(dutyDate, visibleAssignments)
+      val dayAssignments = visibleAssignments.filter { it.date == dutyDateStr }
+      val coverageByShift = ShiftSchedulerEngine.computeShiftCoverage(dutyDate, dayAssignments)
         .associateBy { it.shiftType }
-      val cycleSlots = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate)
-      val cycleSlotIdsByShift = cycleSlots.groupBy({ it.shiftType }, { it.documentId })
-      val assignmentById = visibleAssignments.associateBy { it.id }
 
       val shiftCells = ALL_ROSTER_SHIFTS.associateWith { shiftType ->
-        val slotIds = cycleSlotIdsByShift[shiftType].orEmpty()
-        val shiftAssignments = slotIds.mapNotNull { assignmentById[it] }
+        val shiftAssignments = dayAssignments
+          .filter { it.shiftType == shiftType.name }
+          .sortedBy { it.slotIndex }
         DayShiftCellModel(
           dutyDate = dutyDate,
           shiftType = shiftType,
@@ -396,9 +395,10 @@ fun WeeklyRosterCalendarGrid(
       onDismiss = { inspectedCell = null },
       onOpenDayShiftBoard = onOpenDayShiftBoard?.let { callback ->
         {
+          val targetDutyDate = shiftType.dutyDateForStartDate(dayModel.dutyDate)
           inspectedCell = null
-          onSelectDate(dayModel.dutyDate)
-          callback(dayModel.dutyDate)
+          onSelectDate(targetDutyDate)
+          callback(targetDutyDate)
         }
       }
     )
@@ -490,7 +490,7 @@ private fun WeeklyCalendarHeaderCard(
             )
           }
           Text(
-            text = "Mon $rangeText",
+            text = "Sun $rangeText",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
@@ -1402,9 +1402,7 @@ private fun WeeklyShiftCellDetailDialog(
   val cell = dayModel.shiftCells.getValue(shiftType)
   val sum = cell.summary
   val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd MMM yyyy") }
-  val startDate = remember(dayModel.dutyDate, shiftType) {
-    shiftType.startDateForDutyDate(dayModel.dutyDate)
-  }
+  val startDate = dayModel.dutyDate
 
   val groups = remember(cell.assignments) { groupShiftAssignments(cell.assignments) }
   val stationList = remember(groups) {
@@ -1423,7 +1421,7 @@ private fun WeeklyShiftCellDetailDialog(
         )
         Text(
           text = if (shiftType == ShiftType.SHIFT_22_06) {
-            "Starts ${startDate.format(dateFormatter)} at 22:00 → ${dayModel.dutyDate.format(dateFormatter)} 06:00"
+            "Starts ${startDate.format(dateFormatter)} at 22:00 → ${startDate.plusDays(1).format(dateFormatter)} 06:00"
           } else {
             "${shiftType.timeWindow} (${startDate.format(dateFormatter)})"
           },
