@@ -6,10 +6,13 @@ import com.example.model.LeaveRecord
 import com.example.model.LeaveStatus
 import com.example.model.LeaveType
 import com.example.model.ShiftSlotAssignment
+import com.example.model.ShiftSlotSpec
 import com.example.model.ShiftType
+import com.example.model.SlotRoleType
 import com.example.model.StaffMember
 import com.example.model.WeeklyRestDay
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -348,6 +351,122 @@ class ShiftSchedulerEngineTest {
     assertEquals(1, result.vacatedDueToLeave.size)
     assertEquals("LAP", result.vacatedDueToLeave.first().leaveTypeCode)
     assertEquals("2026-12-14 to 2026-12-16", result.vacatedDueToLeave.first().leaveRange)
+  }
+
+  @Test
+  fun detectConflicts_allowsSameCalendarDateGeneralAndNightButBlocksSameDutyDayNightAndGeneral() {
+    val staff = staffMember("s_dual", 1, "DUAL TECH", Designation.TECH_I, WeeklyRestDay.SUNDAY)
+    val dayD = LocalDate.of(2026, 12, 21) // Monday
+    val prevDay = dayD.minusDays(1) // Sunday
+
+    val generalDayDSlot = ShiftSlotSpec(
+      date = dayD.toString(),
+      shiftType = ShiftType.SHIFT_08_17,
+      dutyArea = DutyArea.SHED,
+      roleType = SlotRoleType.GENERAL_DUTY,
+      slotIndex = 0,
+      label = "General Staff 1",
+      isRequired = false
+    )
+    val nightDayDSlot = ShiftSlotSpec(
+      date = dayD.toString(),
+      shiftType = ShiftType.SHIFT_22_06,
+      dutyArea = DutyArea.SHED,
+      roleType = SlotRoleType.GENERAL_DUTY,
+      slotIndex = 1,
+      label = "Shed Duty 1",
+      isRequired = true
+    )
+    val nightPrevDaySlot = ShiftSlotSpec(
+      date = prevDay.toString(),
+      shiftType = ShiftType.SHIFT_22_06,
+      dutyArea = DutyArea.SHED,
+      roleType = SlotRoleType.GENERAL_DUTY,
+      slotIndex = 1,
+      label = "Shed Duty 1",
+      isRequired = true
+    )
+
+    val generalDayDAssignment = ShiftSlotAssignment(
+      id = generalDayDSlot.documentId,
+      date = dayD.toString(),
+      shiftType = ShiftType.SHIFT_08_17.name,
+      dutyArea = DutyArea.SHED.name,
+      roleType = SlotRoleType.GENERAL_DUTY.name,
+      slotIndex = 0L,
+      staffId = staff.id,
+      staffName = staff.name
+    )
+    val nightDayDAssignment = ShiftSlotAssignment(
+      id = nightDayDSlot.documentId,
+      date = dayD.toString(),
+      shiftType = ShiftType.SHIFT_22_06.name,
+      dutyArea = DutyArea.SHED.name,
+      roleType = SlotRoleType.GENERAL_DUTY.name,
+      slotIndex = 1L,
+      staffId = staff.id,
+      staffName = staff.name
+    )
+    val nightPrevDayAssignment = ShiftSlotAssignment(
+      id = nightPrevDaySlot.documentId,
+      date = prevDay.toString(),
+      shiftType = ShiftType.SHIFT_22_06.name,
+      dutyArea = DutyArea.SHED.name,
+      roleType = SlotRoleType.GENERAL_DUTY.name,
+      slotIndex = 1L,
+      staffId = staff.id,
+      staffName = staff.name
+    )
+
+    // Same calendar date D: 08/17 (duty day D) + 22/06 (duty day D+1) MUST be allowed both ways
+    val nightConflictsWithSameDateGeneral = ShiftSchedulerEngine.detectConflicts(
+      staff = staff,
+      slot = nightDayDSlot,
+      targetDate = dayD,
+      assignments = listOf(generalDayDAssignment),
+      leaves = emptyList()
+    )
+    assertFalse(
+      "Night on D (duty day D+1) must NOT conflict with General on D (duty day D)",
+      nightConflictsWithSameDateGeneral.contains(ConflictReason.CONSECUTIVE_SHIFT_REST)
+    )
+
+    val generalConflictsWithSameDateNight = ShiftSchedulerEngine.detectConflicts(
+      staff = staff,
+      slot = generalDayDSlot,
+      targetDate = dayD,
+      assignments = listOf(nightDayDAssignment),
+      leaves = emptyList()
+    )
+    assertFalse(
+      "General on D (duty day D) must NOT conflict with Night on D (duty day D+1)",
+      generalConflictsWithSameDateNight.contains(ConflictReason.CONSECUTIVE_SHIFT_REST)
+    )
+
+    // Same duty day D: 22/06 on D-1 (duty day D) + 08/17 on D (duty day D) MUST remain blocked both ways
+    val generalConflictsWithPrevNight = ShiftSchedulerEngine.detectConflicts(
+      staff = staff,
+      slot = generalDayDSlot,
+      targetDate = dayD,
+      assignments = listOf(nightPrevDayAssignment),
+      leaves = emptyList()
+    )
+    assertTrue(
+      "General on D must conflict with previous night 22/06 on D-1 (same duty day D)",
+      generalConflictsWithPrevNight.contains(ConflictReason.CONSECUTIVE_SHIFT_REST)
+    )
+
+    val prevNightConflictsWithNextDayGeneral = ShiftSchedulerEngine.detectConflicts(
+      staff = staff,
+      slot = nightPrevDaySlot,
+      targetDate = prevDay,
+      assignments = listOf(generalDayDAssignment),
+      leaves = emptyList()
+    )
+    assertTrue(
+      "Night on D-1 must conflict with General on D (same duty day D)",
+      prevNightConflictsWithNextDayGeneral.contains(ConflictReason.CONSECUTIVE_SHIFT_REST)
+    )
   }
 }
 
