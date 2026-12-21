@@ -1212,7 +1212,9 @@ private fun PpioRosterShell(
                     leaves = leaves,
                     userRole = activeRole,
                     roleAccess = resolvedRoleAccess,
+                    allowTechnicianShare = depotSettings.allowTechnicianShare,
                     showShunterForTechnicians = depotSettings.showShunterForTechnicians,
+                    includeShunterInExport = depotSettings.includeShunterInExport,
                     dutyDrafts = dutyDrafts,
                     dutyLocks = dutyLocks,
                     stagedDraftsByDate = stagedDraftsByDate,
@@ -1231,7 +1233,8 @@ private fun PpioRosterShell(
                     onSubmitDraftForApproval = rosterViewModel::submitStagedDraftForApproval,
                     onDiscardDraft = rosterViewModel::discardStagedDraft,
                     onApproveDraft = rosterViewModel::approveDutyDraft,
-                    onRejectDraft = { draft -> rosterViewModel.rejectDutyDraft(draft) }
+                    onRejectDraft = { draft -> rosterViewModel.rejectDutyDraft(draft) },
+                    onNotifyMessage = rosterViewModel::postStatusMessage
                   )
                   DepotTab.DUTIES -> TomorrowsDutiesScreen(
                     staffList = staffList,

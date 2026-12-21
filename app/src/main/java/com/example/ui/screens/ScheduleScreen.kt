@@ -143,7 +143,9 @@ fun ScheduleScreen(
   leaves: List<LeaveRecord>,
   userRole: UserRole = UserRole.SUPERVISOR,
   roleAccess: com.example.model.ResolvedRoleAccess = com.example.model.RoleAccessPolicy.resolve(userRole, emptyMap()),
+  allowTechnicianShare: Boolean = true,
   showShunterForTechnicians: Boolean = false,
+  includeShunterInExport: Boolean = false,
   dutyDrafts: List<DutyApprovalRequest> = emptyList(),
   dutyLocks: List<DutyDateLock> = emptyList(),
   stagedDraftsByDate: Map<String, List<DraftSlotEntry>> = emptyMap(),
@@ -162,7 +164,8 @@ fun ScheduleScreen(
   onSubmitDraftForApproval: (LocalDate, Map<String, UnassignedStaffDisposition>) -> Unit = { _, _ -> },
   onDiscardDraft: (LocalDate) -> Unit = {},
   onApproveDraft: (DutyApprovalRequest) -> Unit = {},
-  onRejectDraft: (DutyApprovalRequest) -> Unit = {}
+  onRejectDraft: (DutyApprovalRequest) -> Unit = {},
+  onNotifyMessage: (String) -> Unit = {}
 ) {
   val selectedDateStr = selectedDate.toString()
   val showShunterSlots = userRole != UserRole.TECHNICIAN || showShunterForTechnicians
@@ -330,6 +333,9 @@ fun ScheduleScreen(
     )
 
     if (showWeeklyCalendarGrid) {
+      val canShareWeeklyRoster = userRole == UserRole.STOREMATE ||
+        roleAccess.canExportDuties ||
+        (userRole == UserRole.TECHNICIAN && allowTechnicianShare)
       WeeklyRosterCalendarGrid(
         selectedDate = selectedDate,
         staffList = staffList,
@@ -339,6 +345,8 @@ fun ScheduleScreen(
         userRole = userRole,
         roleAccess = roleAccess,
         showShunterForTechnicians = showShunterForTechnicians,
+        includeShunterInExport = includeShunterInExport,
+        canSharePdf = canShareWeeklyRoster,
         isBusy = isBusy,
         onSelectDate = onSelectDate,
         onOpenDayShiftBoard = { targetDate ->
@@ -346,6 +354,7 @@ fun ScheduleScreen(
           showWeeklyCalendarGrid = false
         },
         onAutoAssignWeek = onAutoAssignWeek,
+        onNotifyMessage = onNotifyMessage,
         modifier = Modifier.weight(1f)
       )
     } else {

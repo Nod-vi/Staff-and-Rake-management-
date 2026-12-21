@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -201,19 +203,24 @@ fun WeeklyRosterCalendarGrid(
   userRole: UserRole = UserRole.SUPERVISOR,
   roleAccess: ResolvedRoleAccess = RoleAccessPolicy.resolve(userRole, emptyMap()),
   showShunterForTechnicians: Boolean = false,
+  includeShunterInExport: Boolean = false,
+  canSharePdf: Boolean = true,
   isBusy: Boolean = false,
   onSelectDate: (LocalDate) -> Unit,
   onOpenDayShiftBoard: ((LocalDate) -> Unit)? = null,
   onAutoAssignWeek: (() -> Unit)? = null,
+  onNotifyMessage: (String) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val showShunter = userRole != UserRole.TECHNICIAN || showShunterForTechnicians
+  val effectiveExportShunter = showShunter && includeShunterInExport
   val visibleAssignments = remember(assignments, showShunter) {
     if (showShunter) assignments else assignments.filter { it.roleType != SlotRoleType.SHUNTER.name }
   }
   var gridMode by rememberSaveable { mutableStateOf(CalendarGridMode.FULL_ROSTER) }
   var spotlightShift by rememberSaveable { mutableStateOf<ShiftType?>(null) }
   var inspectedCell by remember { mutableStateOf<Pair<DayRosterSummaryModel, ShiftType>?>(null) }
+  var showWeeklyRosterDialog by rememberSaveable { mutableStateOf(false) }
   val sheetScrollState = rememberScrollState()
 
   val weekStart = remember(selectedDate) {
@@ -301,7 +308,8 @@ fun WeeklyRosterCalendarGrid(
             onJumpToday = { onSelectDate(LocalDate.now()) },
             onToggleGridMode = { gridMode = it },
             onSelectSpotlightShift = { spotlightShift = it },
-            onAutoAssignWeek = onAutoAssignWeek
+            onAutoAssignWeek = onAutoAssignWeek,
+            onDownloadWeeklyRoster = { showWeeklyRosterDialog = true }
           )
           if (gridMode == CalendarGridMode.WIDE_SHEET) {
             Spacer(modifier = Modifier.height(10.dp))
@@ -395,6 +403,19 @@ fun WeeklyRosterCalendarGrid(
       }
     )
   }
+
+  if (showWeeklyRosterDialog) {
+    WeeklyRosterDownloadDialog(
+      initialReferenceDate = weekStart,
+      staffList = staffList,
+      assignments = assignments,
+      leaves = leaves,
+      includeShunter = effectiveExportShunter,
+      canSharePdf = canSharePdf,
+      onNotifyMessage = onNotifyMessage,
+      onDismiss = { showWeeklyRosterDialog = false }
+    )
+  }
 }
 
 @Composable
@@ -410,7 +431,8 @@ private fun WeeklyCalendarHeaderCard(
   onJumpToday: () -> Unit,
   onToggleGridMode: (CalendarGridMode) -> Unit,
   onSelectSpotlightShift: (ShiftType?) -> Unit,
-  onAutoAssignWeek: (() -> Unit)?
+  onAutoAssignWeek: (() -> Unit)?,
+  onDownloadWeeklyRoster: () -> Unit
 ) {
   val rangeFormatter = remember { DateTimeFormatter.ofPattern("dd MMM") }
   val yearFormatter = remember { DateTimeFormatter.ofPattern("dd MMM yyyy") }
@@ -615,6 +637,35 @@ private fun WeeklyCalendarHeaderCard(
             )
           }
         }
+      }
+
+      OutlinedButton(
+        onClick = onDownloadWeeklyRoster,
+        enabled = !isBusy,
+        colors = ButtonDefaults.outlinedButtonColors(
+          containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .testTag("download_weekly_roster_button"),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        shape = RoundedCornerShape(14.dp)
+      ) {
+        Icon(
+          imageVector = Icons.Default.Download,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "Download Weekly Roster (PDF)",
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
       }
     }
   }
