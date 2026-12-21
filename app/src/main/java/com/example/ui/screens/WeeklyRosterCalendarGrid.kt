@@ -1,13 +1,22 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,11 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,15 +35,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EditCalendar
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.ViewModule
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.AlertDialog
@@ -46,11 +50,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,12 +64,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.ShiftCoverageSummary
@@ -72,12 +78,22 @@ import com.example.domain.ShiftSchedulerEngine
 import com.example.model.DutyArea
 import com.example.model.DutyDateLock
 import com.example.model.LeaveRecord
+import com.example.model.ResolvedRoleAccess
+import com.example.model.RoleAccessPolicy
 import com.example.model.ShiftSlotAssignment
 import com.example.model.ShiftType
 import com.example.model.SlotRoleType
 import com.example.model.StaffMember
 import com.example.model.UserRole
 import com.example.ui.theme.DepotTeal
+import com.example.ui.theme.DutySheetBorder
+import com.example.ui.theme.DutySheetNavy
+import com.example.ui.theme.DutySheetNavyBright
+import com.example.ui.theme.DutySheetPointsmanBg
+import com.example.ui.theme.DutySheetPointsmanInk
+import com.example.ui.theme.DutySheetShunterBg
+import com.example.ui.theme.DutySheetShunterInk
+import com.example.ui.theme.DutySheetSubHeaderBg
 import com.example.ui.theme.GlassPillBadge
 import com.example.ui.theme.GlassPopupSurface
 import com.example.ui.theme.GlassRimHighlight
@@ -85,7 +101,10 @@ import com.example.ui.theme.GlassSurfaceBright
 import com.example.ui.theme.GlassSurfaceMid
 import com.example.ui.theme.GlassSurfaceSoft
 import com.example.ui.theme.GlassTile
+import com.example.ui.theme.NavyInk
 import com.example.ui.theme.RailwayCobalt
+import com.example.ui.theme.RailwayCobaltContainer
+import com.example.ui.theme.RailwayCobaltOnContainer
 import com.example.ui.theme.SafetyAmber
 import com.example.ui.theme.SafetyAmberContainer
 import com.example.ui.theme.SafetyAmberOnContainer
@@ -93,6 +112,8 @@ import com.example.ui.theme.SignalCrimsonOnContainer
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
+import com.example.ui.theme.SignalIndigoContainer
+import com.example.ui.theme.SignalIndigoOnContainer
 import com.example.ui.theme.liquidGlassAccent
 import com.example.ui.theme.liquidGlassSurface
 import java.time.DayOfWeek
@@ -103,15 +124,18 @@ import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 private val ALL_ROSTER_SHIFTS = listOf(
-  ShiftType.SHIFT_22_06,
   ShiftType.SHIFT_06_14,
   ShiftType.SHIFT_14_22,
+  ShiftType.SHIFT_22_06,
   ShiftType.SHIFT_08_17
 )
 
+private val SHEET_DAY_COL_WIDTH = 98.dp
+private val SHEET_SHIFT_COL_WIDTH = 172.dp
+
 private enum class CalendarGridMode(val label: String) {
-  SHIFT_MATRIX("Shift Matrix"),
-  DAY_CARDS("7-Day Cards")
+  FULL_ROSTER("Full Roster"),
+  WIDE_SHEET("Wide Sheet")
 }
 
 private data class DayShiftCellModel(
@@ -129,17 +153,43 @@ private data class DayRosterSummaryModel(
   val onRestStaff: List<StaffMember>
 )
 
-private data class WeeklyShiftDistributionSummary(
-  val shiftType: ShiftType,
-  val totalAssignedSlots: Int,
-  val totalTargetSlots: Int,
-  val pointsmanAssigned: Int,
-  val shedAssigned: Int,
-  val stationAssigned: Int,
-  val uniqueStaffCount: Int,
-  val compliantDays: Int,
-  val activeDays: Int
+private data class ShiftRoleGroups(
+  val shed: List<ShiftSlotAssignment>,
+  val shunter: List<ShiftSlotAssignment>,
+  val scStation: List<ShiftSlotAssignment>,
+  val urStation: List<ShiftSlotAssignment>,
+  val med: List<ShiftSlotAssignment>,
+  val pointsman: List<ShiftSlotAssignment>
 )
+
+private fun groupShiftAssignments(assignments: List<ShiftSlotAssignment>): ShiftRoleGroups {
+  val shed = mutableListOf<ShiftSlotAssignment>()
+  val shunter = mutableListOf<ShiftSlotAssignment>()
+  val scStation = mutableListOf<ShiftSlotAssignment>()
+  val urStation = mutableListOf<ShiftSlotAssignment>()
+  val med = mutableListOf<ShiftSlotAssignment>()
+  val pointsman = mutableListOf<ShiftSlotAssignment>()
+
+  assignments.forEach { a ->
+    when {
+      a.roleType == SlotRoleType.POINTSMAN.name -> pointsman.add(a)
+      a.roleType == SlotRoleType.SHUNTER.name -> shunter.add(a)
+      a.dutyArea == DutyArea.STATION_SC.name -> scStation.add(a)
+      a.dutyArea == DutyArea.STATION_UR.name -> urStation.add(a)
+      a.dutyArea == DutyArea.STATION_MED.name -> med.add(a)
+      else -> shed.add(a)
+    }
+  }
+
+  return ShiftRoleGroups(
+    shed = shed,
+    shunter = shunter,
+    scStation = scStation,
+    urStation = urStation,
+    med = med,
+    pointsman = pointsman
+  )
+}
 
 @Composable
 fun WeeklyRosterCalendarGrid(
@@ -149,7 +199,7 @@ fun WeeklyRosterCalendarGrid(
   leaves: List<LeaveRecord>,
   dutyLocks: List<DutyDateLock> = emptyList(),
   userRole: UserRole = UserRole.SUPERVISOR,
-  roleAccess: com.example.model.ResolvedRoleAccess = com.example.model.RoleAccessPolicy.resolve(userRole, emptyMap()),
+  roleAccess: ResolvedRoleAccess = RoleAccessPolicy.resolve(userRole, emptyMap()),
   showShunterForTechnicians: Boolean = false,
   isBusy: Boolean = false,
   onSelectDate: (LocalDate) -> Unit,
@@ -161,9 +211,10 @@ fun WeeklyRosterCalendarGrid(
   val visibleAssignments = remember(assignments, showShunter) {
     if (showShunter) assignments else assignments.filter { it.roleType != SlotRoleType.SHUNTER.name }
   }
-  var gridMode by rememberSaveable { mutableStateOf(CalendarGridMode.SHIFT_MATRIX) }
+  var gridMode by rememberSaveable { mutableStateOf(CalendarGridMode.FULL_ROSTER) }
   var spotlightShift by rememberSaveable { mutableStateOf<ShiftType?>(null) }
   var inspectedCell by remember { mutableStateOf<Pair<DayRosterSummaryModel, ShiftType>?>(null) }
+  val sheetScrollState = rememberScrollState()
 
   val weekStart = remember(selectedDate) {
     selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -217,186 +268,91 @@ fun WeeklyRosterCalendarGrid(
     }
   }
 
-  val shiftDistributions = remember(daySummaries) {
-    ALL_ROSTER_SHIFTS.map { shiftType ->
-      var totalAssigned = 0
-      var totalTarget = 0
-      var pmCount = 0
-      var shedCount = 0
-      var stationCount = 0
-      var compliantDays = 0
-      var activeDays = 0
-      val uniqueStaff = HashSet<String>()
-
-      daySummaries.forEach { day ->
-        val cell = day.shiftCells.getValue(shiftType)
-        val sum = cell.summary
-        val req = if (shiftType.isGeneralShift) {
-          sum.shedMaxTarget
-        } else {
-          sum.pointsmanTarget + sum.shedMinTarget + sum.stationTarget + sum.medTarget
-        }
-        totalTarget += req
-        totalAssigned += cell.assignments.size
-        pmCount += sum.pointsmanFilled
-        shedCount += sum.shedFilled
-        stationCount += sum.stationFilled + sum.medFilled
-        if (sum.isFullyCompliant) compliantDays++
-        if (cell.assignments.isNotEmpty()) activeDays++
-        cell.assignments.forEach { uniqueStaff.add(it.staffId) }
-      }
-
-      WeeklyShiftDistributionSummary(
-        shiftType = shiftType,
-        totalAssignedSlots = totalAssigned,
-        totalTargetSlots = totalTarget,
-        pointsmanAssigned = pmCount,
-        shedAssigned = shedCount,
-        stationAssigned = stationCount,
-        uniqueStaffCount = uniqueStaff.size,
-        compliantDays = compliantDays,
-        activeDays = activeDays
-      )
-    }
-  }
-
-  val gridColumns = if (gridMode == CalendarGridMode.SHIFT_MATRIX) {
-    GridCells.Fixed(5)
-  } else {
-    GridCells.Adaptive(minSize = 240.dp)
+  val shiftsToShow = remember(spotlightShift) {
+    if (spotlightShift != null) listOf(spotlightShift!!) else ALL_ROSTER_SHIFTS
   }
 
   Box(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter
   ) {
-    LazyVerticalGrid(
-      columns = gridColumns,
+    LazyColumn(
       modifier = Modifier
         .fillMaxSize()
-        .widthIn(max = 860.dp)
-        .testTag("weekly_roster_lazy_vertical_grid"),
+        .widthIn(max = 980.dp)
+        .testTag("weekly_roster_calendar_list"),
       contentPadding = PaddingValues(12.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp)
+      verticalArrangement = Arrangement.spacedBy(if (gridMode == CalendarGridMode.WIDE_SHEET) 0.dp else 12.dp)
     ) {
       item(
         key = "weekly_calendar_header",
-        span = { GridItemSpan(maxLineSpan) },
         contentType = "header"
       ) {
-        WeeklyCalendarHeaderCard(
-          weekStart = weekStart,
-          selectedDate = selectedDate,
-          gridMode = gridMode,
-          spotlightShift = spotlightShift,
-          userRole = userRole,
-          roleAccess = roleAccess,
-          isBusy = isBusy,
-          onPrevWeek = { onSelectDate(selectedDate.minusWeeks(1)) },
-          onNextWeek = { onSelectDate(selectedDate.plusWeeks(1)) },
-          onJumpToday = { onSelectDate(LocalDate.now()) },
-          onToggleGridMode = { gridMode = it },
-          onSelectSpotlightShift = { spotlightShift = it },
-          onAutoAssignWeek = onAutoAssignWeek
-        )
+        Column {
+          WeeklyCalendarHeaderCard(
+            weekStart = weekStart,
+            selectedDate = selectedDate,
+            gridMode = gridMode,
+            spotlightShift = spotlightShift,
+            roleAccess = roleAccess,
+            isBusy = isBusy,
+            onPrevWeek = { onSelectDate(selectedDate.minusWeeks(1)) },
+            onNextWeek = { onSelectDate(selectedDate.plusWeeks(1)) },
+            onJumpToday = { onSelectDate(LocalDate.now()) },
+            onToggleGridMode = { gridMode = it },
+            onSelectSpotlightShift = { spotlightShift = it },
+            onAutoAssignWeek = onAutoAssignWeek
+          )
+          if (gridMode == CalendarGridMode.WIDE_SHEET) {
+            Spacer(modifier = Modifier.height(10.dp))
+          }
+        }
       }
 
-      item(
-        key = "weekly_distribution_overview",
-        span = { GridItemSpan(maxLineSpan) },
-        contentType = "distribution_overview"
-      ) {
-        WeeklyShiftDistributionStrip(
-          distributions = shiftDistributions,
-          spotlightShift = spotlightShift,
-          onToggleSpotlight = { clicked ->
-            spotlightShift = if (spotlightShift == clicked) null else clicked
-          }
-        )
-      }
-
-      if (gridMode == CalendarGridMode.SHIFT_MATRIX) {
-        item(
-          key = "matrix_header_day",
-          contentType = "matrix_header"
-        ) {
-          MatrixColumnHeaderCell(
-            title = "DAY",
-            subtitle = "L · R",
-            accent = RailwayCobalt
-          )
-        }
-
-        items(
-          items = ALL_ROSTER_SHIFTS,
-          key = { "matrix_header_${it.name}" },
-          contentType = { "matrix_header" }
-        ) { shiftType ->
-          val isDimmed = spotlightShift != null && spotlightShift != shiftType
-          val shortSub = when (shiftType) {
-            ShiftType.SHIFT_22_06 -> "Night"
-            ShiftType.SHIFT_06_14 -> "Morning"
-            ShiftType.SHIFT_14_22 -> "Afternoon"
-            ShiftType.SHIFT_08_17 -> "General"
-          }
-          MatrixColumnHeaderCell(
-            title = shiftType.code,
-            subtitle = shortSub,
-            accent = shiftAccentColor(shiftType),
-            isDimmed = isDimmed,
-            onClick = {
-              spotlightShift = if (spotlightShift == shiftType) null else shiftType
-            }
-          )
-        }
-
-        daySummaries.forEach { dayModel ->
-          val dateStr = dayModel.dutyDate.toString()
-          item(
-            key = "matrix_day_$dateStr",
-            contentType = "matrix_day_cell"
-          ) {
-            MatrixDayRowHeaderCell(
-              dayModel = dayModel,
-              isSelected = dayModel.dutyDate == selectedDate,
-              onClick = {
-                onSelectDate(dayModel.dutyDate)
-                onOpenDayShiftBoard?.invoke(dayModel.dutyDate)
-              }
-            )
-          }
-
-          ALL_ROSTER_SHIFTS.forEach { shiftType ->
-            val cell = dayModel.shiftCells.getValue(shiftType)
-            val isDimmed = spotlightShift != null && spotlightShift != shiftType
-            item(
-              key = "matrix_cell_${dateStr}_${shiftType.name}",
-              contentType = "matrix_shift_cell"
-            ) {
-              MatrixShiftGridCell(
-                cell = cell,
-                isSelectedDay = dayModel.dutyDate == selectedDate,
-                isLocked = dayModel.isLocked,
-                isDimmed = isDimmed,
-                onClick = {
-                  onSelectDate(dayModel.dutyDate)
-                  inspectedCell = dayModel to shiftType
-                }
-              )
-            }
-          }
-        }
-      } else {
+      if (gridMode == CalendarGridMode.FULL_ROSTER) {
         items(
           items = daySummaries,
-          key = { "day_card_${it.dutyDate}" },
+          key = { "day_roster_card_${it.dutyDate}" },
           contentType = { "day_roster_card" }
         ) { dayModel ->
-          WeeklyDayRosterGridCard(
+          FullRosterDayCard(
             dayModel = dayModel,
             isSelected = dayModel.dutyDate == selectedDate,
-            spotlightShift = spotlightShift,
+            shiftsToShow = shiftsToShow,
+            showShunter = showShunter,
+            onSelectDay = {
+              onSelectDate(dayModel.dutyDate)
+              onOpenDayShiftBoard?.invoke(dayModel.dutyDate)
+            },
+            onInspectShift = { shiftType ->
+              onSelectDate(dayModel.dutyDate)
+              inspectedCell = dayModel to shiftType
+            }
+          )
+        }
+      } else {
+        item(
+          key = "wide_sheet_header",
+          contentType = "sheet_header"
+        ) {
+          WideRosterSheetHeader(
+            weekStart = weekStart,
+            shiftsToShow = shiftsToShow,
+            scrollState = sheetScrollState
+          )
+        }
+
+        items(
+          items = daySummaries,
+          key = { "sheet_row_${it.dutyDate}" },
+          contentType = { "sheet_row" }
+        ) { dayModel ->
+          WideRosterSheetDayRow(
+            dayModel = dayModel,
+            isSelected = dayModel.dutyDate == selectedDate,
+            shiftsToShow = shiftsToShow,
+            showShunter = showShunter,
+            scrollState = sheetScrollState,
             onSelectDay = {
               onSelectDate(dayModel.dutyDate)
               onOpenDayShiftBoard?.invoke(dayModel.dutyDate)
@@ -411,18 +367,15 @@ fun WeeklyRosterCalendarGrid(
 
       item(
         key = "weekly_grid_legend",
-        span = { GridItemSpan(maxLineSpan) },
         contentType = "legend"
       ) {
-        WeeklyGridLegendTile()
-      }
-
-      item(
-        key = "weekly_grid_bottom_spacer",
-        span = { GridItemSpan(maxLineSpan) },
-        contentType = "spacer"
-      ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Column {
+          if (gridMode == CalendarGridMode.WIDE_SHEET) {
+            Spacer(modifier = Modifier.height(10.dp))
+          }
+          WeeklyGridLegendTile(showShunter = showShunter)
+          Spacer(modifier = Modifier.height(16.dp))
+        }
       }
     }
   }
@@ -450,8 +403,7 @@ private fun WeeklyCalendarHeaderCard(
   selectedDate: LocalDate,
   gridMode: CalendarGridMode,
   spotlightShift: ShiftType?,
-  userRole: UserRole,
-  roleAccess: com.example.model.ResolvedRoleAccess = com.example.model.RoleAccessPolicy.resolve(userRole, emptyMap()),
+  roleAccess: ResolvedRoleAccess,
   isBusy: Boolean,
   onPrevWeek: () -> Unit,
   onNextWeek: () -> Unit,
@@ -542,10 +494,10 @@ private fun WeeklyCalendarHeaderCard(
       ) {
         CalendarGridMode.entries.forEach { mode ->
           val selected = gridMode == mode
-          val icon = if (mode == CalendarGridMode.SHIFT_MATRIX) {
-            Icons.Default.GridView
+          val icon = if (mode == CalendarGridMode.FULL_ROSTER) {
+            Icons.Default.ViewAgenda
           } else {
-            Icons.Default.ViewModule
+            Icons.Default.TableChart
           }
           Box(
             modifier = (if (selected) {
@@ -581,7 +533,7 @@ private fun WeeklyCalendarHeaderCard(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
-                maxLines = 2
+                maxLines = 1
               )
             }
           }
@@ -707,418 +659,42 @@ private fun ShiftFilterChip(
 }
 
 @Composable
-private fun WeeklyShiftDistributionStrip(
-  distributions: List<WeeklyShiftDistributionSummary>,
-  spotlightShift: ShiftType?,
-  onToggleSpotlight: (ShiftType) -> Unit
-) {
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Text(
-      text = "Weekly Staff Distribution (22/06, 06/14, 14/22 & 08/17 General)",
-      style = MaterialTheme.typography.titleSmall,
-      fontWeight = FontWeight.Bold,
-      modifier = Modifier.padding(horizontal = 2.dp)
-    )
-    distributions.chunked(2).forEach { rowItems ->
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-      ) {
-        rowItems.forEach { dist ->
-          val accent = shiftAccentColor(dist.shiftType)
-          val isHighlighted = spotlightShift == dist.shiftType
-          val isDimmed = spotlightShift != null && spotlightShift != dist.shiftType
-          val ratio = (dist.totalAssignedSlots.toFloat() / dist.totalTargetSlots.coerceAtLeast(1))
-            .coerceIn(0f, 1f)
-
-          GlassTile(
-            modifier = Modifier
-              .weight(1f)
-              .clickable { onToggleSpotlight(dist.shiftType) }
-              .testTag("weekly_dist_card_${dist.shiftType.name.lowercase()}"),
-            shape = RoundedCornerShape(18.dp),
-            topColor = if (isDimmed) GlassSurfaceSoft else GlassSurfaceBright,
-            bottomColor = if (isDimmed) GlassSurfaceSoft else GlassSurfaceMid,
-            tintColor = accent.copy(alpha = if (isHighlighted) 0.22f else 0.08f)
-          ) {
-            Column(
-              modifier = Modifier.padding(10.dp),
-              verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                  modifier = Modifier.weight(1f)
-                ) {
-                  Icon(
-                    imageVector = shiftIcon(dist.shiftType),
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(15.dp)
-                  )
-                  Text(
-                    text = "${dist.shiftType.code} ${dist.shiftType.displayName.removeSuffix(" Shift")}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = accent,
-                    maxLines = 2
-                  )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                val rightTag = if (dist.shiftType.isGeneralShift) {
-                  "${dist.activeDays}/7d"
-                } else {
-                  "${dist.compliantDays}/7d"
-                }
-                Text(
-                  text = rightTag,
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = if (dist.shiftType.isGeneralShift || dist.compliantDays == 7) SignalEmerald else SafetyAmber
-                )
-              }
-
-              Text(
-                text = if (dist.shiftType.isGeneralShift) {
-                  "${dist.totalAssignedSlots} / 0–${dist.totalTargetSlots} slots"
-                } else {
-                  "${dist.totalAssignedSlots} / ${dist.totalTargetSlots} slots"
-                },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2
-              )
-
-              LinearProgressIndicator(
-                progress = { ratio },
-                color = if (dist.compliantDays == 7 && !dist.shiftType.isGeneralShift) SignalEmerald else accent,
-                trackColor = GlassSurfaceSoft,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(6.dp)
-              )
-
-              val breakdownLine = if (dist.shiftType.isGeneralShift) {
-                "General Shed: ${dist.shedAssigned} (0–3/day)"
-              } else {
-                "PM:${dist.pointsmanAssigned} · Shed:${dist.shedAssigned} · Stn:${dist.stationAssigned}"
-              }
-              Text(
-                text = breakdownLine,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2
-              )
-              Text(
-                text = "${dist.uniqueStaffCount} unique staff",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                fontWeight = FontWeight.SemiBold,
-                color = accent,
-                maxLines = 2
-              )
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun MatrixColumnHeaderCell(
-  title: String,
-  subtitle: String,
-  accent: Color,
-  isDimmed: Boolean = false,
-  onClick: (() -> Unit)? = null
-) {
-  GlassTile(
-    modifier = Modifier
-      .fillMaxWidth()
-      .heightIn(min = 52.dp)
-      .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-    shape = RoundedCornerShape(14.dp),
-    topColor = if (isDimmed) GlassSurfaceSoft else GlassSurfaceBright,
-    bottomColor = GlassSurfaceSoft,
-    tintColor = accent.copy(alpha = if (isDimmed) 0.04f else 0.14f)
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 4.dp, vertical = 8.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.Center
-    ) {
-      Text(
-        text = title,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        color = if (isDimmed) accent.copy(alpha = 0.5f) else accent,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-      )
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-      )
-    }
-  }
-}
-
-@Composable
-private fun MatrixDayRowHeaderCell(
+private fun FullRosterDayCard(
   dayModel: DayRosterSummaryModel,
   isSelected: Boolean,
-  onClick: () -> Unit
-) {
-  val date = dayModel.dutyDate
-  val dayShort = remember(date) {
-    date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase()
-  }
-  val dateLabel = remember(date) {
-    date.format(DateTimeFormatter.ofPattern("dd MMM"))
-  }
-
-  val baseMod = if (isSelected) {
-    Modifier.liquidGlassAccent(shape = RoundedCornerShape(16.dp))
-  } else {
-    Modifier.liquidGlassSurface(
-      shape = RoundedCornerShape(16.dp),
-      topColor = GlassSurfaceBright,
-      bottomColor = GlassSurfaceMid,
-      borderWidth = 1.dp
-    )
-  }
-
-  Box(
-    modifier = baseMod
-      .fillMaxWidth()
-      .heightIn(min = 108.dp)
-      .clickable(onClick = onClick)
-      .padding(6.dp)
-      .testTag("weekly_day_cell_${dayModel.dutyDate}"),
-    contentAlignment = Alignment.Center
-  ) {
-    Column(
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-      ) {
-        Text(
-          text = dayShort,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.Bold,
-          color = if (isSelected) Color.White else MaterialTheme.colorScheme.primary
-        )
-        if (dayModel.isLocked) {
-          Icon(
-            imageVector = Icons.Default.Lock,
-            contentDescription = "Locked",
-            tint = if (isSelected) Color.White else SignalEmerald,
-            modifier = Modifier.size(11.dp)
-          )
-        }
-      }
-      Text(
-        text = dateLabel,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-        fontWeight = FontWeight.SemiBold,
-        color = if (isSelected) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurface,
-        maxLines = 1
-      )
-
-      Text(
-        text = "L:${dayModel.onLeaveStaff.size} R:${dayModel.onRestStaff.size}",
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-        color = if (isSelected) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1
-      )
-    }
-  }
-}
-
-@Composable
-private fun MatrixShiftGridCell(
-  cell: DayShiftCellModel,
-  isSelectedDay: Boolean,
-  isLocked: Boolean,
-  isDimmed: Boolean,
-  onClick: () -> Unit
-) {
-  val sum = cell.summary
-  val isGeneral = cell.shiftType.isGeneralShift
-  val requiredCount = if (isGeneral) {
-    sum.shedMaxTarget
-  } else {
-    sum.pointsmanTarget + sum.shedMinTarget + sum.stationTarget + sum.medTarget
-  }
-  val filledCount = cell.assignments.size
-  val hasOverride = cell.assignments.any { it.isEmergencyOverride }
-
-  val statusTint = when {
-    isDimmed -> Color.Transparent
-    isGeneral && filledCount > 0 -> SignalEmeraldContainer.copy(alpha = 0.30f)
-    isGeneral -> Color.Transparent
-    sum.isFullyCompliant && !hasOverride -> SignalEmeraldContainer.copy(alpha = 0.36f)
-    filledCount > 0 -> SafetyAmberContainer.copy(alpha = 0.38f)
-    else -> Color.Transparent
-  }
-  val statusInk = when {
-    isGeneral && filledCount > 0 -> SignalEmerald
-    isGeneral -> MaterialTheme.colorScheme.onSurfaceVariant
-    sum.isFullyCompliant && !hasOverride -> SignalEmerald
-    filledCount > 0 -> SafetyAmber
-    else -> MaterialTheme.colorScheme.onSurfaceVariant
-  }
-
-  val staffPreview = remember(cell.assignments) {
-    cell.assignments.map { shortStaffName(it.staffName) }
-  }
-
-  GlassTile(
-    modifier = Modifier
-      .fillMaxWidth()
-      .heightIn(min = 108.dp)
-      .clickable(onClick = onClick)
-      .testTag("weekly_cell_${cell.dutyDate}_${cell.shiftType.name}"),
-    shape = RoundedCornerShape(16.dp),
-    topColor = if (isDimmed) GlassSurfaceSoft else GlassSurfaceBright,
-    bottomColor = GlassSurfaceSoft,
-    tintColor = statusTint
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(6.dp),
-      verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-          Icon(
-            imageVector = if (sum.isFullyCompliant) Icons.Default.CheckCircle else Icons.Default.Warning,
-            contentDescription = null,
-            tint = statusInk,
-            modifier = Modifier.size(11.dp)
-          )
-          Text(
-            text = if (isGeneral) "$filledCount/0–3" else "$filledCount/$requiredCount",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            fontWeight = FontWeight.Bold,
-            color = statusInk,
-            maxLines = 1
-          )
-        }
-        if (isLocked && filledCount > 0) {
-          Icon(
-            imageVector = Icons.Default.Lock,
-            contentDescription = null,
-            tint = SignalEmerald,
-            modifier = Modifier.size(10.dp)
-          )
-        }
-      }
-
-      val areaLine = if (isGeneral) {
-        "Gen:${sum.shedFilled}"
-      } else {
-        val stCode = cell.shiftType.stationArea?.shortCode ?: "ST"
-        buildString {
-          append("P:${sum.pointsmanFilled} S:${sum.shedFilled} $stCode:${sum.stationFilled}")
-          if (sum.medActive) append(" M:${sum.medFilled}")
-        }
-      }
-      Text(
-        text = areaLine,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-      )
-
-      if (staffPreview.isEmpty()) {
-        Text(
-          text = if (isGeneral) "Optional" else if (isSelectedDay) "Assign" else "Empty",
-          style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-          color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-          maxLines = 1
-        )
-      } else {
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-          staffPreview.take(2).forEach { name ->
-            Text(
-              text = "• $name",
-              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-              fontWeight = FontWeight.Medium,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
-          }
-          if (staffPreview.size > 2) {
-            Text(
-              text = "+${staffPreview.size - 2} more",
-              style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
-              fontWeight = FontWeight.Bold,
-              color = shiftAccentColor(cell.shiftType),
-              maxLines = 1
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun WeeklyDayRosterGridCard(
-  dayModel: DayRosterSummaryModel,
-  isSelected: Boolean,
-  spotlightShift: ShiftType?,
+  shiftsToShow: List<ShiftType>,
+  showShunter: Boolean,
   onSelectDay: () -> Unit,
   onInspectShift: (ShiftType) -> Unit
 ) {
-  val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd MMM") }
-  val prevDateStr = remember(dayModel.dutyDate) {
-    dayModel.dutyDate.minusDays(1).format(DateTimeFormatter.ofPattern("dd MMM"))
+  val dayName = remember(dayModel.dutyDate) {
+    dayModel.dutyDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()).uppercase()
   }
+  val dateStr = remember(dayModel.dutyDate) {
+    dayModel.dutyDate.format(DateTimeFormatter.ofPattern("dd-MMM-yyyy"))
+  }
+  val headerBg = if (isSelected) DutySheetNavyBright else DutySheetNavy
+  val cardShape = RoundedCornerShape(18.dp)
+  val borderColor = if (isSelected) RailwayCobalt else DutySheetBorder.copy(alpha = 0.65f)
 
-  GlassTile(
+  Surface(
     modifier = Modifier
       .fillMaxWidth()
       .testTag("weekly_day_card_${dayModel.dutyDate}"),
-    shape = RoundedCornerShape(22.dp),
-    topColor = GlassSurfaceBright,
-    bottomColor = GlassSurfaceMid,
-    tintColor = if (isSelected) RailwayCobalt.copy(alpha = 0.14f) else Color.Transparent
+    shape = cardShape,
+    color = Color.White.copy(alpha = 0.94f),
+    border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
+    tonalElevation = 0.dp
   ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      // Crisp navy day banner matching the reference sheet
       Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(headerBg)
+          .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Row(
@@ -1126,28 +702,37 @@ private fun WeeklyDayRosterGridCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
           ) {
             Text(
-              text = dayModel.dutyDate.format(dateFormatter),
+              text = dayName,
               style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold
+              fontWeight = FontWeight.ExtraBold,
+              color = Color.White,
+              letterSpacing = 0.5.sp
+            )
+            Text(
+              text = dateStr,
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.Medium,
+              color = Color.White.copy(alpha = 0.88f)
             )
             if (dayModel.isLocked) {
-              GlassPillBadge(
-                text = "LOCKED",
-                tintColor = SignalEmeraldContainer.copy(alpha = 0.72f),
-                textColor = SignalEmeraldOnContainer,
-                borderColor = SignalEmerald
+              Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = "Locked",
+                tint = SignalEmeraldContainer,
+                modifier = Modifier.size(14.dp)
               )
             }
           }
           Text(
-            text = "22/06 starts $prevDateStr · Leave: ${dayModel.onLeaveStaff.size} · Rest: ${dayModel.onRestStaff.size}",
+            text = "Leave: ${dayModel.onLeaveStaff.size} · Rest: ${dayModel.onRestStaff.size}",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = Color.White.copy(alpha = 0.78f)
           )
         }
 
         TextButton(
           onClick = onSelectDay,
+          colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
           modifier = Modifier
             .heightIn(min = 48.dp)
             .testTag("weekly_open_day_${dayModel.dutyDate}")
@@ -1158,98 +743,59 @@ private fun WeeklyDayRosterGridCard(
             modifier = Modifier.size(16.dp)
           )
           Spacer(modifier = Modifier.width(4.dp))
-          Text("Day Slots")
+          Text(
+            text = "Slots",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold
+          )
         }
       }
 
-      val shiftsToShow = if (spotlightShift != null) {
-        listOf(spotlightShift)
-      } else {
-        ALL_ROSTER_SHIFTS
-      }
-
-      shiftsToShow.forEach { shiftType ->
-        val cell = dayModel.shiftCells.getValue(shiftType)
-        val sum = cell.summary
-        val isGeneral = shiftType.isGeneralShift
-        val req = if (isGeneral) {
-          sum.shedMaxTarget
-        } else {
-          sum.pointsmanTarget + sum.shedMinTarget + sum.stationTarget + sum.medTarget
+      BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val columnCount = when {
+          shiftsToShow.size == 1 -> 1
+          maxWidth >= 600.dp -> 4
+          else -> 2
         }
-        val accent = shiftAccentColor(shiftType)
-
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .liquidGlassSurface(
-              shape = RoundedCornerShape(14.dp),
-              topColor = GlassSurfaceBright,
-              bottomColor = GlassSurfaceSoft,
-              tintColor = accent.copy(alpha = 0.08f),
-              borderWidth = 1.dp
-            )
-            .clickable { onInspectShift(shiftType) }
-            .padding(10.dp)
-        ) {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val rows = shiftsToShow.chunked(columnCount)
+        Column(modifier = Modifier.fillMaxWidth()) {
+          rows.forEachIndexed { rowIndex, rowShifts ->
+            if (rowIndex > 0) {
+              HorizontalDivider(
+                thickness = 1.5.dp,
+                color = DutySheetBorder.copy(alpha = 0.75f)
+              )
+            }
             Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
             ) {
-              Icon(
-                imageVector = shiftIcon(shiftType),
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(15.dp)
-              )
-              Text(
-                text = "${shiftType.code} ${shiftType.displayName}",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = accent,
-                maxLines = 2
-              )
-            }
-            val summaryLabel = if (isGeneral) {
-              "${cell.assignments.size}/0–$req (General Shed)"
-            } else {
-              val stCode = shiftType.stationArea?.shortCode ?: "ST"
-              "${cell.assignments.size}/$req (PM:${sum.pointsmanFilled} · Shed:${sum.shedFilled} · $stCode:${sum.stationFilled}" +
-                (if (sum.medActive) " · MED:${sum.medFilled}" else "") + ")"
-            }
-            Text(
-              text = summaryLabel,
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-              color = if (sum.isFullyCompliant) SignalEmerald else SafetyAmber
-            )
-
-            if (cell.assignments.isEmpty()) {
-              Text(
-                text = if (isGeneral) "No staff assigned to 08/17 General Shift (0–3 optional)" else "No staff assigned to ${shiftType.code}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-              )
-            } else {
-              Text(
-                text = cell.assignments.joinToString(" · ") { a ->
-                  val tag = when {
-                    a.roleType == SlotRoleType.SHUNTER.name -> " [SH]"
-                    isGeneral -> " [GEN]"
-                    a.roleType == SlotRoleType.POINTSMAN.name -> " [PM]"
-                    a.dutyArea == DutyArea.STATION_SC.name -> " [SC]"
-                    a.dutyArea == DutyArea.STATION_UR.name -> " [UR]"
-                    a.dutyArea == DutyArea.STATION_MED.name -> " [MED]"
-                    else -> ""
-                  }
-                  shortStaffName(a.staffName) + tag
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-              )
+              rowShifts.forEachIndexed { colIndex, shiftType ->
+                if (colIndex > 0) {
+                  VerticalDivider(
+                    thickness = 1.dp,
+                    color = DutySheetBorder.copy(alpha = 0.55f)
+                  )
+                }
+                val cell = dayModel.shiftCells.getValue(shiftType)
+                ShiftRosterColumn(
+                  cell = cell,
+                  showShunter = showShunter,
+                  isWideSingle = shiftsToShow.size == 1,
+                  onClick = { onInspectShift(shiftType) },
+                  modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                )
+              }
+              repeat(columnCount - rowShifts.size) {
+                VerticalDivider(
+                  thickness = 1.dp,
+                  color = DutySheetBorder.copy(alpha = 0.55f)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+              }
             }
           }
         }
@@ -1259,27 +805,538 @@ private fun WeeklyDayRosterGridCard(
 }
 
 @Composable
-private fun WeeklyGridLegendTile() {
+private fun ShiftRosterColumn(
+  cell: DayShiftCellModel,
+  showShunter: Boolean,
+  isWideSingle: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val shiftType = cell.shiftType
+  val groups = remember(cell.assignments) { groupShiftAssignments(cell.assignments) }
+  val accent = shiftAccentColor(shiftType)
+  val sum = cell.summary
+  val isGeneral = shiftType.isGeneralShift
+  val requiredCount = if (isGeneral) {
+    sum.shedMaxTarget
+  } else {
+    sum.pointsmanTarget + sum.shedMinTarget + sum.stationTarget + sum.medTarget
+  }
+  val titleLabel = when (shiftType) {
+    ShiftType.SHIFT_06_14 -> "MORNING"
+    ShiftType.SHIFT_14_22 -> "AFTERNOON"
+    ShiftType.SHIFT_22_06 -> "NIGHT"
+    ShiftType.SHIFT_08_17 -> "SPARE / GEN"
+  }
+  val countLabel = if (isGeneral) "${cell.assignments.size}" else "${cell.assignments.size}/$requiredCount"
+  val countColor = when {
+    isGeneral && cell.assignments.isNotEmpty() -> SignalEmeraldOnContainer
+    isGeneral -> MaterialTheme.colorScheme.onSurfaceVariant
+    sum.isFullyCompliant -> SignalEmeraldOnContainer
+    cell.assignments.isNotEmpty() -> SafetyAmberOnContainer
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+  }
+
+  Column(
+    modifier = modifier
+      .clickable(onClick = onClick)
+      .testTag("weekly_cell_${cell.dutyDate}_${shiftType.name}"),
+    verticalArrangement = Arrangement.SpaceBetween
+  ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      // Shift subheader band
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(DutySheetSubHeaderBg)
+          .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(3.dp),
+          modifier = Modifier.weight(1f)
+        ) {
+          Icon(
+            imageVector = shiftIcon(shiftType),
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(12.dp)
+          )
+          Text(
+            text = "${shiftType.code} $titleLabel",
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontSize = if (isWideSingle) 12.sp else 9.5.sp,
+              lineHeight = if (isWideSingle) 15.sp else 12.sp
+            ),
+            fontWeight = FontWeight.ExtraBold,
+            color = DutySheetNavy,
+            maxLines = 1
+          )
+        }
+        Text(
+          text = countLabel,
+          style = MaterialTheme.typography.labelSmall.copy(fontSize = if (isWideSingle) 11.sp else 9.sp),
+          fontWeight = FontWeight.Bold,
+          color = countColor,
+          modifier = Modifier
+            .background(Color.White.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+        )
+      }
+      HorizontalDivider(thickness = 0.75.dp, color = DutySheetBorder.copy(alpha = 0.55f))
+
+      ShiftStaffBandRows(
+        groups = groups,
+        shiftType = shiftType,
+        showShunter = showShunter,
+        isWideSingle = isWideSingle
+      )
+    }
+
+    // Pointsman bar anchored cleanly at the bottom of the shift cell (just like reference sheet)
+    if (groups.pointsman.isNotEmpty()) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        groups.pointsman.forEach { assignment ->
+          HorizontalDivider(thickness = 0.75.dp, color = DutySheetBorder.copy(alpha = 0.45f))
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(DutySheetPointsmanBg)
+              .padding(horizontal = 6.dp, vertical = if (isWideSingle) 7.dp else 5.dp),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(
+              text = assignment.staffName.trim(),
+              style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = if (isWideSingle) 12.5.sp else 10.5.sp,
+                lineHeight = if (isWideSingle) 16.sp else 13.sp
+              ),
+              fontWeight = FontWeight.Bold,
+              color = DutySheetPointsmanInk,
+              textAlign = TextAlign.Center
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ShiftStaffBandRows(
+  groups: ShiftRoleGroups,
+  shiftType: ShiftType,
+  showShunter: Boolean,
+  isWideSingle: Boolean
+) {
+  val hasAnyRows = groups.shed.isNotEmpty() ||
+    (showShunter && groups.shunter.isNotEmpty()) ||
+    groups.scStation.isNotEmpty() ||
+    groups.urStation.isNotEmpty() ||
+    groups.med.isNotEmpty() ||
+    groups.pointsman.isNotEmpty()
+
+  if (!hasAnyRows) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 6.dp, vertical = 14.dp),
+      contentAlignment = Alignment.Center
+    ) {
+      Text(
+        text = if (shiftType.isGeneralShift) "—" else "No staff assigned",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        textAlign = TextAlign.Center
+      )
+    }
+    return
+  }
+
+  Column(modifier = Modifier.fillMaxWidth()) {
+    // Shed staff — crisp white rows
+    groups.shed.forEachIndexed { idx, assignment ->
+      if (idx > 0) {
+        HorizontalDivider(thickness = 0.5.dp, color = DutySheetBorder.copy(alpha = 0.30f))
+      }
+      RosterNameRow(
+        name = assignment.staffName,
+        background = Color.White,
+        textColor = NavyInk,
+        fontWeight = FontWeight.Medium,
+        isWideSingle = isWideSingle
+      )
+    }
+
+    // Optional Shunter — soft sky blue
+    if (showShunter && groups.shunter.isNotEmpty()) {
+      groups.shunter.forEach { assignment ->
+        HorizontalDivider(thickness = 0.5.dp, color = DutySheetBorder.copy(alpha = 0.35f))
+        RosterNameRow(
+          name = "${assignment.staffName.trim()} (SH)",
+          background = DutySheetShunterBg,
+          textColor = DutySheetShunterInk,
+          fontWeight = FontWeight.SemiBold,
+          isWideSingle = isWideSingle
+        )
+      }
+    }
+
+    // SC Station — soft blue (06/14, 14/22)
+    groups.scStation.forEach { assignment ->
+      HorizontalDivider(thickness = 0.5.dp, color = DutySheetBorder.copy(alpha = 0.35f))
+      RosterNameRow(
+        name = assignment.staffName,
+        background = RailwayCobaltContainer.copy(alpha = 0.85f),
+        textColor = RailwayCobaltOnContainer,
+        fontWeight = FontWeight.Bold,
+        isWideSingle = isWideSingle
+      )
+    }
+
+    // UR Station — soft lavender/purple (22/06)
+    groups.urStation.forEach { assignment ->
+      HorizontalDivider(thickness = 0.5.dp, color = DutySheetBorder.copy(alpha = 0.35f))
+      RosterNameRow(
+        name = assignment.staffName,
+        background = SignalIndigoContainer.copy(alpha = 0.85f),
+        textColor = SignalIndigoOnContainer,
+        fontWeight = FontWeight.Bold,
+        isWideSingle = isWideSingle
+      )
+    }
+
+    // Medchal (MED) — soft green (22/06 Mon–Thu night)
+    groups.med.forEach { assignment ->
+      HorizontalDivider(thickness = 0.5.dp, color = DutySheetBorder.copy(alpha = 0.35f))
+      RosterNameRow(
+        name = assignment.staffName,
+        background = SignalEmeraldContainer.copy(alpha = 0.92f),
+        textColor = SignalEmeraldOnContainer,
+        fontWeight = FontWeight.Bold,
+        isWideSingle = isWideSingle
+      )
+    }
+  }
+}
+
+@Composable
+private fun RosterNameRow(
+  name: String,
+  background: Color,
+  textColor: Color,
+  fontWeight: FontWeight,
+  isWideSingle: Boolean
+) {
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .background(background)
+      .padding(
+        horizontal = if (isWideSingle) 10.dp else 6.dp,
+        vertical = if (isWideSingle) 6.dp else 4.dp
+      ),
+    contentAlignment = Alignment.Center
+  ) {
+    Text(
+      text = name.trim(),
+      style = MaterialTheme.typography.labelSmall.copy(
+        fontSize = if (isWideSingle) 12.5.sp else 10.5.sp,
+        lineHeight = if (isWideSingle) 16.sp else 13.sp
+      ),
+      fontWeight = fontWeight,
+      color = textColor,
+      textAlign = TextAlign.Center
+    )
+  }
+}
+
+@Composable
+private fun WideRosterSheetHeader(
+  weekStart: LocalDate,
+  shiftsToShow: List<ShiftType>,
+  scrollState: ScrollState
+) {
+  val totalWidth = SHEET_DAY_COL_WIDTH + (SHEET_SHIFT_COL_WIDTH * shiftsToShow.size)
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+      .horizontalScroll(scrollState)
+      .width(totalWidth)
+      .border(1.dp, DutySheetBorder, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+  ) {
+    // Top title band matching the exported roster sheet
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .background(DutySheetNavy)
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Text(
+        text = "WEEKLY SHIFT ROSTER & DUTY SCHEDULE",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.ExtraBold,
+        color = Color.White,
+        letterSpacing = 0.6.sp
+      )
+      Text(
+        text = "Week: $weekStart",
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = Color.White.copy(alpha = 0.9f)
+      )
+    }
+
+    HorizontalDivider(thickness = 1.dp, color = DutySheetBorder)
+
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .background(DutySheetNavyBright)
+        .height(IntrinsicSize.Min),
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      SheetHeaderCell(
+        title = "DAY",
+        subtitle = "Date",
+        width = SHEET_DAY_COL_WIDTH
+      )
+      shiftsToShow.forEach { shiftType ->
+        VerticalDivider(thickness = 1.dp, color = DutySheetBorder.copy(alpha = 0.7f))
+        val (title, subtitle) = when (shiftType) {
+          ShiftType.SHIFT_06_14 -> "06:00 – 14:00" to "(MORNING)"
+          ShiftType.SHIFT_14_22 -> "14:00 – 22:00" to "(AFTERNOON)"
+          ShiftType.SHIFT_22_06 -> "22:00 – 06:00" to "(NIGHT)"
+          ShiftType.SHIFT_08_17 -> "SPARE / GENERAL" to "08:00 – 17:00"
+        }
+        SheetHeaderCell(
+          title = title,
+          subtitle = subtitle,
+          width = SHEET_SHIFT_COL_WIDTH
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun SheetHeaderCell(
+  title: String,
+  subtitle: String,
+  width: Dp
+) {
+  Column(
+    modifier = Modifier
+      .width(width)
+      .padding(horizontal = 6.dp, vertical = 8.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center
+  ) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+      fontWeight = FontWeight.ExtraBold,
+      color = Color.White,
+      textAlign = TextAlign.Center
+    )
+    Text(
+      text = subtitle,
+      style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+      color = Color.White.copy(alpha = 0.85f),
+      textAlign = TextAlign.Center
+    )
+  }
+}
+
+@Composable
+private fun WideRosterSheetDayRow(
+  dayModel: DayRosterSummaryModel,
+  isSelected: Boolean,
+  shiftsToShow: List<ShiftType>,
+  showShunter: Boolean,
+  scrollState: ScrollState,
+  onSelectDay: () -> Unit,
+  onInspectShift: (ShiftType) -> Unit
+) {
+  val totalWidth = SHEET_DAY_COL_WIDTH + (SHEET_SHIFT_COL_WIDTH * shiftsToShow.size)
+  val dayName = remember(dayModel.dutyDate) {
+    dayModel.dutyDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()).uppercase()
+  }
+  val dateStr = remember(dayModel.dutyDate) {
+    dayModel.dutyDate.format(DateTimeFormatter.ofPattern("dd-MMM-yyyy"))
+  }
+
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .horizontalScroll(scrollState)
+      .width(totalWidth)
+      .border(width = 0.75.dp, color = DutySheetBorder)
+      .testTag("weekly_sheet_row_${dayModel.dutyDate}")
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(IntrinsicSize.Min)
+    ) {
+      // Sticky-feel Day column
+      Column(
+        modifier = Modifier
+          .width(SHEET_DAY_COL_WIDTH)
+          .fillMaxHeight()
+          .background(if (isSelected) RailwayCobaltContainer else DutySheetSubHeaderBg)
+          .clickable(onClick = onSelectDay)
+          .padding(horizontal = 6.dp, vertical = 10.dp)
+          .testTag("weekly_day_cell_${dayModel.dutyDate}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+          Text(
+            text = dayName,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+            fontWeight = FontWeight.ExtraBold,
+            color = DutySheetNavy,
+            textAlign = TextAlign.Center
+          )
+          if (dayModel.isLocked) {
+            Icon(
+              imageVector = Icons.Default.Lock,
+              contentDescription = "Locked",
+              tint = SignalEmerald,
+              modifier = Modifier.size(11.dp)
+            )
+          }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = dateStr,
+          style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+          color = NavyInk.copy(alpha = 0.8f),
+          textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+          text = "L:${dayModel.onLeaveStaff.size} · R:${dayModel.onRestStaff.size}",
+          style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center
+        )
+      }
+
+      shiftsToShow.forEach { shiftType ->
+        VerticalDivider(thickness = 1.dp, color = DutySheetBorder)
+        val cell = dayModel.shiftCells.getValue(shiftType)
+        val groups = remember(cell.assignments) { groupShiftAssignments(cell.assignments) }
+
+        Column(
+          modifier = Modifier
+            .width(SHEET_SHIFT_COL_WIDTH)
+            .fillMaxHeight()
+            .background(Color.White)
+            .clickable { onInspectShift(shiftType) }
+            .testTag("weekly_cell_${cell.dutyDate}_${shiftType.name}"),
+          verticalArrangement = Arrangement.SpaceBetween
+        ) {
+          ShiftStaffBandRows(
+            groups = groups,
+            shiftType = shiftType,
+            showShunter = showShunter,
+            isWideSingle = false
+          )
+
+          if (groups.pointsman.isNotEmpty()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+              groups.pointsman.forEach { assignment ->
+                HorizontalDivider(thickness = 0.75.dp, color = DutySheetBorder.copy(alpha = 0.45f))
+                Box(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .background(DutySheetPointsmanBg)
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                  contentAlignment = Alignment.Center
+                ) {
+                  Text(
+                    text = assignment.staffName.trim(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = DutySheetPointsmanInk,
+                    textAlign = TextAlign.Center
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WeeklyGridLegendTile(showShunter: Boolean) {
   GlassTile(
     shape = RoundedCornerShape(18.dp),
     topColor = GlassSurfaceBright,
     bottomColor = GlassSurfaceSoft
   ) {
-    Row(
+    Column(
       modifier = Modifier
         .fillMaxWidth()
         .padding(horizontal = 12.dp, vertical = 10.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        LegendColorChip("Shed", Color.White, NavyInk)
+        LegendColorChip("SC Station", RailwayCobaltContainer, RailwayCobaltOnContainer)
+        LegendColorChip("UR Station", SignalIndigoContainer, SignalIndigoOnContainer)
+        LegendColorChip("MED Night", SignalEmeraldContainer, SignalEmeraldOnContainer)
+        LegendColorChip("Pointsman", DutySheetPointsmanBg, DutySheetPointsmanInk)
+        if (showShunter) {
+          LegendColorChip("Shunter", DutySheetShunterBg, DutySheetShunterInk)
+        }
+      }
       Text(
-        text = "Tap any shift cell (22/06, 06/14, 14/22, 08/17) for full breakdown · P=Pointsman · S=Shed · SC/UR/M=Station · Gen=08/17",
+        text = "Tap any shift block to inspect details & open Day Slots",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth()
+        textAlign = TextAlign.Center
       )
     }
+  }
+}
+
+@Composable
+private fun LegendColorChip(
+  label: String,
+  bgColor: Color,
+  inkColor: Color
+) {
+  Box(
+    modifier = Modifier
+      .background(bgColor, RoundedCornerShape(8.dp))
+      .border(0.75.dp, DutySheetBorder.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+      .padding(horizontal = 8.dp, vertical = 4.dp)
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+      fontWeight = FontWeight.Bold,
+      color = inkColor
+    )
   }
 }
 
@@ -1298,26 +1355,9 @@ private fun WeeklyShiftCellDetailDialog(
     shiftType.startDateForDutyDate(dayModel.dutyDate)
   }
 
-  val pmList = remember(cell.assignments) {
-    cell.assignments.filter { it.dutyArea == DutyArea.SHED.name && it.roleType == SlotRoleType.POINTSMAN.name }
-  }
-  val shunterList = remember(cell.assignments) {
-    cell.assignments.filter { it.dutyArea == DutyArea.SHED.name && it.roleType == SlotRoleType.SHUNTER.name }
-  }
-  val shedList = remember(cell.assignments) {
-    cell.assignments.filter {
-      it.dutyArea == DutyArea.SHED.name &&
-        it.roleType != SlotRoleType.POINTSMAN.name &&
-        it.roleType != SlotRoleType.SHUNTER.name
-    }
-  }
-  val stationList = remember(cell.assignments) {
-    cell.assignments.filter {
-      it.dutyArea == DutyArea.STATION_SC.name || it.dutyArea == DutyArea.STATION_UR.name
-    }
-  }
-  val medList = remember(cell.assignments) {
-    cell.assignments.filter { it.dutyArea == DutyArea.STATION_MED.name }
+  val groups = remember(cell.assignments) { groupShiftAssignments(cell.assignments) }
+  val stationList = remember(groups) {
+    if (shiftType == ShiftType.SHIFT_22_06) groups.urStation else groups.scStation
   }
 
   AlertDialog(
@@ -1362,34 +1402,34 @@ private fun WeeklyShiftCellDetailDialog(
         )
 
         if (shiftType.isGeneralShift) {
-          if (shunterList.isNotEmpty()) {
+          if (groups.shunter.isNotEmpty()) {
             ShiftAreaSection(
-              title = "General Shift Shunter (${shunterList.size}/1)",
-              assignments = shunterList,
+              title = "General Shift Shunter (${groups.shunter.size}/1)",
+              assignments = groups.shunter,
               staffById = staffById
             )
           }
           ShiftAreaSection(
             title = "General Shift Shed Personnel (${sum.shedFilled}/0–3)",
-            assignments = shedList,
+            assignments = groups.shed,
             staffById = staffById
           )
         } else {
           ShiftAreaSection(
             title = "Pointsman (${sum.pointsmanFilled}/1)",
-            assignments = pmList,
+            assignments = groups.pointsman,
             staffById = staffById
           )
-          if (shunterList.isNotEmpty()) {
+          if (groups.shunter.isNotEmpty()) {
             ShiftAreaSection(
-              title = "Shunter (${shunterList.size}/1)",
-              assignments = shunterList,
+              title = "Shunter (${groups.shunter.size}/1)",
+              assignments = groups.shunter,
               staffById = staffById
             )
           }
           ShiftAreaSection(
             title = "Shed Duty (${sum.shedFilled}/3–5)",
-            assignments = shedList,
+            assignments = groups.shed,
             staffById = staffById
           )
           shiftType.stationArea?.let { stArea ->
@@ -1402,7 +1442,7 @@ private fun WeeklyShiftCellDetailDialog(
           if (sum.medActive) {
             ShiftAreaSection(
               title = "Medchal (MED) Night Duty (${sum.medFilled}/1 · Mon–Thu Night)",
-              assignments = medList,
+              assignments = groups.med,
               staffById = staffById
             )
           } else if (shiftType == ShiftType.SHIFT_22_06) {
@@ -1422,13 +1462,13 @@ private fun WeeklyShiftCellDetailDialog(
         )
         Text(
           text = "On Leave (${dayModel.onLeaveStaff.size}): " +
-            if (dayModel.onLeaveStaff.isEmpty()) "None" else dayModel.onLeaveStaff.joinToString(", ") { shortStaffName(it.name) },
+            if (dayModel.onLeaveStaff.isEmpty()) "None" else dayModel.onLeaveStaff.joinToString(", ") { it.name },
           style = MaterialTheme.typography.bodySmall,
           color = SignalCrimsonOnContainer
         )
         Text(
           text = "Weekly Rest (${dayModel.onRestStaff.size}): " +
-            if (dayModel.onRestStaff.isEmpty()) "None" else dayModel.onRestStaff.joinToString(", ") { shortStaffName(it.name) },
+            if (dayModel.onRestStaff.isEmpty()) "None" else dayModel.onRestStaff.joinToString(", ") { it.name },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1488,20 +1528,6 @@ private fun ShiftAreaSection(
         )
       }
     }
-  }
-}
-
-private fun shortStaffName(fullName: String): String {
-  val trimmed = fullName.trim()
-  if (trimmed.length <= 13) return trimmed
-  val parts = trimmed.split("\\s+".toRegex()).filter { it.isNotBlank() }
-  if (parts.size <= 1) return trimmed.take(12)
-  val longest = parts.maxByOrNull { it.length } ?: parts.last()
-  val firstPart = parts.first()
-  return if (firstPart.length <= 3 && parts.size >= 2) {
-    "$firstPart ${parts[1].take(9)}"
-  } else {
-    "${firstPart.take(9)} ${longest.take(1)}."
   }
 }
 
