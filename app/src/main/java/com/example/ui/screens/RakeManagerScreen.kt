@@ -316,19 +316,32 @@ fun RakeManagerScreen(
             } else {
               "Schedule"
             }
-            val scheduleTabLabel = if (roleAccess.canApproveRakeDrafts && pendingRakeDraftsCount > 0) {
-              "$baseScheduleLabel · $pendingRakeDraftsCount"
-            } else {
-              baseScheduleLabel
-            }
             Text(
-              text = scheduleTabLabel,
+              text = baseScheduleLabel,
               style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.Bold,
               color = if (scheduleSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
-              overflow = TextOverflow.Ellipsis
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false)
             )
+            if (roleAccess.canApproveRakeDrafts && pendingRakeDraftsCount > 0) {
+              Spacer(modifier = Modifier.width(4.dp))
+              Surface(
+                shape = RoundedCornerShape(50),
+                color = if (scheduleSelected) Color.White else com.example.ui.theme.SafetyAmber,
+                modifier = Modifier.testTag("rake_subtab_schedule_pending_badge")
+              ) {
+                Text(
+                  text = pendingRakeDraftsCount.toString(),
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.ExtraBold,
+                  color = if (scheduleSelected) RailwayCobalt else Color.White,
+                  maxLines = 1,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                )
+              }
+            }
           }
         }
       }

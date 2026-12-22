@@ -198,7 +198,10 @@ fun DashboardTodayScheduleCard(
       null
     } else {
       val pendingForDate = rakeDrafts
-        .filter { it.scheduleDate == docId && it.statusEnum == DutyDraftStatus.PENDING }
+        .filter {
+          RakeScheduleEngine.normalizeIsoDate(it.scheduleDate) == docId &&
+            it.statusEnum == DutyDraftStatus.PENDING
+        }
         .sortedByDescending { (it.updatedAt ?: it.createdAt)?.seconds ?: 0L }
       if (canDraftSchedule && currentActorUid.isNotBlank()) {
         pendingForDate.firstOrNull { it.submittedByUid == currentActorUid } ?: pendingForDate.firstOrNull()

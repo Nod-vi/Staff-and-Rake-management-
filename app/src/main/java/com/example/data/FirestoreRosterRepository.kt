@@ -257,10 +257,11 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     emitAll(
       col.snapshots()
         .map { snapshot ->
-          snapshot.toObjects(
-            DutyApprovalRequest::class.java,
-            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-          ).sortedWith(
+          snapshot.documents.mapNotNull { doc ->
+            runCatching { doc.toSafeDutyApprovalRequest() }
+              .onFailure { android.util.Log.w("FirestoreRosterRepo", "Skipping malformed dutyDraft doc ${doc.id}", it) }
+              .getOrNull()
+          }.sortedWith(
             compareBy<DutyApprovalRequest>(
               { it.statusEnum != DutyDraftStatus.PENDING },
               { it.dutyDate }
@@ -3973,6 +3974,63 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       reviewedByUid = data["reviewedByUid"].asSafeString(),
       reviewedByName = data["reviewedByName"].asSafeString(),
       reviewNotes = data["reviewNotes"].asSafeString(),
+      createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
+      updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
+    )
+  }
+
+  private fun DocumentSnapshot.toSafeDutyApprovalRequest(): DutyApprovalRequest {
+    val data = getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+    val rawSlots = data["proposedSlots"] as? List<*>
+    val safeSlots = rawSlots.orEmpty().mapNotNull { entry ->
+      val map = entry as? Map<*, *> ?: return@mapNotNull null
+      val slotId = map["slotId"].asSafeString()
+      val staffId = map["staffId"].asSafeString()
+      if (slotId.isBlank() && staffId.isBlank()) return@mapNotNull null
+      com.example.model.DraftSlotEntry(
+        slotId = slotId,
+        date = map["date"].asSafeString(),
+        shiftType = map["shiftType"].asSafeString(com.example.model.ShiftType.SHIFT_06_14.name),
+        dutyArea = map["dutyArea"].asSafeString(com.example.model.DutyArea.SHED.name),
+        roleType = map["roleType"].asSafeString(com.example.model.SlotRoleType.GENERAL_DUTY.name),
+        slotIndex = map["slotIndex"].asSafeLong(0L),
+        staffId = staffId,
+        staffName = map["staffName"].asSafeString(),
+        isEmergencyOverride = map["isEmergencyOverride"].asSafeBoolean(
+          map["emergencyOverride"].asSafeBoolean(false)
+        ),
+        overrideReason = map["overrideReason"].asSafeString()
+      )
+    }
+    val rawDispositions = data["unassignedDispositions"] as? List<*>
+    val safeDispositions = rawDispositions.orEmpty().mapNotNull { entry ->
+      val map = entry as? Map<*, *> ?: return@mapNotNull null
+      val staffId = map["staffId"].asSafeString()
+      val staffName = map["staffName"].asSafeString()
+      if (staffId.isBlank() && staffName.isBlank()) return@mapNotNull null
+      com.example.model.UnassignedStaffDispositionEntry(
+        staffId = staffId,
+        staffName = staffName,
+        disposition = map["disposition"].asSafeString(com.example.model.UnassignedStaffDisposition.REST.name)
+      )
+    }
+    val resolvedDate = sequenceOf(
+      data["dutyDate"].asSafeString(),
+      data["date"].asSafeString(),
+      data["scheduleDate"].asSafeString()
+    ).firstOrNull { it.isNotBlank() }.orEmpty()
+    return DutyApprovalRequest(
+      id = id,
+      depotId = data["depotId"].asSafeString(depotId),
+      dutyDate = resolvedDate,
+      status = data["status"].asSafeString(DutyDraftStatus.PENDING.name),
+      submittedByUid = data["submittedByUid"].asSafeString(),
+      submittedByName = data["submittedByName"].asSafeString(),
+      reviewedByUid = data["reviewedByUid"].asSafeString(),
+      reviewedByName = data["reviewedByName"].asSafeString(),
+      reviewNotes = data["reviewNotes"].asSafeString(),
+      proposedSlots = safeSlots,
+      unassignedDispositions = safeDispositions,
       createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
       updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
     )

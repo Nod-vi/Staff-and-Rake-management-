@@ -110,12 +110,17 @@ import com.example.ui.theme.RailwayCobaltOnContainer
 import com.example.ui.theme.SafetyAmber
 import com.example.ui.theme.SafetyAmberContainer
 import com.example.ui.theme.SafetyAmberOnContainer
+import com.example.ui.theme.SignalCrimson
+import com.example.ui.theme.SignalCrimsonContainer
 import com.example.ui.theme.SignalCrimsonOnContainer
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
 import com.example.ui.theme.SignalIndigoContainer
 import com.example.ui.theme.SignalIndigoOnContainer
+import com.example.ui.theme.SignalOrange
+import com.example.ui.theme.SignalOrangeContainer
+import com.example.ui.theme.SignalOrangeOnContainer
 import com.example.ui.theme.liquidGlassAccent
 import com.example.ui.theme.liquidGlassSurface
 import java.time.DayOfWeek
@@ -134,11 +139,17 @@ private val ALL_ROSTER_SHIFTS = listOf(
 
 private val SHEET_DAY_COL_WIDTH = 98.dp
 private val SHEET_SHIFT_COL_WIDTH = 172.dp
+private val SHEET_REST_LEAVE_COL_WIDTH = 168.dp
 
 private enum class CalendarGridMode(val label: String) {
   FULL_ROSTER("Full Roster"),
   WIDE_SHEET("Wide Sheet")
 }
+
+private data class DayLeaveDisplayItem(
+  val staff: StaffMember,
+  val leaveTypeCode: String
+)
 
 private data class DayShiftCellModel(
   val dutyDate: LocalDate,
@@ -152,6 +163,7 @@ private data class DayRosterSummaryModel(
   val isLocked: Boolean,
   val shiftCells: Map<ShiftType, DayShiftCellModel>,
   val onLeaveStaff: List<StaffMember>,
+  val onLeaveItems: List<DayLeaveDisplayItem>,
   val onRestStaff: List<StaffMember>
 )
 
@@ -257,18 +269,28 @@ fun WeeklyRosterCalendarGrid(
       val isLocked = dutyDateStr in lockDateSet ||
         shiftCells.values.any { cell -> cell.assignments.any { it.approvedLocked } }
 
-      val onLeave = activeDutyStaff.filter { member ->
-        leaves.any { it.staffId == member.id && it.isBlockingDate(dutyDateStr) }
-      }
-      val onRest = activeDutyStaff.filter { member ->
-        member.restDayEnum.dayOfWeek == dutyDate.dayOfWeek
-      }
+      val onLeaveItems = activeDutyStaff.mapNotNull { member ->
+        val matchingLeave = leaves.firstOrNull { it.staffId == member.id && it.isBlockingDate(dutyDateStr) }
+          ?: return@mapNotNull null
+        DayLeaveDisplayItem(
+          staff = member,
+          leaveTypeCode = matchingLeave.leaveTypeEnum.code
+        )
+      }.sortedWith(compareBy<DayLeaveDisplayItem> { it.staff.serialNo }.thenBy { it.staff.name })
+      val onLeave = onLeaveItems.map { it.staff }
+      val onLeaveIds = onLeave.mapTo(HashSet()) { it.id }
+      val onRest = activeDutyStaff
+        .filter { member ->
+          member.restDayEnum.dayOfWeek == dutyDate.dayOfWeek && member.id !in onLeaveIds
+        }
+        .sortedWith(compareBy<StaffMember> { it.serialNo }.thenBy { it.name })
 
       DayRosterSummaryModel(
         dutyDate = dutyDate,
         isLocked = isLocked,
         shiftCells = shiftCells,
         onLeaveStaff = onLeave,
+        onLeaveItems = onLeaveItems,
         onRestStaff = onRest
       )
     }
@@ -803,51 +825,96 @@ private fun FullRosterDayCard(
       }
 
       BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val columnCount = when {
-          shiftsToShow.size == 1 -> 1
-          maxWidth >= 600.dp -> 4
-          else -> 2
-        }
-        val rows = shiftsToShow.chunked(columnCount)
-        Column(modifier = Modifier.fillMaxWidth()) {
-          rows.forEachIndexed { rowIndex, rowShifts ->
-            if (rowIndex > 0) {
-              HorizontalDivider(
-                thickness = 1.5.dp,
-                color = DutySheetBorder.copy(alpha = 0.75f)
-              )
-            }
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-            ) {
-              rowShifts.forEachIndexed { colIndex, shiftType ->
-                if (colIndex > 0) {
-                  VerticalDivider(
-                    thickness = 1.dp,
-                    color = DutySheetBorder.copy(alpha = 0.55f)
-                  )
-                }
-                val cell = dayModel.shiftCells.getValue(shiftType)
-                ShiftRosterColumn(
-                  cell = cell,
-                  showShunter = showShunter,
-                  isWideSingle = shiftsToShow.size == 1,
-                  onClick = { onInspectShift(shiftType) },
-                  modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                )
-              }
-              repeat(columnCount - rowShifts.size) {
+        val showSideRestLeave = (shiftsToShow.size == 1 && maxWidth >= 420.dp) ||
+          (shiftsToShow.size > 1 && maxWidth >= 600.dp)
+        if (showSideRestLeave) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(IntrinsicSize.Min)
+          ) {
+            shiftsToShow.forEachIndexed { colIndex, shiftType ->
+              if (colIndex > 0) {
                 VerticalDivider(
                   thickness = 1.dp,
                   color = DutySheetBorder.copy(alpha = 0.55f)
                 )
-                Spacer(modifier = Modifier.weight(1f))
+              }
+              val cell = dayModel.shiftCells.getValue(shiftType)
+              ShiftRosterColumn(
+                cell = cell,
+                showShunter = showShunter,
+                isWideSingle = shiftsToShow.size == 1,
+                onClick = { onInspectShift(shiftType) },
+                modifier = Modifier
+                  .weight(1f)
+                  .fillMaxHeight()
+              )
+            }
+            VerticalDivider(
+              thickness = 1.dp,
+              color = DutySheetBorder.copy(alpha = 0.65f)
+            )
+            RestLeaveColumn(
+              dayModel = dayModel,
+              isWideSingle = shiftsToShow.size == 1,
+              modifier = Modifier
+                .weight(if (shiftsToShow.size == 1) 0.9f else 0.95f)
+                .fillMaxHeight()
+            )
+          }
+        } else {
+          val columnCount = if (shiftsToShow.size == 1) 1 else 2
+          val rows = shiftsToShow.chunked(columnCount)
+          Column(modifier = Modifier.fillMaxWidth()) {
+            rows.forEachIndexed { rowIndex, rowShifts ->
+              if (rowIndex > 0) {
+                HorizontalDivider(
+                  thickness = 1.5.dp,
+                  color = DutySheetBorder.copy(alpha = 0.75f)
+                )
+              }
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(IntrinsicSize.Min)
+              ) {
+                rowShifts.forEachIndexed { colIndex, shiftType ->
+                  if (colIndex > 0) {
+                    VerticalDivider(
+                      thickness = 1.dp,
+                      color = DutySheetBorder.copy(alpha = 0.55f)
+                    )
+                  }
+                  val cell = dayModel.shiftCells.getValue(shiftType)
+                  ShiftRosterColumn(
+                    cell = cell,
+                    showShunter = showShunter,
+                    isWideSingle = shiftsToShow.size == 1,
+                    onClick = { onInspectShift(shiftType) },
+                    modifier = Modifier
+                      .weight(1f)
+                      .fillMaxHeight()
+                  )
+                }
+                repeat(columnCount - rowShifts.size) {
+                  VerticalDivider(
+                    thickness = 1.dp,
+                    color = DutySheetBorder.copy(alpha = 0.55f)
+                  )
+                  Spacer(modifier = Modifier.weight(1f))
+                }
               }
             }
+            HorizontalDivider(
+              thickness = 1.5.dp,
+              color = DutySheetBorder.copy(alpha = 0.75f)
+            )
+            RestLeaveColumn(
+              dayModel = dayModel,
+              isWideSingle = true,
+              modifier = Modifier.fillMaxWidth()
+            )
           }
         }
       }
@@ -1105,12 +1172,167 @@ private fun RosterNameRow(
 }
 
 @Composable
+private fun RestLeaveColumn(
+  dayModel: DayRosterSummaryModel,
+  isWideSingle: Boolean,
+  modifier: Modifier = Modifier
+) {
+  val totalCount = dayModel.onLeaveItems.size + dayModel.onRestStaff.size
+  Column(
+    modifier = modifier
+      .background(Color.White)
+      .testTag("weekly_rest_leave_col_${dayModel.dutyDate}")
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .background(DutySheetSubHeaderBg)
+        .padding(horizontal = 6.dp, vertical = 5.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+      Text(
+        text = "REST / LEAVE",
+        style = MaterialTheme.typography.labelSmall.copy(
+          fontSize = if (isWideSingle) 11.5.sp else 9.5.sp,
+          lineHeight = if (isWideSingle) 14.sp else 12.sp
+        ),
+        fontWeight = FontWeight.ExtraBold,
+        color = DutySheetNavy,
+        maxLines = 1,
+        modifier = Modifier.weight(1f)
+      )
+      Text(
+        text = "L:${dayModel.onLeaveItems.size} · R:${dayModel.onRestStaff.size}",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = if (isWideSingle) 10.5.sp else 9.sp),
+        fontWeight = FontWeight.Bold,
+        color = when {
+          totalCount == 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+          dayModel.onLeaveItems.isNotEmpty() -> SignalCrimsonOnContainer
+          else -> SignalOrangeOnContainer
+        },
+        modifier = Modifier
+          .background(Color.White.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+          .padding(horizontal = 4.dp, vertical = 1.dp)
+      )
+    }
+    HorizontalDivider(thickness = 0.75.dp, color = DutySheetBorder.copy(alpha = 0.55f))
+    RestLeaveBandRows(
+      dayModel = dayModel,
+      isWideSingle = isWideSingle
+    )
+  }
+}
+
+@Composable
+private fun RestLeaveBandRows(
+  dayModel: DayRosterSummaryModel,
+  isWideSingle: Boolean
+) {
+  if (dayModel.onLeaveItems.isEmpty() && dayModel.onRestStaff.isEmpty()) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 6.dp, vertical = 14.dp),
+      contentAlignment = Alignment.Center
+    ) {
+      Text(
+        text = "—",
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        textAlign = TextAlign.Center
+      )
+    }
+    return
+  }
+
+  Column(modifier = Modifier.fillMaxWidth()) {
+    // Leave staff — crimson tint + crisp red left indicator bar
+    dayModel.onLeaveItems.forEachIndexed { idx, item ->
+      if (idx > 0) {
+        HorizontalDivider(thickness = 0.5.dp, color = DutySheetBorder.copy(alpha = 0.35f))
+      }
+      val label = if (item.leaveTypeCode.isNotBlank()) {
+        "${item.staff.name.trim()} (${item.leaveTypeCode})"
+      } else {
+        "${item.staff.name.trim()} (Leave)"
+      }
+      TintedStatusNameRow(
+        label = label,
+        background = SignalCrimsonContainer.copy(alpha = 0.92f),
+        accentBarColor = SignalCrimson,
+        textColor = SignalCrimsonOnContainer,
+        isWideSingle = isWideSingle
+      )
+    }
+
+    // Weekly Rest staff — warm orange tint + crisp orange left indicator bar
+    dayModel.onRestStaff.forEachIndexed { idx, member ->
+      if (idx > 0 || dayModel.onLeaveItems.isNotEmpty()) {
+        HorizontalDivider(thickness = 0.5.dp, color = DutySheetBorder.copy(alpha = 0.35f))
+      }
+      TintedStatusNameRow(
+        label = "${member.name.trim()} (Rest)",
+        background = SignalOrangeContainer.copy(alpha = 0.92f),
+        accentBarColor = SignalOrange,
+        textColor = SignalOrangeOnContainer,
+        isWideSingle = isWideSingle
+      )
+    }
+  }
+}
+
+@Composable
+private fun TintedStatusNameRow(
+  label: String,
+  background: Color,
+  accentBarColor: Color,
+  textColor: Color,
+  isWideSingle: Boolean
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .height(IntrinsicSize.Min)
+      .background(background),
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    Box(
+      modifier = Modifier
+        .width(3.dp)
+        .fillMaxHeight()
+        .background(accentBarColor)
+    )
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .padding(
+          horizontal = if (isWideSingle) 10.dp else 6.dp,
+          vertical = if (isWideSingle) 6.dp else 4.dp
+        ),
+      contentAlignment = Alignment.Center
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.copy(
+          fontSize = if (isWideSingle) 12.sp else 10.5.sp,
+          lineHeight = if (isWideSingle) 15.sp else 13.sp
+        ),
+        fontWeight = FontWeight.Bold,
+        color = textColor,
+        textAlign = TextAlign.Center
+      )
+    }
+  }
+}
+
+@Composable
 private fun WideRosterSheetHeader(
   weekStart: LocalDate,
   shiftsToShow: List<ShiftType>,
   scrollState: ScrollState
 ) {
-  val totalWidth = SHEET_DAY_COL_WIDTH + (SHEET_SHIFT_COL_WIDTH * shiftsToShow.size)
+  val totalWidth = SHEET_DAY_COL_WIDTH + (SHEET_SHIFT_COL_WIDTH * shiftsToShow.size) + SHEET_REST_LEAVE_COL_WIDTH
   Column(
     modifier = Modifier
       .fillMaxWidth()
@@ -1171,6 +1393,12 @@ private fun WideRosterSheetHeader(
           width = SHEET_SHIFT_COL_WIDTH
         )
       }
+      VerticalDivider(thickness = 1.dp, color = DutySheetBorder.copy(alpha = 0.7f))
+      SheetHeaderCell(
+        title = "REST / LEAVE",
+        subtitle = "Weekly Rest · Leave",
+        width = SHEET_REST_LEAVE_COL_WIDTH
+      )
     }
   }
 }
@@ -1214,7 +1442,7 @@ private fun WideRosterSheetDayRow(
   onSelectDay: () -> Unit,
   onInspectShift: (ShiftType) -> Unit
 ) {
-  val totalWidth = SHEET_DAY_COL_WIDTH + (SHEET_SHIFT_COL_WIDTH * shiftsToShow.size)
+  val totalWidth = SHEET_DAY_COL_WIDTH + (SHEET_SHIFT_COL_WIDTH * shiftsToShow.size) + SHEET_REST_LEAVE_COL_WIDTH
   val dayName = remember(dayModel.dutyDate) {
     dayModel.dutyDate.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()).uppercase()
   }
@@ -1328,6 +1556,20 @@ private fun WideRosterSheetDayRow(
           }
         }
       }
+
+      VerticalDivider(thickness = 1.dp, color = DutySheetBorder)
+      Column(
+        modifier = Modifier
+          .width(SHEET_REST_LEAVE_COL_WIDTH)
+          .fillMaxHeight()
+          .background(Color.White)
+          .testTag("weekly_sheet_rest_leave_${dayModel.dutyDate}")
+      ) {
+        RestLeaveBandRows(
+          dayModel = dayModel,
+          isWideSingle = false
+        )
+      }
     }
   }
 }
@@ -1359,6 +1601,8 @@ private fun WeeklyGridLegendTile(showShunter: Boolean) {
         if (showShunter) {
           LegendColorChip("Shunter", DutySheetShunterBg, DutySheetShunterInk)
         }
+        LegendColorChip("Leave", SignalCrimsonContainer, SignalCrimsonOnContainer)
+        LegendColorChip("Rest", SignalOrangeContainer, SignalOrangeOnContainer)
       }
       Text(
         text = "Tap any shift block to inspect details & open Day Slots",
