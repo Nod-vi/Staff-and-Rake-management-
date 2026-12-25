@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -241,6 +242,9 @@ object WeeklyRosterExporter {
   fun buildFileName(data: WeeklyRosterSheetData): String =
     "PPIO_Weekly_Roster_${data.weekStartDate}_to_${data.weekEndDate}.pdf"
 
+  fun buildImageFileName(data: WeeklyRosterSheetData): String =
+    "PPIO_Weekly_Roster_${data.weekStartDate}_to_${data.weekEndDate}.png"
+
   fun buildPlainTextSummary(data: WeeklyRosterSheetData): String = buildString {
     appendLine("*WEEKLY SHIFT ROSTER & DUTY SCHEDULE*")
     appendLine(
@@ -352,15 +356,78 @@ object WeeklyRosterExporter {
     }
   }
 
+  suspend fun createImageFile(context: Context, data: WeeklyRosterSheetData): File = withContext(Dispatchers.IO) {
+    val dir = File(context.cacheDir, "shared_duties").apply { mkdirs() }
+    val outFile = File(dir, buildImageFileName(data))
+
+    // Render 1.5x A4 canvas (1785 x 2526) for sharp text & borders when shared on WhatsApp/gallery
+    val pageWidth = 1190f
+    val pageHeight = 1684f
+    val scale = 1.5f
+    val bitmap = Bitmap.createBitmap(
+      (pageWidth * scale).toInt(),
+      (pageHeight * scale).toInt(),
+      Bitmap.Config.ARGB_8888
+    )
+    try {
+      val canvas = Canvas(bitmap)
+      canvas.scale(scale, scale)
+      drawRosterPage(
+        canvas = canvas,
+        pageWidth = pageWidth,
+        pageHeight = pageHeight,
+        data = data,
+        daysOnPage = data.days
+      )
+      FileOutputStream(outFile).use { fos ->
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+      }
+    } finally {
+      bitmap.recycle()
+    }
+    outFile
+  }
+
   fun sharePdf(context: Context, file: File, data: WeeklyRosterSheetData) {
     val uri = getShareUri(context, file)
-    DailyDutiesExporter.launchFileShare(
+    launchWeeklyShare(
       context = context,
       fileUri = uri,
       mimeType = "application/pdf",
       captionText = buildPlainTextSummary(data),
-      chooserTitle = "Share Weekly Roster PDF"
+      chooserTitle = "Share Weekly Roster PDF",
+      clipLabel = "Weekly Roster PDF"
     )
+  }
+
+  fun shareImage(context: Context, file: File, data: WeeklyRosterSheetData) {
+    val uri = getShareUri(context, file)
+    launchWeeklyShare(
+      context = context,
+      fileUri = uri,
+      mimeType = "image/png",
+      captionText = buildPlainTextSummary(data),
+      chooserTitle = "Share Weekly Roster Image",
+      clipLabel = "Weekly Roster Image"
+    )
+  }
+
+  private fun launchWeeklyShare(
+    context: Context,
+    fileUri: Uri,
+    mimeType: String,
+    captionText: String,
+    chooserTitle: String,
+    clipLabel: String
+  ) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+      type = mimeType
+      putExtra(Intent.EXTRA_STREAM, fileUri)
+      putExtra(Intent.EXTRA_TEXT, captionText)
+      clipData = ClipData.newRawUri(clipLabel, fileUri)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, chooserTitle))
   }
 
   private data class DayRowGeometry(

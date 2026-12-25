@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,10 +21,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,6 +92,7 @@ fun WeeklyRosterDownloadDialog(
   val selectedStartDate = remember(selectedStartDateEpoch) { LocalDate.ofEpochDay(selectedStartDateEpoch) }
 
   var showStartDatePicker by remember { mutableStateOf(false) }
+  var showShareFormatDialog by remember { mutableStateOf(false) }
   var isGenerating by remember { mutableStateOf(false) }
   var lastDownloadResult by remember { mutableStateOf<WeeklyRosterDownloadResult?>(null) }
 
@@ -368,20 +373,7 @@ fun WeeklyRosterDownloadDialog(
 
           if (canSharePdf) {
             OutlinedButton(
-              onClick = {
-                coroutineScope.launch {
-                  isGenerating = true
-                  try {
-                    val file = lastDownloadResult?.cacheFile
-                      ?: WeeklyRosterExporter.createPdfFile(context, weeklyData)
-                    WeeklyRosterExporter.sharePdf(context, file, weeklyData)
-                  } catch (e: Exception) {
-                    onNotifyMessage("Share failed: ${e.localizedMessage ?: "Unable to share PDF"}")
-                  } finally {
-                    isGenerating = false
-                  }
-                }
-              },
+              onClick = { showShareFormatDialog = true },
               enabled = !isGenerating,
               modifier = Modifier
                 .heightIn(min = 48.dp)
@@ -441,6 +433,183 @@ fun WeeklyRosterDownloadDialog(
       }
     ) {
       DatePicker(state = datePickerState)
+    }
+  }
+
+  if (showShareFormatDialog) {
+    WeeklyRosterShareFormatDialog(
+      weeklyData = weeklyData,
+      cachedPdfFile = lastDownloadResult?.cacheFile,
+      onNotifyMessage = onNotifyMessage,
+      onDismiss = { showShareFormatDialog = false }
+    )
+  }
+}
+
+@Composable
+fun WeeklyRosterShareFormatDialog(
+  weeklyData: com.example.share.WeeklyRosterSheetData,
+  cachedPdfFile: java.io.File? = null,
+  onNotifyMessage: (String) -> Unit,
+  onDismiss: () -> Unit
+) {
+  val context = LocalContext.current
+  val coroutineScope = rememberCoroutineScope()
+  var sharingMode by remember { mutableStateOf<String?>(null) }
+
+  val rangeLabel = remember(weeklyData.weekStartDate, weeklyData.weekEndDate) {
+    "${weeklyData.weekStartDate.format(dialogRangeStartFormatter)} – ${weeklyData.weekEndDate.format(dialogRangeEndFormatter)}"
+  }
+
+  AlertDialog(
+    onDismissRequest = { if (sharingMode == null) onDismiss() },
+    modifier = Modifier.testTag("weekly_roster_share_format_dialog"),
+    title = {
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = "Share Weekly Roster",
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold
+        )
+        Text(
+          text = "Choose format for $rangeLabel (7 days):",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        WeeklyShareFormatOptionCard(
+          title = "Share PDF",
+          subtitle = "Single-page printable A4 PDF document",
+          icon = Icons.Default.PictureAsPdf,
+          isLoading = sharingMode == "PDF",
+          enabled = sharingMode == null,
+          testTag = "weekly_share_as_pdf_option",
+          onClick = {
+            coroutineScope.launch {
+              sharingMode = "PDF"
+              try {
+                val pdfFile = cachedPdfFile?.takeIf { it.exists() }
+                  ?: WeeklyRosterExporter.createPdfFile(context, weeklyData)
+                WeeklyRosterExporter.sharePdf(context, pdfFile, weeklyData)
+                onDismiss()
+              } catch (e: Exception) {
+                onNotifyMessage("Share failed: ${e.localizedMessage ?: "Unable to share PDF"}")
+              } finally {
+                sharingMode = null
+              }
+            }
+          }
+        )
+
+        WeeklyShareFormatOptionCard(
+          title = "Share Image",
+          subtitle = "High-resolution PNG sheet for WhatsApp & chat",
+          icon = Icons.Default.Image,
+          isLoading = sharingMode == "IMAGE",
+          enabled = sharingMode == null,
+          testTag = "weekly_share_as_image_option",
+          onClick = {
+            coroutineScope.launch {
+              sharingMode = "IMAGE"
+              try {
+                val imageFile = WeeklyRosterExporter.createImageFile(context, weeklyData)
+                WeeklyRosterExporter.shareImage(context, imageFile, weeklyData)
+                onDismiss()
+              } catch (e: Exception) {
+                onNotifyMessage("Share failed: ${e.localizedMessage ?: "Unable to share image"}")
+              } finally {
+                sharingMode = null
+              }
+            }
+          }
+        )
+      }
+    },
+    confirmButton = {},
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        enabled = sharingMode == null,
+        modifier = Modifier
+          .heightIn(min = 48.dp)
+          .testTag("weekly_share_format_cancel")
+      ) {
+        Text("Cancel")
+      }
+    }
+  )
+}
+
+@Composable
+private fun WeeklyShareFormatOptionCard(
+  title: String,
+  subtitle: String,
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  isLoading: Boolean,
+  enabled: Boolean,
+  testTag: String,
+  onClick: () -> Unit
+) {
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 56.dp)
+      .clip(RoundedCornerShape(16.dp))
+      .clickable(enabled = enabled, onClick = onClick)
+      .testTag(testTag)
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.size(40.dp)
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          if (isLoading) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(20.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+          } else {
+            Icon(
+              imageVector = icon,
+              contentDescription = title,
+              tint = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.size(22.dp)
+            )
+          }
+        }
+      }
+
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+      ) {
+        Text(
+          text = if (isLoading) "Preparing $title..." else title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
     }
   }
 }

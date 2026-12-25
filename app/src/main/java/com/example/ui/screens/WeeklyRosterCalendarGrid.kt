@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.WbSunny
@@ -87,6 +88,7 @@ import com.example.model.ShiftType
 import com.example.model.SlotRoleType
 import com.example.model.StaffMember
 import com.example.model.UserRole
+import com.example.share.WeeklyRosterExporter
 import com.example.ui.theme.DepotTeal
 import com.example.ui.theme.DutySheetBorder
 import com.example.ui.theme.DutySheetNavy
@@ -233,6 +235,7 @@ fun WeeklyRosterCalendarGrid(
   var spotlightShift by rememberSaveable { mutableStateOf<ShiftType?>(null) }
   var inspectedCell by remember { mutableStateOf<Pair<DayRosterSummaryModel, ShiftType>?>(null) }
   var showWeeklyRosterDialog by rememberSaveable { mutableStateOf(false) }
+  var showShareFormatDialog by rememberSaveable { mutableStateOf(false) }
   val sheetScrollState = rememberScrollState()
 
   val weekStart = remember(selectedDate) {
@@ -323,6 +326,7 @@ fun WeeklyRosterCalendarGrid(
             gridMode = gridMode,
             spotlightShift = spotlightShift,
             roleAccess = roleAccess,
+            canShareRoster = canSharePdf,
             isBusy = isBusy,
             onPrevWeek = { onSelectDate(selectedDate.minusWeeks(1)) },
             onNextWeek = { onSelectDate(selectedDate.plusWeeks(1)) },
@@ -330,7 +334,8 @@ fun WeeklyRosterCalendarGrid(
             onToggleGridMode = { gridMode = it },
             onSelectSpotlightShift = { spotlightShift = it },
             onAutoAssignWeek = onAutoAssignWeek,
-            onDownloadWeeklyRoster = { showWeeklyRosterDialog = true }
+            onDownloadWeeklyRoster = { showWeeklyRosterDialog = true },
+            onShareWeeklyRoster = { showShareFormatDialog = true }
           )
           if (gridMode == CalendarGridMode.WIDE_SHEET) {
             Spacer(modifier = Modifier.height(10.dp))
@@ -438,6 +443,23 @@ fun WeeklyRosterCalendarGrid(
       onDismiss = { showWeeklyRosterDialog = false }
     )
   }
+
+  if (showShareFormatDialog) {
+    val shareWeeklyData = remember(weekStart, staffList, assignments, leaves, effectiveExportShunter) {
+      WeeklyRosterExporter.buildWeeklyRosterData(
+        weekStartDate = weekStart,
+        staffList = staffList,
+        assignments = assignments,
+        leaves = leaves,
+        includeShunter = effectiveExportShunter
+      )
+    }
+    WeeklyRosterShareFormatDialog(
+      weeklyData = shareWeeklyData,
+      onNotifyMessage = onNotifyMessage,
+      onDismiss = { showShareFormatDialog = false }
+    )
+  }
 }
 
 @Composable
@@ -447,6 +469,7 @@ private fun WeeklyCalendarHeaderCard(
   gridMode: CalendarGridMode,
   spotlightShift: ShiftType?,
   roleAccess: ResolvedRoleAccess,
+  canShareRoster: Boolean,
   isBusy: Boolean,
   onPrevWeek: () -> Unit,
   onNextWeek: () -> Unit,
@@ -454,7 +477,8 @@ private fun WeeklyCalendarHeaderCard(
   onToggleGridMode: (CalendarGridMode) -> Unit,
   onSelectSpotlightShift: (ShiftType?) -> Unit,
   onAutoAssignWeek: (() -> Unit)?,
-  onDownloadWeeklyRoster: () -> Unit
+  onDownloadWeeklyRoster: () -> Unit,
+  onShareWeeklyRoster: () -> Unit
 ) {
   val rangeFormatter = remember { DateTimeFormatter.ofPattern("dd MMM") }
   val yearFormatter = remember { DateTimeFormatter.ofPattern("dd MMM yyyy") }
@@ -661,33 +685,69 @@ private fun WeeklyCalendarHeaderCard(
         }
       }
 
-      OutlinedButton(
-        onClick = onDownloadWeeklyRoster,
-        enabled = !isBusy,
-        colors = ButtonDefaults.outlinedButtonColors(
-          containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-          contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = 48.dp)
-          .testTag("download_weekly_roster_button"),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        shape = RoundedCornerShape(14.dp)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
       ) {
-        Icon(
-          imageVector = Icons.Default.Download,
-          contentDescription = null,
-          modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = "Download Weekly Roster (PDF)",
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
+        OutlinedButton(
+          onClick = onDownloadWeeklyRoster,
+          enabled = !isBusy,
+          colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+          ),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+          modifier = Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .testTag("download_weekly_roster_button"),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+          shape = RoundedCornerShape(14.dp)
+        ) {
+          Icon(
+            imageVector = Icons.Default.Download,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = if (canShareRoster) "Download PDF" else "Download Weekly Roster (PDF)",
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
+
+        if (canShareRoster) {
+          OutlinedButton(
+            onClick = onShareWeeklyRoster,
+            enabled = !isBusy,
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = GlassSurfaceSoft,
+              contentColor = MaterialTheme.colorScheme.primary
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("share_weekly_roster_button"),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            shape = RoundedCornerShape(14.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Default.Share,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = "Share",
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              softWrap = false
+            )
+          }
+        }
       }
     }
   }

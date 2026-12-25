@@ -156,13 +156,13 @@ object FeaturePresentationCatalog {
             )
           ),
           PresentationSlideCard(
-            title = "Custom-Date Weekly Roster Calendar & PDF",
+            title = "Weekly Roster Calendar, PDF & Image Share",
             accentHex = EMERALD,
             bullets = listOf(
-              "Interactive 7-Day Grid:" to "Visual weekly matrix across all Shed & Station staff assignments.",
+              "Sunday-Start Roster Grid:" to "Full Roster & Wide Sheet views with color-coded Rest/Leave & role bands.",
               "Start-Date Picker:" to "Officers select any Week Start Date to export exact 7-day roster window.",
-              "Formatted PDF Export:" to "Generates print-ready Weekly Roster PDF with duty counts & leave/rest tags.",
-              "Direct Open & Share:" to "Save straight to Device Downloads or share cleanly via WhatsApp."
+              "Formatted PDF & Image Export:" to "Generates print-ready A4 PDF or sharp PNG image with duty & leave/rest tags.",
+              "Flexible Share & Download:" to "Choose Share PDF or Share Image on WhatsApp, or save to Device Downloads."
             )
           )
         )
