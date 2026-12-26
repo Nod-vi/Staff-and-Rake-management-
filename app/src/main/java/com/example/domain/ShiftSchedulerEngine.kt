@@ -2,6 +2,9 @@ package com.example.domain
 
 import com.example.model.DutyArea
 import com.example.model.LeaveRecord
+import com.example.model.ReferenceSlotEntry
+import com.example.model.ReferenceSlotSpec
+import com.example.model.ReferenceWeekDay
 import com.example.model.ShiftSlotAssignment
 import com.example.model.ShiftSlotSpec
 import com.example.model.ShiftType
@@ -851,6 +854,385 @@ object ShiftSchedulerEngine {
         occupiedSlotIds += slot.documentId
         assignedStaffInCycle += staff.id
       }
+    }
+
+    return CopyFromLastWeekResult(
+      assignments = copied,
+      sourceFoundCount = sourceFoundCount,
+      skippedAlreadyFilledCount = skippedAlreadyFilled,
+      skippedOnLeaveCount = skippedOnLeave,
+      skippedDuplicateStaffCount = skippedDuplicateStaff,
+      skippedMissingStaffCount = skippedMissingStaff,
+      vacatedDueToLeave = vacatedDueToLeave,
+      slotIdsToVacate = slotIdsToVacate.toList()
+    )
+  }
+
+  fun buildReferenceDaySlots(dayOfWeek: DayOfWeek): List<ReferenceSlotSpec> {
+    val slots = mutableListOf<ReferenceSlotSpec>()
+    ShiftType.entries.forEach { shift ->
+      slots += buildReferenceSlotsForShift(dayOfWeek, shift)
+    }
+    return slots
+  }
+
+  fun buildReferenceSlotsForShift(dayOfWeek: DayOfWeek, shift: ShiftType): List<ReferenceSlotSpec> {
+    val slots = mutableListOf<ReferenceSlotSpec>()
+    if (shift.isGeneralShift) {
+      slots += ReferenceSlotSpec(
+        dayOfWeek = dayOfWeek,
+        shiftType = shift,
+        dutyArea = DutyArea.SHED,
+        roleType = SlotRoleType.SHUNTER,
+        slotIndex = SHUNTER_SLOT_INDEX,
+        label = "General Shunter (Optional)",
+        isRequired = false
+      )
+      for (idx in 0..2) {
+        slots += ReferenceSlotSpec(
+          dayOfWeek = dayOfWeek,
+          shiftType = shift,
+          dutyArea = DutyArea.SHED,
+          roleType = SlotRoleType.GENERAL_DUTY,
+          slotIndex = idx,
+          label = "General Staff ${idx + 1} (Optional)",
+          isRequired = false
+        )
+      }
+    } else {
+      slots += ReferenceSlotSpec(
+        dayOfWeek = dayOfWeek,
+        shiftType = shift,
+        dutyArea = DutyArea.SHED,
+        roleType = SlotRoleType.POINTSMAN,
+        slotIndex = 0,
+        label = "Shed Pointsman",
+        isRequired = true
+      )
+      slots += ReferenceSlotSpec(
+        dayOfWeek = dayOfWeek,
+        shiftType = shift,
+        dutyArea = DutyArea.SHED,
+        roleType = SlotRoleType.SHUNTER,
+        slotIndex = SHUNTER_SLOT_INDEX,
+        label = "Shed Shunter",
+        isRequired = false
+      )
+      for (idx in 1..3) {
+        slots += ReferenceSlotSpec(
+          dayOfWeek = dayOfWeek,
+          shiftType = shift,
+          dutyArea = DutyArea.SHED,
+          roleType = SlotRoleType.GENERAL_DUTY,
+          slotIndex = idx,
+          label = "Shed Duty $idx",
+          isRequired = true
+        )
+      }
+      for (idx in 4..5) {
+        slots += ReferenceSlotSpec(
+          dayOfWeek = dayOfWeek,
+          shiftType = shift,
+          dutyArea = DutyArea.SHED,
+          roleType = SlotRoleType.GENERAL_DUTY,
+          slotIndex = idx,
+          label = "Shed Duty $idx (Optional)",
+          isRequired = false
+        )
+      }
+      val stationArea = shift.stationArea
+      if (stationArea != null) {
+        for (idx in 0..1) {
+          slots += ReferenceSlotSpec(
+            dayOfWeek = dayOfWeek,
+            shiftType = shift,
+            dutyArea = stationArea,
+            roleType = SlotRoleType.GENERAL_DUTY,
+            slotIndex = idx,
+            label = "${stationArea.label} ${idx + 1}",
+            isRequired = true
+          )
+        }
+      }
+      if (shift == ShiftType.SHIFT_22_06 && dayOfWeek.isMedDutyActive()) {
+        slots += ReferenceSlotSpec(
+          dayOfWeek = dayOfWeek,
+          shiftType = shift,
+          dutyArea = DutyArea.STATION_MED,
+          roleType = SlotRoleType.GENERAL_DUTY,
+          slotIndex = 0,
+          label = "Medchal (MED) (Mon–Thu Night)",
+          isRequired = true
+        )
+      }
+    }
+    return slots
+  }
+
+  /**
+   * Evaluates staff suitability for a fixed Sun–Sat Reference Week slot.
+   * Reference Week is intentionally unaffected by leaves and live daily shifts allocation.
+   */
+  fun evaluateCandidatesForReferenceSlot(
+    slot: ReferenceSlotSpec,
+    staffList: List<StaffMember>,
+    referenceDays: List<ReferenceWeekDay>
+  ): List<CandidateEvaluation> {
+    val dutyDayOfWeek = if (slot.shiftType == ShiftType.SHIFT_22_06) slot.dayOfWeek.plus(1) else slot.dayOfWeek
+    val prevDay = slot.dayOfWeek.minus(1)
+    val nextDay = slot.dayOfWeek.plus(1)
+
+    val allEntries = referenceDays.flatMap { it.slots }.filter { it.staffId.isNotBlank() }
+    val weeklyCountByStaff = HashMap<String, Int>(staffList.size * 2)
+    val relevantEntriesByStaff = HashMap<String, MutableList<ReferenceSlotEntry>>(staffList.size * 2)
+    allEntries.forEach { entry ->
+      weeklyCountByStaff[entry.staffId] = (weeklyCountByStaff[entry.staffId] ?: 0) + 1
+      if (entry.slotId != slot.slotId && (entry.dayOfWeekEnum == slot.dayOfWeek || entry.dayOfWeekEnum == prevDay || entry.dayOfWeekEnum == nextDay)) {
+        relevantEntriesByStaff.getOrPut(entry.staffId) { ArrayList(3) }.add(entry)
+      }
+    }
+
+    val dutyStaff = staffList.filter { staff ->
+      if (slot.roleType == SlotRoleType.SHUNTER) {
+        staff.isShunter
+      } else {
+        !staff.isSupervisory && !staff.isShunter
+      }
+    }
+
+    return dutyStaff.map { staff ->
+      val staffEntries = relevantEntriesByStaff[staff.id] ?: emptyList()
+      val conflicts = ArrayList<ConflictReason>(3)
+      if (staff.isSupervisory) {
+        conflicts += ConflictReason.SUPERVISORY_ONLY
+      }
+      if (staff.restDayEnum.dayOfWeek == dutyDayOfWeek) {
+        conflicts += ConflictReason.WEEKLY_REST
+      }
+      if (slot.roleType == SlotRoleType.POINTSMAN && !staff.isPointsman) {
+        conflicts += ConflictReason.REQUIRES_POINTSMAN
+      }
+      if (staff.isShunter) {
+        if (slot.roleType != SlotRoleType.SHUNTER) conflicts += ConflictReason.SHUNTER_ONLY
+      } else if (slot.roleType == SlotRoleType.SHUNTER) {
+        conflicts += ConflictReason.REQUIRES_SHUNTER
+      } else {
+        when (slot.dutyArea) {
+          DutyArea.SHED -> if (!staff.shedDuty) conflicts += ConflictReason.DUTY_AREA_MISMATCH
+          DutyArea.STATION_SC,
+          DutyArea.STATION_UR,
+          DutyArea.STATION_MED -> if (!staff.stationDuty) conflicts += ConflictReason.DUTY_AREA_MISMATCH
+        }
+      }
+      if (staffEntries.any { it.dayOfWeekEnum == slot.dayOfWeek && it.shiftTypeEnum == slot.shiftType }) {
+        conflicts += ConflictReason.SAME_SHIFT_DUPLICATE
+      }
+      val hasRestViolation = when (slot.shiftType) {
+        ShiftType.SHIFT_22_06 -> staffEntries.any {
+          it.dayOfWeekEnum == nextDay && (
+            it.shiftTypeEnum == ShiftType.SHIFT_06_14 ||
+              it.shiftTypeEnum == ShiftType.SHIFT_14_22 ||
+              it.shiftTypeEnum == ShiftType.SHIFT_08_17
+            )
+        }
+        ShiftType.SHIFT_06_14 -> staffEntries.any {
+          (it.dayOfWeekEnum == prevDay && it.shiftTypeEnum == ShiftType.SHIFT_22_06) ||
+            (it.dayOfWeekEnum == slot.dayOfWeek && (
+              it.shiftTypeEnum == ShiftType.SHIFT_14_22 ||
+                it.shiftTypeEnum == ShiftType.SHIFT_08_17
+              ))
+        }
+        ShiftType.SHIFT_14_22 -> staffEntries.any {
+          (it.dayOfWeekEnum == prevDay && it.shiftTypeEnum == ShiftType.SHIFT_22_06) ||
+            (it.dayOfWeekEnum == slot.dayOfWeek && (
+              it.shiftTypeEnum == ShiftType.SHIFT_06_14 ||
+                it.shiftTypeEnum == ShiftType.SHIFT_08_17
+              ))
+        }
+        ShiftType.SHIFT_08_17 -> staffEntries.any {
+          (it.dayOfWeekEnum == prevDay && it.shiftTypeEnum == ShiftType.SHIFT_22_06) ||
+            (it.dayOfWeekEnum == slot.dayOfWeek && (
+              it.shiftTypeEnum == ShiftType.SHIFT_06_14 ||
+                it.shiftTypeEnum == ShiftType.SHIFT_14_22
+              ))
+        }
+      }
+      if (hasRestViolation) {
+        conflicts += ConflictReason.CONSECUTIVE_SHIFT_REST
+      }
+      CandidateEvaluation(
+        staff = staff,
+        conflicts = conflicts,
+        weeklyShiftCount = weeklyCountByStaff[staff.id] ?: 0
+      )
+    }.sortedWith(
+      compareBy<CandidateEvaluation>(
+        { !it.isFullyEligible },
+        { if (slot.roleType == SlotRoleType.SHUNTER) !it.staff.isShunter else false },
+        { it.conflicts.size },
+        { it.weeklyShiftCount },
+        { it.staff.serialNo }
+      )
+    )
+  }
+
+  /**
+   * Copies fixed Sun–Sat Reference Week duties into [targetDates] following the exact same
+   * validation, skip, duplicate-in-cycle, and leave-vacate rules as [copyAssignmentsFromLastWeek].
+   *
+   * When [isCalendarWeekMode] is true (Weekly Calendar Sun–Sat copy), each calendar date gets its
+   * own 4 shifts (06/14, 14/22, 22/06, 08/17) while still checking operational duty-cycle duplicates
+   * and blocking leaves. When false (Daily Shifts copy), each date uses its operational duty cycle.
+   */
+  fun copyAssignmentsFromReferenceWeek(
+    userId: String,
+    targetDates: List<LocalDate>,
+    isCalendarWeekMode: Boolean,
+    staffList: List<StaffMember>,
+    existingAssignments: List<ShiftSlotAssignment>,
+    referenceDays: List<ReferenceWeekDay>,
+    leaves: List<LeaveRecord>,
+    overwriteExisting: Boolean = false
+  ): CopyFromLastWeekResult {
+    val staffById = staffList.associateBy { it.id }
+    val existingById = existingAssignments.associateBy { it.id }
+    val occupiedSlotIds = existingAssignments.mapTo(HashSet()) { it.id }
+
+    val refByKey = LinkedHashMap<String, ReferenceSlotEntry>()
+    referenceDays.forEach { dayDoc ->
+      dayDoc.slots.forEach { entry ->
+        if (entry.staffId.isNotBlank()) {
+          val dayName = entry.dayOfWeekEnum.name
+          val key = "$dayName|${entry.shiftTypeEnum.name}|${entry.dutyAreaEnum.name}|${entry.slotIndex}"
+          refByKey[key] = entry
+        }
+      }
+    }
+
+    val copied = mutableListOf<ShiftSlotAssignment>()
+    val vacatedDueToLeave = mutableListOf<VacatedLeaveSlotInfo>()
+    val slotIdsToVacate = LinkedHashSet<String>()
+    var sourceFoundCount = 0
+    var skippedAlreadyFilled = 0
+    var skippedOnLeave = 0
+    var skippedDuplicateStaff = 0
+    var skippedMissingStaff = 0
+
+    fun findBlockingLeave(staffId: String, slotDateStr: String, dutyDateStr: String): LeaveRecord? =
+      leaves.firstOrNull { leave ->
+        leave.staffId == staffId &&
+          (leave.isBlockingDate(slotDateStr) || leave.isBlockingDate(dutyDateStr))
+      }
+
+    fun formatLeaveRange(leave: LeaveRecord): String =
+      if (leave.startDate == leave.endDate || leave.endDate.isBlank()) leave.startDate
+      else "${leave.startDate} to ${leave.endDate}"
+
+    val targetSlots: List<ShiftSlotSpec> = targetDates.sorted().flatMap { date ->
+      if (isCalendarWeekMode) buildDaySlots(date) else buildDutyDaySlots(date)
+    }
+
+    val cycleCache = HashMap<LocalDate, MutableSet<String>>()
+    fun assignedStaffForCycle(dutyDate: LocalDate): MutableSet<String> =
+      cycleCache.getOrPut(dutyDate) {
+        val cycleIds = buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
+        existingAssignments
+          .filter { !overwriteExisting && it.id in cycleIds && it.staffId.isNotBlank() }
+          .mapTo(HashSet()) { it.staffId }
+      }
+
+    // 1. Vacate any existing target-slot assignment whose assigned staff is on blocking leave
+    targetSlots.forEach { slot ->
+      val currentTarget = existingById[slot.documentId] ?: return@forEach
+      if (currentTarget.staffId.isBlank()) return@forEach
+      val slotStartDate = runCatching { LocalDate.parse(slot.date) }.getOrNull() ?: return@forEach
+      val dutyDate = slot.shiftType.dutyDateForStartDate(slotStartDate)
+      val dutyDateStr = dutyDate.toString()
+      val targetBlockingLeave = findBlockingLeave(currentTarget.staffId, slot.date, dutyDateStr)
+      if (targetBlockingLeave != null) {
+        slotIdsToVacate += slot.documentId
+        occupiedSlotIds -= slot.documentId
+        assignedStaffForCycle(dutyDate) -= currentTarget.staffId
+        val staffName = staffById[currentTarget.staffId]?.name
+          ?: currentTarget.staffName.ifBlank { targetBlockingLeave.staffName }
+        vacatedDueToLeave += VacatedLeaveSlotInfo(
+          slotId = slot.documentId,
+          dutyDate = dutyDateStr,
+          slotDate = slot.date,
+          shiftType = slot.shiftType,
+          dutyArea = slot.dutyArea,
+          slotLabel = slot.label,
+          staffId = currentTarget.staffId,
+          staffName = staffName,
+          leaveTypeCode = targetBlockingLeave.leaveTypeEnum.code,
+          leaveRange = formatLeaveRange(targetBlockingLeave)
+        )
+      }
+    }
+
+    // 2. Copy matching Reference Week slots following identical rules to Copy from Last Week
+    targetSlots.forEach { slot ->
+      val slotStartDate = runCatching { LocalDate.parse(slot.date) }.getOrNull() ?: return@forEach
+      val dutyDate = slot.shiftType.dutyDateForStartDate(slotStartDate)
+      val dutyDateStr = dutyDate.toString()
+
+      val refKey = "${slotStartDate.dayOfWeek.name}|${slot.shiftType.name}|${slot.dutyArea.name}|${slot.slotIndex}"
+      val refEntry = refByKey[refKey] ?: return@forEach
+      sourceFoundCount++
+
+      if (!overwriteExisting && slot.documentId in occupiedSlotIds) {
+        skippedAlreadyFilled++
+        return@forEach
+      }
+
+      val staff = staffById[refEntry.staffId]
+      if (staff == null) {
+        skippedMissingStaff++
+        return@forEach
+      }
+
+      val blockingLeave = findBlockingLeave(staff.id, slot.date, dutyDateStr)
+      if (blockingLeave != null) {
+        skippedOnLeave++
+        if (vacatedDueToLeave.none { it.slotId == slot.documentId }) {
+          vacatedDueToLeave += VacatedLeaveSlotInfo(
+            slotId = slot.documentId,
+            dutyDate = dutyDateStr,
+            slotDate = slot.date,
+            shiftType = slot.shiftType,
+            dutyArea = slot.dutyArea,
+            slotLabel = slot.label,
+            staffId = staff.id,
+            staffName = staff.name,
+            leaveTypeCode = blockingLeave.leaveTypeEnum.code,
+            leaveRange = formatLeaveRange(blockingLeave)
+          )
+        }
+        return@forEach
+      }
+
+      val cycleStaff = assignedStaffForCycle(dutyDate)
+      if (staff.id in cycleStaff) {
+        skippedDuplicateStaff++
+        return@forEach
+      }
+
+      val copiedAssignment = ShiftSlotAssignment(
+        id = slot.documentId,
+        userId = userId,
+        date = slot.date,
+        shiftType = slot.shiftType.name,
+        dutyArea = slot.dutyArea.name,
+        roleType = slot.roleType.name,
+        slotIndex = slot.slotIndex.toLong(),
+        staffId = staff.id,
+        staffName = staff.name,
+        isEmergencyOverride = false,
+        overrideReason = ""
+      )
+      copied += copiedAssignment
+      occupiedSlotIds += slot.documentId
+      cycleStaff += staff.id
     }
 
     return CopyFromLastWeekResult(

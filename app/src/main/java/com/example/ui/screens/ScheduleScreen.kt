@@ -31,12 +31,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CalendarViewWeek
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
@@ -71,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +96,8 @@ import com.example.model.DutyApprovalRequest
 import com.example.model.DutyDateLock
 import com.example.model.DutyDraftStatus
 import com.example.model.LeaveRecord
+import com.example.model.ReferenceSlotSpec
+import com.example.model.ReferenceWeekDay
 import com.example.model.ShiftSlotAssignment
 import com.example.model.ShiftSlotSpec
 import com.example.model.ShiftType
@@ -124,10 +129,17 @@ import com.example.ui.theme.SignalEmeraldContainer
 import com.example.ui.theme.SignalEmeraldOnContainer
 import com.example.ui.theme.liquidGlassAccent
 import com.example.ui.theme.liquidGlassSurface
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+
+private enum class ScheduleSubTab(val label: String, val testTag: String) {
+  DAILY_SHIFTS("Daily Shifts", "view_mode_daily_board"),
+  WEEKLY_CALENDAR("Weekly Cal", "view_mode_weekly_calendar"),
+  REFERENCE_WEEK("Ref Week", "view_mode_reference_week")
+}
 
 private data class ConflictDialogPayload(
   val slot: ShiftSlotSpec,
@@ -148,6 +160,7 @@ fun ScheduleScreen(
   includeShunterInExport: Boolean = false,
   dutyDrafts: List<DutyApprovalRequest> = emptyList(),
   dutyLocks: List<DutyDateLock> = emptyList(),
+  referenceWeekDays: List<ReferenceWeekDay> = emptyList(),
   stagedDraftsByDate: Map<String, List<DraftSlotEntry>> = emptyMap(),
   recentlySavedShiftDates: Set<String> = emptySet(),
   vacatedLeaveSlotsBySlotId: Map<String, VacatedLeaveSlotInfo> = emptyMap(),
@@ -157,6 +170,14 @@ fun ScheduleScreen(
   onNextDay: () -> Unit,
   onAutoAssignDay: () -> Unit,
   onAutoAssignWeek: () -> Unit,
+  onCopyDayFromReference: () -> Unit = {},
+  onCopyWeekFromReference: (LocalDate) -> Unit = {},
+  onFillReferenceDayFromDaily: (LocalDate) -> Unit = {},
+  onFillReferenceWeekFromDaily: (LocalDate) -> Unit = {},
+  onAssignReferenceSlot: (ReferenceSlotSpec, StaffMember) -> Unit = { _, _ -> },
+  onClearReferenceSlot: (DayOfWeek, String) -> Unit = { _, _ -> },
+  onClearReferenceWeekday: (DayOfWeek) -> Unit = {},
+  onClearAllReferenceWeek: () -> Unit = {},
   onAssignStaff: (slot: ShiftSlotSpec, staff: StaffMember, isOverride: Boolean, reason: String, conflictSummary: String) -> Unit,
   onClearSlot: (slotId: String) -> Unit,
   onDismissVacatedLeaveBanner: (String) -> Unit = {},
@@ -303,7 +324,12 @@ fun ScheduleScreen(
 
   var conflictPayload by remember { mutableStateOf<ConflictDialogPayload?>(null) }
   var pendingSaveAction by remember { mutableStateOf<ShiftSaveAction?>(null) }
-  var showWeeklyCalendarGrid by remember { mutableStateOf(false) }
+  var activeSubTab by rememberSaveable { mutableStateOf(ScheduleSubTab.DAILY_SHIFTS) }
+  var showFillReferenceDialog by rememberSaveable { mutableStateOf(false) }
+
+  BackHandler(enabled = activeSubTab != ScheduleSubTab.DAILY_SHIFTS) {
+    activeSubTab = ScheduleSubTab.DAILY_SHIFTS
+  }
 
   val cycleAssignedSlotCount = remember(cycleSlotIds, assignmentById) {
     cycleSlotIds.count { assignmentById.containsKey(it) }
@@ -324,40 +350,66 @@ fun ScheduleScreen(
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
     ScheduleViewModeToggleBar(
-      showWeeklyCalendarGrid = showWeeklyCalendarGrid,
-      onSelectMode = { showWeeklyCalendarGrid = it },
+      activeSubTab = activeSubTab,
+      onSelectTab = { activeSubTab = it },
       modifier = Modifier
         .fillMaxWidth()
         .widthIn(max = 780.dp)
         .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
     )
 
-    if (showWeeklyCalendarGrid) {
-      val canShareWeeklyRoster = userRole == UserRole.STOREMATE ||
-        roleAccess.canExportDuties ||
-        (userRole == UserRole.TECHNICIAN && allowTechnicianShare)
-      WeeklyRosterCalendarGrid(
-        selectedDate = selectedDate,
-        staffList = staffList,
-        assignments = displayedAssignments,
-        leaves = leaves,
-        dutyLocks = dutyLocks,
-        userRole = userRole,
-        roleAccess = roleAccess,
-        showShunterForTechnicians = showShunterForTechnicians,
-        includeShunterInExport = includeShunterInExport,
-        canSharePdf = canShareWeeklyRoster,
-        isBusy = isBusy,
-        onSelectDate = onSelectDate,
-        onOpenDayShiftBoard = { targetDate ->
-          onSelectDate(targetDate)
-          showWeeklyCalendarGrid = false
-        },
-        onAutoAssignWeek = onAutoAssignWeek,
-        onNotifyMessage = onNotifyMessage,
-        modifier = Modifier.weight(1f)
-      )
-    } else {
+    when (activeSubTab) {
+      ScheduleSubTab.WEEKLY_CALENDAR -> {
+        val canShareWeeklyRoster = userRole == UserRole.STOREMATE ||
+          roleAccess.canExportDuties ||
+          (userRole == UserRole.TECHNICIAN && allowTechnicianShare)
+        WeeklyRosterCalendarGrid(
+          selectedDate = selectedDate,
+          staffList = staffList,
+          assignments = displayedAssignments,
+          leaves = leaves,
+          dutyLocks = dutyLocks,
+          userRole = userRole,
+          roleAccess = roleAccess,
+          showShunterForTechnicians = showShunterForTechnicians,
+          includeShunterInExport = includeShunterInExport,
+          canSharePdf = canShareWeeklyRoster,
+          isBusy = isBusy,
+          onSelectDate = onSelectDate,
+          onOpenDayShiftBoard = { targetDate ->
+            onSelectDate(targetDate)
+            activeSubTab = ScheduleSubTab.DAILY_SHIFTS
+          },
+          onAutoAssignWeek = onAutoAssignWeek,
+          onCopyWeekFromReference = onCopyWeekFromReference,
+          onNotifyMessage = onNotifyMessage,
+          modifier = Modifier.weight(1f)
+        )
+      }
+      ScheduleSubTab.REFERENCE_WEEK -> {
+        ReferenceWeekSheet(
+          selectedDate = selectedDate,
+          staffList = staffList,
+          referenceDays = referenceWeekDays,
+          userRole = userRole,
+          roleAccess = roleAccess,
+          showShunterForTechnicians = showShunterForTechnicians,
+          isBusy = isBusy,
+          onFillReferenceDayFromDaily = onFillReferenceDayFromDaily,
+          onFillReferenceWeekFromDaily = onFillReferenceWeekFromDaily,
+          onAssignReferenceSlot = onAssignReferenceSlot,
+          onClearReferenceSlot = onClearReferenceSlot,
+          onClearReferenceWeekday = onClearReferenceWeekday,
+          onClearAllReferenceWeek = onClearAllReferenceWeek,
+          onCopyToWeeklyCalendar = { targetSunday ->
+            onCopyWeekFromReference(targetSunday)
+            onSelectDate(targetSunday)
+            activeSubTab = ScheduleSubTab.WEEKLY_CALENDAR
+          },
+          modifier = Modifier.weight(1f)
+        )
+      }
+      ScheduleSubTab.DAILY_SHIFTS -> {
       Box(
         modifier = Modifier
           .weight(1f)
@@ -461,7 +513,9 @@ fun ScheduleScreen(
           onPrevDay = onPrevDay,
           onNextDay = onNextDay,
           onAutoAssignDay = onAutoAssignDay,
-          onAutoAssignWeek = onAutoAssignWeek
+          onAutoAssignWeek = onAutoAssignWeek,
+          onCopyDayFromReference = onCopyDayFromReference,
+          onOpenFillReference = { showFillReferenceDialog = true }
         )
       }
 
@@ -661,7 +715,24 @@ fun ScheduleScreen(
           onDiscard = { onDiscardDraft(selectedDate) }
         )
       }
+      }
     }
+  }
+
+  if (showFillReferenceDialog) {
+    FillReferenceFromDailyDialog(
+      selectedDate = selectedDate,
+      isBusy = isBusy,
+      onFillSelectedDayCycle = { targetDate ->
+        onFillReferenceDayFromDaily(targetDate)
+        activeSubTab = ScheduleSubTab.REFERENCE_WEEK
+      },
+      onFillSunSatWeek = { targetDate ->
+        onFillReferenceWeekFromDaily(targetDate)
+        activeSubTab = ScheduleSubTab.REFERENCE_WEEK
+      },
+      onDismiss = { showFillReferenceDialog = false }
+    )
   }
 
   pendingSaveAction?.let { activeAction ->
@@ -700,8 +771,8 @@ fun ScheduleScreen(
 
 @Composable
 private fun ScheduleViewModeToggleBar(
-  showWeeklyCalendarGrid: Boolean,
-  onSelectMode: (Boolean) -> Unit,
+  activeSubTab: ScheduleSubTab,
+  onSelectTab: (ScheduleSubTab) -> Unit,
   modifier: Modifier = Modifier
 ) {
   GlassTile(
@@ -714,15 +785,11 @@ private fun ScheduleViewModeToggleBar(
       modifier = Modifier
         .fillMaxWidth()
         .padding(6.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically
     ) {
-      val options = listOf(
-        false to "Daily Shifts",
-        true to "Weekly Calendar"
-      )
-      options.forEach { (isWeekly, label) ->
-        val selected = showWeeklyCalendarGrid == isWeekly
+      ScheduleSubTab.entries.forEach { tab ->
+        val selected = activeSubTab == tab
         Box(
           modifier = (if (selected) {
             Modifier.liquidGlassAccent(shape = RoundedCornerShape(14.dp))
@@ -736,13 +803,13 @@ private fun ScheduleViewModeToggleBar(
           })
             .weight(1f)
             .heightIn(min = 48.dp)
-            .clickable { onSelectMode(isWeekly) }
-            .padding(horizontal = 8.dp, vertical = 10.dp)
-            .testTag(if (isWeekly) "view_mode_weekly_calendar" else "view_mode_daily_board"),
+            .clickable { onSelectTab(tab) }
+            .padding(horizontal = 6.dp, vertical = 10.dp)
+            .testTag(tab.testTag),
           contentAlignment = Alignment.Center
         ) {
           Text(
-            text = label,
+            text = tab.label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
@@ -770,7 +837,9 @@ private fun DateNavigationHeader(
   onPrevDay: () -> Unit,
   onNextDay: () -> Unit,
   onAutoAssignDay: () -> Unit,
-  onAutoAssignWeek: () -> Unit
+  onAutoAssignWeek: () -> Unit,
+  onCopyDayFromReference: () -> Unit,
+  onOpenFillReference: () -> Unit
 ) {
   val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd MMM yyyy") }
   val shortDateFormatter = remember { DateTimeFormatter.ofPattern("dd MMM") }
@@ -910,6 +979,112 @@ private fun DateNavigationHeader(
       }
 
       if (roleAccess.canDirectEditDuties) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Button(
+              onClick = onAutoAssignDay,
+              enabled = !isBusy,
+              elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = if (!isBusy) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                contentColor = Color.White
+              ),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .let { mod -> if (!isBusy) mod.liquidGlassAccent(shape = RoundedCornerShape(16.dp)) else mod }
+                .testTag("copy_day_last_week_button"),
+              shape = RoundedCornerShape(16.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Copy Day (Last Wk)", maxLines = 2, textAlign = TextAlign.Center)
+            }
+
+            OutlinedButton(
+              onClick = onAutoAssignWeek,
+              enabled = !isBusy,
+              colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurfaceSoft),
+              border = BorderStroke(1.dp, GlassRimHighlight),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("copy_week_last_week_button"),
+              shape = RoundedCornerShape(16.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Copy Week (Last Wk)", maxLines = 2, textAlign = TextAlign.Center)
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            OutlinedButton(
+              onClick = onCopyDayFromReference,
+              enabled = !isBusy,
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = GlassSurfaceSoft,
+                contentColor = MaterialTheme.colorScheme.primary
+              ),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("copy_day_reference_button"),
+              shape = RoundedCornerShape(16.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Copy Day (Ref)", maxLines = 2, textAlign = TextAlign.Center)
+            }
+
+            OutlinedButton(
+              onClick = onOpenFillReference,
+              enabled = !isBusy,
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = GlassSurfaceSoft,
+                contentColor = DepotTeal
+              ),
+              border = BorderStroke(1.dp, DepotTeal.copy(alpha = 0.45f)),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("fill_reference_from_daily_button"),
+              shape = RoundedCornerShape(16.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.CalendarViewWeek,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Fill Reference", maxLines = 2, textAlign = TextAlign.Center)
+            }
+          }
+        }
+      } else if (roleAccess.canDraftDuties && !isSelectedDateLocked) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -922,7 +1097,7 @@ private fun DateNavigationHeader(
               containerColor = if (!isBusy) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
               contentColor = Color.White
             ),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
@@ -936,19 +1111,22 @@ private fun DateNavigationHeader(
               modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Copy Day (Last Wk)", maxLines = 2, textAlign = TextAlign.Center)
+            Text("Copy Last Wk (Draft)", maxLines = 2, textAlign = TextAlign.Center)
           }
 
           OutlinedButton(
-            onClick = onAutoAssignWeek,
+            onClick = onCopyDayFromReference,
             enabled = !isBusy,
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurfaceSoft),
-            border = BorderStroke(1.dp, GlassRimHighlight),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = GlassSurfaceSoft,
+              contentColor = MaterialTheme.colorScheme.primary
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
-              .testTag("copy_week_last_week_button"),
+              .testTag("copy_day_reference_button"),
             shape = RoundedCornerShape(16.dp)
           ) {
             Icon(
@@ -957,33 +1135,8 @@ private fun DateNavigationHeader(
               modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Copy Week (Last Wk)", maxLines = 2, textAlign = TextAlign.Center)
+            Text("Copy Ref (Draft)", maxLines = 2, textAlign = TextAlign.Center)
           }
-        }
-      } else if (roleAccess.canDraftDuties && !isSelectedDateLocked) {
-        Button(
-          onClick = onAutoAssignDay,
-          enabled = !isBusy,
-          elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-          colors = ButtonDefaults.buttonColors(
-            containerColor = if (!isBusy) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-            contentColor = Color.White
-          ),
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .let { mod -> if (!isBusy) mod.liquidGlassAccent(shape = RoundedCornerShape(16.dp)) else mod }
-            .testTag("copy_day_last_week_button"),
-          shape = RoundedCornerShape(16.dp)
-        ) {
-          Icon(
-            imageVector = Icons.Default.ContentCopy,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp)
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Copy from Last Week (Draft)", maxLines = 2, textAlign = TextAlign.Center)
         }
       }
     }

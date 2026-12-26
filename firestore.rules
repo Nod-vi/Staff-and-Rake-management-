@@ -528,6 +528,19 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/depots/ppio_main/dutyLocks/$(dutyDate));
     }
 
+    function isValidReferenceWeekday(dayKey) {
+      return dayKey in ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+    }
+
+    function isValidReferenceWeekDay(data, depotId, dayKey) {
+      return data.depotId is string && data.depotId == depotId &&
+             data.dayOfWeek is string && data.dayOfWeek == dayKey &&
+             isValidReferenceWeekday(dayKey) &&
+             data.slots is list && data.slots.size() <= 45 &&
+             data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
+             data.updatedByName is string && data.updatedByName.size() <= 100;
+    }
+
     function isValidLeaveRecord(data, depotId) {
       return data.userId is string && data.userId == depotId &&
              data.staffId is string && data.staffId.size() >= 1 && data.staffId.size() <= 128 &&
@@ -1155,6 +1168,31 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['lockedByUid', 'lockedByName', 'updatedAt']);
+      }
+
+      match /referenceWeek/{dayOfWeek} {
+        allow list: if isSignedIn() && isSharedDepot(depotId);
+        allow get: if isSignedIn() && isSharedDepot(depotId) && isValidReferenceWeekday(dayOfWeek);
+        allow delete: if hasFullControl('SCHEDULE') &&
+                         isSharedDepot(depotId) &&
+                         isValidReferenceWeekday(dayOfWeek);
+        allow create: if hasFullControl('SCHEDULE') &&
+                         isSharedDepot(depotId) &&
+                         isValidReferenceWeekday(dayOfWeek) &&
+                         incoming().keys().hasAll(['depotId', 'dayOfWeek', 'slots', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['depotId', 'dayOfWeek', 'slots', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidReferenceWeekDay(incoming(), depotId, dayOfWeek);
+        allow update: if hasFullControl('SCHEDULE') &&
+                         isSharedDepot(depotId) &&
+                         isValidReferenceWeekday(dayOfWeek) &&
+                         isValidReferenceWeekDay(incoming(), depotId, dayOfWeek) &&
+                         incoming().depotId == existing().depotId &&
+                         incoming().dayOfWeek == existing().dayOfWeek &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['slots', 'updatedByUid', 'updatedByName', 'updatedAt']);
       }
 
       match /leaves/{leaveId} {

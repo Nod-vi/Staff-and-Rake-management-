@@ -636,6 +636,7 @@ private fun PpioRosterShell(
   val overridesState by rosterViewModel.overridesState.collectAsStateWithLifecycle()
   val dutyDrafts by rosterViewModel.dutyDraftsState.collectAsStateWithLifecycle()
   val dutyLocks by rosterViewModel.dutyLocksState.collectAsStateWithLifecycle()
+  val referenceWeekDays by rosterViewModel.referenceWeekState.collectAsStateWithLifecycle()
   val depotSettings by rosterViewModel.depotSettingsState.collectAsStateWithLifecycle()
   val leaveAccounts by rosterViewModel.leaveAccountsState.collectAsStateWithLifecycle()
   val dutyPermissions by rosterViewModel.dutyPermissionsState.collectAsStateWithLifecycle()
@@ -1217,6 +1218,7 @@ private fun PpioRosterShell(
                     includeShunterInExport = depotSettings.includeShunterInExport,
                     dutyDrafts = dutyDrafts,
                     dutyLocks = dutyLocks,
+                    referenceWeekDays = referenceWeekDays,
                     stagedDraftsByDate = stagedDraftsByDate,
                     recentlySavedShiftDates = recentlySavedShiftDates,
                     vacatedLeaveSlotsBySlotId = vacatedLeaveSlotsBySlotId,
@@ -1226,6 +1228,14 @@ private fun PpioRosterShell(
                     onNextDay = rosterViewModel::nextDay,
                     onAutoAssignDay = rosterViewModel::copySelectedDayFromLastWeek,
                     onAutoAssignWeek = rosterViewModel::copyCurrentWeekFromLastWeek,
+                    onCopyDayFromReference = rosterViewModel::copySelectedDayFromReferenceWeek,
+                    onCopyWeekFromReference = { weekStart -> rosterViewModel.copyWeekFromReferenceWeek(weekStart) },
+                    onFillReferenceDayFromDaily = rosterViewModel::fillReferenceWeekDayFromDaily,
+                    onFillReferenceWeekFromDaily = rosterViewModel::fillReferenceWeekFullFromDaily,
+                    onAssignReferenceSlot = rosterViewModel::assignStaffToReferenceSlot,
+                    onClearReferenceSlot = rosterViewModel::clearReferenceSlot,
+                    onClearReferenceWeekday = rosterViewModel::clearReferenceWeekday,
+                    onClearAllReferenceWeek = rosterViewModel::clearAllReferenceWeek,
                     onAssignStaff = rosterViewModel::assignStaffToSlot,
                     onClearSlot = rosterViewModel::clearSlot,
                     onDismissVacatedLeaveBanner = rosterViewModel::dismissVacatedLeaveIndicatorsForDate,

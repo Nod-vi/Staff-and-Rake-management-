@@ -156,11 +156,11 @@ object FeaturePresentationCatalog {
             )
           ),
           PresentationSlideCard(
-            title = "Weekly Roster Calendar, PDF & Image Share",
+            title = "Weekly Calendar, Reference Sheet & Share",
             accentHex = EMERALD,
             bullets = listOf(
               "Sunday-Start Roster Grid:" to "Full Roster & Wide Sheet views with color-coded Rest/Leave & role bands.",
-              "Start-Date Picker:" to "Officers select any Week Start Date to export exact 7-day roster window.",
+              "Fixed Reference Week Sheet:" to "Sun–Sat master template unaffected by leaves or daily shifts; fill from Daily Shifts & copy to Weekly Calendar.",
               "Formatted PDF & Image Export:" to "Generates print-ready A4 PDF or sharp PNG image with duty & leave/rest tags.",
               "Flexible Share & Download:" to "Choose Share PDF or Share Image on WhatsApp, or save to Device Downloads."
             )

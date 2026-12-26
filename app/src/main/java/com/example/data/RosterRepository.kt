@@ -19,6 +19,7 @@ import com.example.model.OnlineDefectRecord
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
 import com.example.model.RakeScheduleApprovalRequest
+import com.example.model.ReferenceWeekDay
 import com.example.model.ShiftHandoverRecord
 import com.example.model.ShiftSlotAssignment
 import com.example.model.ShuntingInstructionRecord
@@ -242,6 +243,15 @@ interface RosterRepository {
     reviewerName: String,
     notes: String
   )
+
+  fun observeReferenceWeek(depotId: String): Flow<List<ReferenceWeekDay>> = flowOf(emptyList())
+  suspend fun saveReferenceWeekDays(
+    days: List<ReferenceWeekDay>,
+    existingIds: Set<String>,
+    updatedByUid: String,
+    updatedByName: String
+  ) {}
+  suspend fun clearReferenceWeekDays(dayIds: List<String>) {}
 
   suspend fun addLeaveRecord(leave: LeaveRecord): String
   suspend fun updateLeaveRecord(

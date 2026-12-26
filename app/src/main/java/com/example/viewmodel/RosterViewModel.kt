@@ -57,6 +57,10 @@ import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
 import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.RakeScheduleEngine
+import com.example.model.REFERENCE_WEEK_DAYS
+import com.example.model.ReferenceSlotEntry
+import com.example.model.ReferenceSlotSpec
+import com.example.model.ReferenceWeekDay
 import com.example.model.RoadScheduleEntry
 import com.example.model.ResolvedRoleAccess
 import com.example.model.RoleAccessPolicy
@@ -314,6 +318,16 @@ class RosterViewModel(
       repository.observeDutyLocks(depotId)
         .catch { error ->
           Log.w(TAG, "Error observing duty locks", unwrapFirestoreError(error))
+          emit(emptyList())
+        }
+    }
+    .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+  val referenceWeekState: StateFlow<List<ReferenceWeekDay>> = _syncRetryTrigger
+    .flatMapLatest {
+      repository.observeReferenceWeek(depotId)
+        .catch { error ->
+          Log.w(TAG, "Error observing reference week", unwrapFirestoreError(error))
           emit(emptyList())
         }
     }
@@ -746,6 +760,11 @@ class RosterViewModel(
             localCacheRepository.mirrorCloudSnapshot(rakeDrafts = rakeDrafts)
           }
         }
+        viewModelScope.launch {
+          referenceWeekState.collect { referenceWeek ->
+            localCacheRepository.mirrorCloudSnapshot(referenceWeek = referenceWeek)
+          }
+        }
       }
     }
   }
@@ -1012,7 +1031,7 @@ class RosterViewModel(
       _actionStatus.value = "Full Control on Shifts is required to copy full-week shifts."
       return
     }
-    val start = _selectedDate.value.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val start = _selectedDate.value.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
     val dates = (0L..6L).map { start.plusDays(it) }
     copyDutyDatesFromLastWeek(dates, scopeLabel = "week ($start to ${start.plusDays(6)})")
   }
@@ -1024,6 +1043,549 @@ class RosterViewModel(
     }
     val tomorrowDutyDate = baseToday.plusDays(1)
     copyDutyDatesFromLastWeek(listOf(tomorrowDutyDate), scopeLabel = "Today 22/06 & Tomorrow")
+  }
+
+  fun copySelectedDayFromReferenceWeek() {
+    val role = _userRole.value
+    val access = currentAccess()
+    if (access.canDraftDuties || access.canDirectEditDuties) {
+      copyStageDutyDayFromReferenceWeek(_selectedDate.value, isApprovalWorkflow = access.canDraftDuties)
+    } else {
+      _actionStatus.value = "${role.label} cannot copy shift duties."
+    }
+  }
+
+  fun copyWeekFromReferenceWeek(
+    weekStartSunday: LocalDate = _selectedDate.value.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY)),
+    overwriteExisting: Boolean = false
+  ) {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to copy Reference Week to Weekly Calendar."
+      return
+    }
+    val staff = (staffState.value as? UiState.Success)?.data ?: return
+    val assignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
+    val leaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
+    val referenceDays = referenceWeekState.value
+    if (referenceDays.all { it.slots.isEmpty() }) {
+      _actionStatus.value = "Reference Week is empty. Fill from Daily Shifts or assign Reference Week slots first."
+      return
+    }
+    val sundayStart = weekStartSunday.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+    val dates = (0L..6L).map { sundayStart.plusDays(it) }
+    val scopeLabel = "week ($sundayStart to ${sundayStart.plusDays(6)})"
+
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val copyResult = withContext(Dispatchers.Default) {
+          ShiftSchedulerEngine.copyAssignmentsFromReferenceWeek(
+            userId = depotId,
+            targetDates = dates,
+            isCalendarWeekMode = true,
+            staffList = staff,
+            existingAssignments = assignments,
+            referenceDays = referenceDays,
+            leaves = leaves,
+            overwriteExisting = overwriteExisting
+          )
+        }
+        val copied = copyResult.assignments.map {
+          it.copy(approvedLocked = true, approvedByName = _actorName.value)
+        }
+        val vacatedList = copyResult.vacatedDueToLeave
+        val updatedVacatedMap = _vacatedLeaveSlotsBySlotId.value.toMutableMap()
+        copied.forEach { updatedVacatedMap.remove(it.id) }
+        vacatedList.forEach { updatedVacatedMap[it.slotId] = it }
+        _vacatedLeaveSlotsBySlotId.value = updatedVacatedMap
+        if (vacatedList.isNotEmpty()) {
+          _copyVacatedSummaryNotice.value = vacatedList
+        }
+
+        if (copyResult.sourceFoundCount == 0 && copyResult.slotIdsToVacate.isEmpty()) {
+          _actionStatus.value = "No Reference Week slots available to copy for $scopeLabel."
+        } else if (copied.isEmpty() && copyResult.slotIdsToVacate.isEmpty()) {
+          val reasons = buildList {
+            if (vacatedList.isNotEmpty()) add("${vacatedList.size} vacated on leave")
+            if (copyResult.skippedAlreadyFilledCount > 0) add("${copyResult.skippedAlreadyFilledCount} already filled")
+            if (copyResult.skippedDuplicateStaffCount > 0) add("${copyResult.skippedDuplicateStaffCount} already assigned")
+          }.joinToString(", ")
+          _actionStatus.value = if (reasons.isNotBlank()) {
+            "No new slots copied from Reference Week ($reasons)."
+          } else {
+            "All eligible slots for $scopeLabel are already filled."
+          }
+        } else {
+          val existingIds = assignments.map { it.id }.toSet()
+          withContext(NonCancellable) {
+            if (copyResult.slotIdsToVacate.isNotEmpty()) {
+              repository.batchClearAssignments(copyResult.slotIdsToVacate)
+            }
+            if (copied.isNotEmpty()) {
+              repository.batchSaveAssignments(copied, existingIds)
+            }
+          }
+          val affectedDutyDates = buildSet {
+            dates.forEach { d ->
+              add(d.toString())
+              add(d.plusDays(1).toString())
+            }
+          }
+          updateStagedState(
+            drafts = _stagedDraftsByDate.value - affectedDutyDates,
+            overrides = _stagedOverridesByDate.value - affectedDutyDates
+          )
+          _recentlySavedShiftDates.value = _recentlySavedShiftDates.value + dates.map { it.toString() }
+          val leaveNote = if (vacatedList.isNotEmpty()) {
+            " · ${vacatedList.size} slot(s) vacated (on leave)"
+          } else ""
+          _actionStatus.value = "Copied ${copied.size} shift slot(s) from Reference Week to $scopeLabel$leaveNote."
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Copy from Reference Week failed", e)
+        _actionStatus.value = "Copy from Reference Week error: ${e.localizedMessage ?: "Failed"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  private fun copyStageDutyDayFromReferenceWeek(
+    dutyDate: LocalDate,
+    isApprovalWorkflow: Boolean
+  ) {
+    val dutyDateStr = dutyDate.toString()
+    if (isApprovalWorkflow && isDutyDateLocked(dutyDate)) {
+      _actionStatus.value = "Duties for $dutyDateStr are approved & locked by Supervisor."
+      return
+    }
+    val staff = (staffState.value as? UiState.Success)?.data ?: return
+    val publishedAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
+    val leaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
+    val referenceDays = referenceWeekState.value
+    if (referenceDays.all { it.slots.isEmpty() }) {
+      _actionStatus.value = "Reference Week is empty. Fill Reference Week first."
+      return
+    }
+
+    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
+    val currentDraftAsAssignments = currentWorkingDraftForDutyDate(dutyDate).map {
+      it.toAssignment(depotId, "").copy(approvedLocked = false)
+    }
+    val mergedBaseline = publishedAssignments.filterNot { it.id in cycleIds } + currentDraftAsAssignments
+
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        val copyResult = withContext(Dispatchers.Default) {
+          ShiftSchedulerEngine.copyAssignmentsFromReferenceWeek(
+            userId = depotId,
+            targetDates = listOf(dutyDate),
+            isCalendarWeekMode = false,
+            staffList = staff,
+            existingAssignments = mergedBaseline,
+            referenceDays = referenceDays,
+            leaves = leaves,
+            overwriteExisting = false
+          )
+        }
+        val vacatedList = copyResult.vacatedDueToLeave
+        val updatedVacatedMap = _vacatedLeaveSlotsBySlotId.value.toMutableMap()
+        copyResult.assignments.forEach { updatedVacatedMap.remove(it.id) }
+        vacatedList.forEach { updatedVacatedMap[it.slotId] = it }
+        _vacatedLeaveSlotsBySlotId.value = updatedVacatedMap
+        if (vacatedList.isNotEmpty()) {
+          _copyVacatedSummaryNotice.value = vacatedList
+        }
+
+        val actionHint = if (isApprovalWorkflow) {
+          "Tap Send for Approval to submit to Supervisor."
+        } else {
+          "Tap Save Shifts to publish to Duties."
+        }
+        val hasDraftChanges = copyResult.assignments.isNotEmpty() || copyResult.slotIdsToVacate.isNotEmpty()
+        if (copyResult.sourceFoundCount == 0 && copyResult.slotIdsToVacate.isEmpty()) {
+          _actionStatus.value = "No matching Reference Week slots found for $dutyDateStr cycle."
+        } else if (!hasDraftChanges) {
+          val reasons = buildList {
+            if (vacatedList.isNotEmpty()) add("${vacatedList.size} vacated on leave")
+            if (copyResult.skippedAlreadyFilledCount > 0) add("${copyResult.skippedAlreadyFilledCount} already filled")
+            if (copyResult.skippedDuplicateStaffCount > 0) add("${copyResult.skippedDuplicateStaffCount} already assigned")
+          }.joinToString(", ")
+          _actionStatus.value = if (reasons.isNotBlank()) {
+            "No new slots copied from Reference Week ($reasons)."
+          } else {
+            "All slots for $dutyDateStr are already filled."
+          }
+        } else {
+          val baseEntries = currentWorkingDraftForDutyDate(dutyDate)
+          val vacateSet = copyResult.slotIdsToVacate.toSet()
+          val combinedBySlot = LinkedHashMap<String, DraftSlotEntry>()
+          baseEntries.forEach { entry ->
+            if (entry.slotId !in vacateSet) {
+              combinedBySlot[entry.slotId] = entry
+            }
+          }
+          copyResult.assignments.forEach { a ->
+            combinedBySlot[a.id] = DraftSlotEntry(
+              slotId = a.id,
+              date = a.date,
+              shiftType = a.shiftType,
+              dutyArea = a.dutyArea,
+              roleType = a.roleType,
+              slotIndex = a.slotIndex,
+              staffId = a.staffId,
+              staffName = a.staffName,
+              isEmergencyOverride = false,
+              overrideReason = ""
+            )
+          }
+          _recentlySavedShiftDates.value = _recentlySavedShiftDates.value - dutyDateStr
+          updateStagedState(drafts = _stagedDraftsByDate.value + (dutyDateStr to combinedBySlot.values.toList()))
+          val leaveNote = if (vacatedList.isNotEmpty()) {
+            " · ${vacatedList.size} slot(s) vacated (on leave)"
+          } else ""
+          _actionStatus.value = "Copied ${copyResult.assignments.size} slot(s) from Reference Week for $dutyDateStr$leaveNote. $actionHint"
+        }
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun fillReferenceWeekDayFromDaily(dutyDate: LocalDate = _selectedDate.value) {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to update Reference Week."
+      return
+    }
+    val workingEntries = currentWorkingDraftForDutyDate(dutyDate)
+    if (workingEntries.isEmpty()) {
+      _actionStatus.value = "No daily shift assignments found for $dutyDate to copy into Reference Week."
+      return
+    }
+    val nightDate = dutyDate.minusDays(1)
+    val nightDayOfWeek = nightDate.dayOfWeek
+    val dayOfWeek = dutyDate.dayOfWeek
+    val staffById = ((staffState.value as? UiState.Success)?.data ?: emptyList()).associateBy { it.id }
+    val existingRefByDay = referenceWeekState.value.associateBy { it.dayOfWeekEnum }
+
+    val incomingNightSlots = workingEntries
+      .filter { it.shiftTypeEnum == ShiftType.SHIFT_22_06 }
+      .filter { !(it.dutyAreaEnum == DutyArea.STATION_MED && !nightDayOfWeek.isMedDutyActive()) }
+      .map { entry ->
+        ReferenceSlotEntry(
+          slotId = "${nightDayOfWeek.name}_${ShiftType.SHIFT_22_06.name}_${entry.dutyAreaEnum.name}_${entry.slotIndex}",
+          dayOfWeek = nightDayOfWeek.name,
+          shiftType = ShiftType.SHIFT_22_06.name,
+          dutyArea = entry.dutyAreaEnum.name,
+          roleType = entry.roleTypeEnum.name,
+          slotIndex = entry.slotIndex,
+          staffId = entry.staffId,
+          staffName = staffById[entry.staffId]?.name ?: entry.staffName
+        )
+      }
+
+    val incomingDaytimeSlots = workingEntries
+      .filter { it.shiftTypeEnum != ShiftType.SHIFT_22_06 }
+      .map { entry ->
+        ReferenceSlotEntry(
+          slotId = "${dayOfWeek.name}_${entry.shiftTypeEnum.name}_${entry.dutyAreaEnum.name}_${entry.slotIndex}",
+          dayOfWeek = dayOfWeek.name,
+          shiftType = entry.shiftTypeEnum.name,
+          dutyArea = entry.dutyAreaEnum.name,
+          roleType = entry.roleTypeEnum.name,
+          slotIndex = entry.slotIndex,
+          staffId = entry.staffId,
+          staffName = staffById[entry.staffId]?.name ?: entry.staffName
+        )
+      }
+
+    val updatedDays = mutableListOf<ReferenceWeekDay>()
+    if (nightDayOfWeek == dayOfWeek) {
+      updatedDays += ReferenceWeekDay(
+        id = dayOfWeek.name,
+        depotId = depotId,
+        dayOfWeek = dayOfWeek.name,
+        slots = incomingNightSlots + incomingDaytimeSlots
+      )
+    } else {
+      val prevNightOtherSlots = existingRefByDay[nightDayOfWeek]?.slots.orEmpty()
+        .filter { it.shiftTypeEnum != ShiftType.SHIFT_22_06 }
+      updatedDays += ReferenceWeekDay(
+        id = nightDayOfWeek.name,
+        depotId = depotId,
+        dayOfWeek = nightDayOfWeek.name,
+        slots = prevNightOtherSlots + incomingNightSlots
+      )
+      val prevDayNightSlots = existingRefByDay[dayOfWeek]?.slots.orEmpty()
+        .filter { it.shiftTypeEnum == ShiftType.SHIFT_22_06 }
+      updatedDays += ReferenceWeekDay(
+        id = dayOfWeek.name,
+        depotId = depotId,
+        dayOfWeek = dayOfWeek.name,
+        slots = prevDayNightSlots + incomingDaytimeSlots
+      )
+    }
+
+    val existingIds = existingRefByDay.keys.mapTo(HashSet()) { it.name }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.saveReferenceWeekDays(
+            days = updatedDays,
+            existingIds = existingIds,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        val totalUpdated = incomingNightSlots.size + incomingDaytimeSlots.size
+        _actionStatus.value = "Filled Reference Week (${nightDayOfWeek.name.take(3)} 22/06 + ${dayOfWeek.name.take(3)} Day) with $totalUpdated slot(s) from $dutyDate."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Fill reference week day failed", e)
+        _actionStatus.value = "Failed to fill Reference Week: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun fillReferenceWeekFullFromDaily(
+    weekStartSunday: LocalDate = _selectedDate.value.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+  ) {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to update Reference Week."
+      return
+    }
+    val published = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
+    val sundayStart = weekStartSunday.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+    val weekDates = (0L..6L).map { sundayStart.plusDays(it) }
+    val weekDateStrs = weekDates.mapTo(HashSet()) { it.toString() }
+
+    // Merge published assignments with any unsaved staged daily drafts covering those dates
+    val workingBySlotId = LinkedHashMap<String, ShiftSlotAssignment>()
+    published.filter { it.date in weekDateStrs }.forEach { workingBySlotId[it.id] = it }
+    val cycleOverlayDates = buildList {
+      addAll(weekDates)
+      add(sundayStart.plusDays(7))
+    }
+    cycleOverlayDates.forEach { dutyDate ->
+      val staged = _stagedDraftsByDate.value[dutyDate.toString()] ?: return@forEach
+      val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
+      cycleIds.forEach { id ->
+        if (published.none { it.id == id } || staged.any { it.slotId == id }) {
+          workingBySlotId.remove(id)
+        }
+      }
+      staged.filter { it.date in weekDateStrs }.forEach { entry ->
+        workingBySlotId[entry.slotId] = entry.toAssignment(depotId, _actorName.value)
+      }
+    }
+
+    val staffById = ((staffState.value as? UiState.Success)?.data ?: emptyList()).associateBy { it.id }
+    val existingIds = referenceWeekState.value.mapTo(HashSet()) { it.dayOfWeekEnum.name }
+
+    val updatedDays = weekDates.map { calDate ->
+      val dayOfWeek = calDate.dayOfWeek
+      val calDateStr = calDate.toString()
+      val daySlots = workingBySlotId.values
+        .filter { it.date == calDateStr }
+        .filter { !(it.dutyAreaEnum == DutyArea.STATION_MED && (it.shiftTypeEnum != ShiftType.SHIFT_22_06 || !dayOfWeek.isMedDutyActive())) }
+        .sortedWith(compareBy({ it.shiftTypeEnum.ordinal }, { it.dutyAreaEnum.ordinal }, { it.slotIndex }))
+        .map { a ->
+          ReferenceSlotEntry(
+            slotId = "${dayOfWeek.name}_${a.shiftTypeEnum.name}_${a.dutyAreaEnum.name}_${a.slotIndex}",
+            dayOfWeek = dayOfWeek.name,
+            shiftType = a.shiftTypeEnum.name,
+            dutyArea = a.dutyAreaEnum.name,
+            roleType = a.roleTypeEnum.name,
+            slotIndex = a.slotIndex,
+            staffId = a.staffId,
+            staffName = staffById[a.staffId]?.name ?: a.staffName
+          )
+        }
+      ReferenceWeekDay(
+        id = dayOfWeek.name,
+        depotId = depotId,
+        dayOfWeek = dayOfWeek.name,
+        slots = daySlots
+      )
+    }
+
+    val totalSlots = updatedDays.sumOf { it.slots.size }
+    if (totalSlots == 0) {
+      _actionStatus.value = "No daily shift assignments found in week ($sundayStart to ${sundayStart.plusDays(6)}) to fill Reference Week."
+      return
+    }
+
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.saveReferenceWeekDays(
+            days = updatedDays,
+            existingIds = existingIds,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        _actionStatus.value = "Filled Reference Week (Sun–Sat) with $totalSlots slot(s) from $sundayStart."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Fill full reference week failed", e)
+        _actionStatus.value = "Failed to fill Reference Week: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun assignStaffToReferenceSlot(slot: ReferenceSlotSpec, staff: StaffMember) {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to edit Reference Week."
+      return
+    }
+    if (staff.isShunter && slot.roleType != SlotRoleType.SHUNTER) {
+      _actionStatus.value = "Shunter staff can only be assigned to Shunter slots."
+      return
+    }
+    if (slot.roleType == SlotRoleType.SHUNTER && !staff.isShunter) {
+      _actionStatus.value = "Only staff with Shunter designation can be assigned to Shunter slots."
+      return
+    }
+    if (slot.dutyArea == DutyArea.STATION_MED &&
+      (slot.shiftType != ShiftType.SHIFT_22_06 || !slot.dayOfWeek.isMedDutyActive())
+    ) {
+      _actionStatus.value = "Medchal (MED) duty operates only from Monday night to Thursday night (22/06)."
+      return
+    }
+
+    val existingDays = referenceWeekState.value
+    val existingIds = existingDays.mapTo(HashSet()) { it.dayOfWeekEnum.name }
+    val currentDay = existingDays.firstOrNull { it.dayOfWeekEnum == slot.dayOfWeek }
+      ?: ReferenceWeekDay(id = slot.dayOfWeek.name, depotId = depotId, dayOfWeek = slot.dayOfWeek.name)
+    val newEntry = ReferenceSlotEntry(
+      slotId = slot.slotId,
+      dayOfWeek = slot.dayOfWeek.name,
+      shiftType = slot.shiftType.name,
+      dutyArea = slot.dutyArea.name,
+      roleType = slot.roleType.name,
+      slotIndex = slot.slotIndex.toLong(),
+      staffId = staff.id,
+      staffName = staff.name
+    )
+    val updatedDay = currentDay.copy(
+      slots = currentDay.slots.filterNot { it.slotId == slot.slotId } + newEntry
+    )
+
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.saveReferenceWeekDays(
+            days = listOf(updatedDay),
+            existingIds = existingIds,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        _actionStatus.value = "Updated Reference Week: ${staff.name} in ${slot.dayOfWeek.name.take(3)} ${slot.label}."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Assign reference slot failed", e)
+        _actionStatus.value = "Failed to save Reference Week slot: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun clearReferenceSlot(dayOfWeek: DayOfWeek, slotId: String) {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to edit Reference Week."
+      return
+    }
+    val existingDays = referenceWeekState.value
+    val currentDay = existingDays.firstOrNull { it.dayOfWeekEnum == dayOfWeek } ?: return
+    val existingIds = existingDays.mapTo(HashSet()) { it.dayOfWeekEnum.name }
+    val updatedDay = currentDay.copy(
+      slots = currentDay.slots.filterNot { it.slotId == slotId }
+    )
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.saveReferenceWeekDays(
+            days = listOf(updatedDay),
+            existingIds = existingIds,
+            updatedByUid = _actorUid.value,
+            updatedByName = _actorName.value
+          )
+        }
+        _actionStatus.value = "Cleared Reference Week slot for ${dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }}."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Clear reference slot failed", e)
+        _actionStatus.value = "Failed to clear Reference Week slot: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun clearReferenceWeekday(dayOfWeek: DayOfWeek) {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to clear Reference Week."
+      return
+    }
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.clearReferenceWeekDays(listOf(dayOfWeek.name))
+        }
+        _actionStatus.value = "Cleared Reference Week duties for ${dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }}."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Clear reference weekday failed", e)
+        _actionStatus.value = "Failed to clear weekday: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun clearAllReferenceWeek() {
+    if (!currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Full Control on Shifts is required to clear Reference Week."
+      return
+    }
+    val existingIds = referenceWeekState.value.map { it.dayOfWeekEnum.name }
+    if (existingIds.isEmpty()) return
+    viewModelScope.launch {
+      _isBusy.value = true
+      try {
+        withContext(NonCancellable) {
+          repository.clearReferenceWeekDays(existingIds)
+        }
+        _actionStatus.value = "Cleared entire Reference Week sheet."
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.e(TAG, "Clear all reference week failed", e)
+        _actionStatus.value = "Failed to clear Reference Week: ${e.localizedMessage ?: "Error"}"
+      } finally {
+        _isBusy.value = false
+      }
+    }
   }
 
   private fun copyStageDutyDayFromLastWeek(

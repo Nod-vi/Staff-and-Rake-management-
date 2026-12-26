@@ -30,6 +30,9 @@ import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
 import com.example.model.RakeScheduleApprovalRequest
+import com.example.model.REFERENCE_WEEK_DAYS
+import com.example.model.ReferenceSlotEntry
+import com.example.model.ReferenceWeekDay
 import com.example.model.RoadScheduleEntry
 import com.example.model.RoleAccessPolicy
 import com.example.model.RoleInvite
@@ -285,6 +288,27 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
             DutyDateLock::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
           )
+        }
+        .catch { error ->
+          logStreamError(error, OperationType.LIST, col.path)
+          throw error
+        }
+    )
+  }
+
+  override fun observeReferenceWeek(depotId: String): Flow<List<ReferenceWeekDay>> = flow {
+    requireAuthUid()
+    val col = db.collection("depots").document(depotId).collection("referenceWeek")
+    emitAll(
+      col.snapshots()
+        .map { snapshot ->
+          snapshot.documents.mapNotNull { doc ->
+            runCatching { doc.toSafeReferenceWeekDay() }
+              .onFailure {
+                android.util.Log.w("FirestoreRosterRepo", "Skipping malformed referenceWeek doc ${doc.id}", it)
+              }
+              .getOrNull()
+          }.sortedBy { REFERENCE_WEEK_DAYS.indexOf(it.dayOfWeekEnum) }
         }
         .catch { error ->
           logStreamError(error, OperationType.LIST, col.path)
@@ -3313,6 +3337,88 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     }
   }
 
+  override suspend fun saveReferenceWeekDays(
+    days: List<ReferenceWeekDay>,
+    existingIds: Set<String>,
+    updatedByUid: String,
+    updatedByName: String
+  ) {
+    if (days.isEmpty()) return
+    val uid = requireAuthUid()
+    val actorUid = updatedByUid.trim().take(128).ifBlank { uid }
+    val actorName = updatedByName.trim().take(100).ifBlank { "Supervisor" }
+    val col = depotDoc().collection("referenceWeek")
+    try {
+      val verifiedExistingIds = withTimeoutOrNull(2_500L) {
+        runCatching { col.get(Source.DEFAULT).await().documents.mapTo(HashSet()) { it.id } }.getOrNull()
+      } ?: runCatching {
+        col.get(Source.CACHE).await().documents.mapTo(HashSet()) { it.id }
+      }.getOrElse { existingIds }
+
+      val batch = db.batch()
+      for (day in days) {
+        val docId = day.dayOfWeekEnum.name
+        val docRef = col.document(docId)
+        val serializedSlots = day.slots.take(45).map { slot ->
+          slot.copy(
+            dayOfWeek = docId,
+            slotId = slot.slotId.ifBlank {
+              "${docId}_${slot.shiftTypeEnum.name}_${slot.dutyAreaEnum.name}_${slot.slotIndex}"
+            }
+          ).toFirestoreMap()
+        }
+        if (verifiedExistingIds.contains(docId)) {
+          batch.update(
+            docRef,
+            mapOf(
+              "slots" to serializedSlots,
+              "updatedByUid" to actorUid,
+              "updatedByName" to actorName,
+              "updatedAt" to FieldValue.serverTimestamp()
+            )
+          )
+        } else {
+          batch.set(
+            docRef,
+            mapOf(
+              "depotId" to depotId,
+              "dayOfWeek" to docId,
+              "slots" to serializedSlots,
+              "updatedByUid" to actorUid,
+              "updatedByName" to actorName,
+              "createdAt" to FieldValue.serverTimestamp(),
+              "updatedAt" to FieldValue.serverTimestamp()
+            )
+          )
+        }
+      }
+      batch.commit().awaitLocalOrServer(OperationType.WRITE, col.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, col.path)
+      throw e
+    }
+  }
+
+  override suspend fun clearReferenceWeekDays(dayIds: List<String>) {
+    if (dayIds.isEmpty()) return
+    requireAuthUid()
+    val col = depotDoc().collection("referenceWeek")
+    try {
+      val batch = db.batch()
+      dayIds.distinct().forEach { id ->
+        batch.delete(col.document(id))
+      }
+      batch.commit().awaitLocalOrServer(OperationType.DELETE, col.path)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, col.path)
+      throw e
+    }
+  }
+
   override suspend fun addLeaveRecord(leave: LeaveRecord): String {
     val uid = requireAuthUid()
     val id = leave.id.takeIf { it.isNotBlank() }
@@ -4031,6 +4137,47 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       reviewNotes = data["reviewNotes"].asSafeString(),
       proposedSlots = safeSlots,
       unassignedDispositions = safeDispositions,
+      createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
+      updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
+    )
+  }
+
+  private fun DocumentSnapshot.toSafeReferenceWeekDay(): ReferenceWeekDay {
+    val data = getData(DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+    val resolvedDayRaw = data["dayOfWeek"].asSafeString(id)
+    val resolvedDay = REFERENCE_WEEK_DAYS.firstOrNull {
+      it.name.equals(resolvedDayRaw.trim(), ignoreCase = true)
+    } ?: REFERENCE_WEEK_DAYS.first()
+    val rawSlots = data["slots"] as? List<*>
+    val safeSlots = rawSlots.orEmpty().mapNotNull { entry ->
+      val map = entry as? Map<*, *> ?: return@mapNotNull null
+      val staffId = map["staffId"].asSafeString()
+      if (staffId.isBlank()) return@mapNotNull null
+      val shiftRaw = map["shiftType"].asSafeString(com.example.model.ShiftType.SHIFT_06_14.name)
+      val areaRaw = map["dutyArea"].asSafeString(com.example.model.DutyArea.SHED.name)
+      val roleRaw = map["roleType"].asSafeString(com.example.model.SlotRoleType.GENERAL_DUTY.name)
+      val slotIdx = map["slotIndex"].asSafeLong(0L)
+      val slotId = map["slotId"].asSafeString().ifBlank {
+        "${resolvedDay.name}_${shiftRaw}_${areaRaw}_${slotIdx}"
+      }
+      ReferenceSlotEntry(
+        slotId = slotId,
+        dayOfWeek = resolvedDay.name,
+        shiftType = shiftRaw,
+        dutyArea = areaRaw,
+        roleType = roleRaw,
+        slotIndex = slotIdx,
+        staffId = staffId,
+        staffName = map["staffName"].asSafeString()
+      )
+    }
+    return ReferenceWeekDay(
+      id = id,
+      depotId = data["depotId"].asSafeString(depotId),
+      dayOfWeek = resolvedDay.name,
+      slots = safeSlots,
+      updatedByUid = data["updatedByUid"].asSafeString(),
+      updatedByName = data["updatedByName"].asSafeString(),
       createdAt = runCatching { getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull(),
       updatedAt = runCatching { getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }.getOrNull()
     )

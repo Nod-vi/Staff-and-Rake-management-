@@ -105,6 +105,25 @@
       },
       "required": ["dutyDate", "lockedByUid", "lockedByName", "createdAt", "updatedAt"]
     },
+    "ReferenceWeekDay": {
+      "title": "ReferenceWeekDay",
+      "description": "Fixed Sun-Sat Reference Week template day unaffected by daily leaves or daily shift allocations",
+      "type": "object",
+      "properties": {
+        "depotId": { "type": "string", "description": "Shared depot ID (ppio_main)" },
+        "dayOfWeek": {
+          "type": "string",
+          "enum": ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+          "description": "Weekday document key"
+        },
+        "slots": { "type": "array", "description": "Fixed reference slot assignments for this weekday" },
+        "updatedByUid": { "type": "string", "description": "Editor UID" },
+        "updatedByName": { "type": "string", "description": "Editor display name" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["depotId", "dayOfWeek", "slots", "updatedByUid", "updatedByName", "createdAt", "updatedAt"]
+    },
     "LeaveRecord": {
       "title": "LeaveRecord",
       "description": "Shared leave request/approval record; APPROVED excludes staff from shift availability",
@@ -532,6 +551,10 @@
     "/depots/{depotId}/dutyLocks/{dutyDate}": {
       "schema": { "$ref": "#/entities/DutyDateLock" },
       "description": "Per-date approval lock preventing post-approval Storemate alterations"
+    },
+    "/depots/{depotId}/referenceWeek/{dayOfWeek}": {
+      "schema": { "$ref": "#/entities/ReferenceWeekDay" },
+      "description": "Fixed Sun-Sat Reference Week template days shared across depot"
     },
     "/depots/{depotId}/leaves/{leaveId}": {
       "schema": { "$ref": "#/entities/LeaveRecord" },

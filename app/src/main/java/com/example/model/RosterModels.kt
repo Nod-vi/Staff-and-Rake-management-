@@ -304,6 +304,10 @@ data class DraftSlotEntry(
   val isEmergencyOverride: Boolean = false,
   val overrideReason: String = ""
 ) {
+  @get:Exclude val shiftTypeEnum: ShiftType get() = ShiftType.fromRaw(shiftType)
+  @get:Exclude val dutyAreaEnum: DutyArea get() = DutyArea.fromRaw(dutyArea)
+  @get:Exclude val roleTypeEnum: SlotRoleType get() = SlotRoleType.fromRaw(roleType)
+
   fun toAssignment(depotId: String, approverName: String): ShiftSlotAssignment =
     ShiftSlotAssignment(
       id = slotId,
@@ -612,4 +616,82 @@ fun LocalDate.isMedDutyActive(): Boolean {
     dayOfWeek == DayOfWeek.TUESDAY ||
     dayOfWeek == DayOfWeek.WEDNESDAY ||
     dayOfWeek == DayOfWeek.THURSDAY
+}
+
+fun DayOfWeek.isMedDutyActive(): Boolean {
+  return this == DayOfWeek.MONDAY ||
+    this == DayOfWeek.TUESDAY ||
+    this == DayOfWeek.WEDNESDAY ||
+    this == DayOfWeek.THURSDAY
+}
+
+val REFERENCE_WEEK_DAYS: List<DayOfWeek> = listOf(
+  DayOfWeek.SUNDAY,
+  DayOfWeek.MONDAY,
+  DayOfWeek.TUESDAY,
+  DayOfWeek.WEDNESDAY,
+  DayOfWeek.THURSDAY,
+  DayOfWeek.FRIDAY,
+  DayOfWeek.SATURDAY
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ReferenceSlotEntry(
+  val slotId: String = "",
+  val dayOfWeek: String = DayOfWeek.SUNDAY.name,
+  val shiftType: String = ShiftType.SHIFT_06_14.name,
+  val dutyArea: String = DutyArea.SHED.name,
+  val roleType: String = SlotRoleType.GENERAL_DUTY.name,
+  val slotIndex: Long = 0L,
+  val staffId: String = "",
+  val staffName: String = ""
+) {
+  @get:Exclude val dayOfWeekEnum: DayOfWeek
+    get() = DayOfWeek.entries.firstOrNull { it.name.equals(dayOfWeek.trim(), ignoreCase = true) }
+      ?: DayOfWeek.SUNDAY
+  @get:Exclude val shiftTypeEnum: ShiftType get() = ShiftType.fromRaw(shiftType)
+  @get:Exclude val dutyAreaEnum: DutyArea get() = DutyArea.fromRaw(dutyArea)
+  @get:Exclude val roleTypeEnum: SlotRoleType get() = SlotRoleType.fromRaw(roleType)
+
+  fun toFirestoreMap(): Map<String, Any> = mapOf(
+    "slotId" to slotId,
+    "dayOfWeek" to dayOfWeekEnum.name,
+    "shiftType" to shiftTypeEnum.name,
+    "dutyArea" to dutyAreaEnum.name,
+    "roleType" to roleTypeEnum.name,
+    "slotIndex" to slotIndex,
+    "staffId" to staffId,
+    "staffName" to staffName
+  )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ReferenceWeekDay(
+  @DocumentId val id: String = "",
+  val depotId: String = "ppio_main",
+  val dayOfWeek: String = DayOfWeek.SUNDAY.name,
+  val slots: List<ReferenceSlotEntry> = emptyList(),
+  val updatedByUid: String = "",
+  val updatedByName: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+  @get:Exclude val dayOfWeekEnum: DayOfWeek
+    get() = DayOfWeek.entries.firstOrNull { it.name.equals(dayOfWeek.trim(), ignoreCase = true) }
+      ?: DayOfWeek.SUNDAY
+}
+
+data class ReferenceSlotSpec(
+  val dayOfWeek: DayOfWeek,
+  val shiftType: ShiftType,
+  val dutyArea: DutyArea,
+  val roleType: SlotRoleType,
+  val slotIndex: Int,
+  val label: String,
+  val isRequired: Boolean = true
+) {
+  val slotId: String
+    get() = "${dayOfWeek.name}_${shiftType.name}_${dutyArea.name}_${slotIndex}"
 }

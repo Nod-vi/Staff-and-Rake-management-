@@ -223,6 +223,7 @@ fun WeeklyRosterCalendarGrid(
   onSelectDate: (LocalDate) -> Unit,
   onOpenDayShiftBoard: ((LocalDate) -> Unit)? = null,
   onAutoAssignWeek: (() -> Unit)? = null,
+  onCopyWeekFromReference: ((LocalDate) -> Unit)? = null,
   onNotifyMessage: (String) -> Unit = {},
   modifier: Modifier = Modifier
 ) {
@@ -334,6 +335,7 @@ fun WeeklyRosterCalendarGrid(
             onToggleGridMode = { gridMode = it },
             onSelectSpotlightShift = { spotlightShift = it },
             onAutoAssignWeek = onAutoAssignWeek,
+            onCopyWeekFromReference = onCopyWeekFromReference?.let { cb -> { cb(weekStart) } },
             onDownloadWeeklyRoster = { showWeeklyRosterDialog = true },
             onShareWeeklyRoster = { showShareFormatDialog = true }
           )
@@ -477,6 +479,7 @@ private fun WeeklyCalendarHeaderCard(
   onToggleGridMode: (CalendarGridMode) -> Unit,
   onSelectSpotlightShift: (ShiftType?) -> Unit,
   onAutoAssignWeek: (() -> Unit)?,
+  onCopyWeekFromReference: (() -> Unit)?,
   onDownloadWeeklyRoster: () -> Unit,
   onShareWeeklyRoster: () -> Unit
 ) {
@@ -634,53 +637,87 @@ private fun WeeklyCalendarHeaderCard(
         }
       }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        if (selectedDate != LocalDate.now()) {
-          OutlinedButton(
-            onClick = onJumpToday,
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurfaceSoft),
-            border = BorderStroke(1.dp, GlassRimHighlight),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-              .heightIn(min = 48.dp)
-              .testTag("weekly_jump_today_button")
-          ) {
-            Text("This Week")
-          }
+      if (selectedDate != LocalDate.now()) {
+        OutlinedButton(
+          onClick = onJumpToday,
+          colors = ButtonDefaults.outlinedButtonColors(containerColor = GlassSurfaceSoft),
+          border = BorderStroke(1.dp, GlassRimHighlight),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("weekly_jump_today_button")
+        ) {
+          Text("Jump to This Week")
         }
+      }
 
-        if (roleAccess.canDirectEditDuties && onAutoAssignWeek != null) {
-          Button(
-            onClick = onAutoAssignWeek,
-            enabled = !isBusy,
-            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
-            colors = ButtonDefaults.buttonColors(
-              containerColor = if (!isBusy) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-              contentColor = Color.White
-            ),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .let { mod -> if (!isBusy) mod.liquidGlassAccent(shape = RoundedCornerShape(14.dp)) else mod }
-              .testTag("weekly_calendar_copy_last_week_button")
-          ) {
-            Icon(
-              imageVector = Icons.Default.ContentCopy,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-              text = "Copy from Last Week",
-              maxLines = 2,
-              textAlign = TextAlign.Center
-            )
+      if (roleAccess.canDirectEditDuties && (onAutoAssignWeek != null || onCopyWeekFromReference != null)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          if (onAutoAssignWeek != null) {
+            Button(
+              onClick = onAutoAssignWeek,
+              enabled = !isBusy,
+              elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = if (!isBusy) Color.Transparent else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                contentColor = Color.White
+              ),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .let { mod -> if (!isBusy) mod.liquidGlassAccent(shape = RoundedCornerShape(14.dp)) else mod }
+                .testTag("weekly_calendar_copy_last_week_button")
+            ) {
+              Icon(
+                imageVector = Icons.Default.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "Copy Last Week",
+                maxLines = 2,
+                textAlign = TextAlign.Center
+              )
+            }
+          }
+
+          if (onCopyWeekFromReference != null) {
+            OutlinedButton(
+              onClick = onCopyWeekFromReference,
+              enabled = !isBusy,
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = GlassSurfaceSoft,
+                contentColor = MaterialTheme.colorScheme.primary
+              ),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("weekly_calendar_copy_reference_button")
+            ) {
+              Icon(
+                imageVector = Icons.Default.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = "Copy Reference",
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                textAlign = TextAlign.Center
+              )
+            }
           }
         }
       }

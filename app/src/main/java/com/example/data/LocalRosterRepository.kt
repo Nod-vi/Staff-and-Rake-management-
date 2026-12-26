@@ -30,6 +30,9 @@ import com.example.model.RakeCoach
 import com.example.model.RakeFormation
 import com.example.model.RakePositionRecord
 import com.example.model.RakeScheduleApprovalRequest
+import com.example.model.REFERENCE_WEEK_DAYS
+import com.example.model.ReferenceSlotEntry
+import com.example.model.ReferenceWeekDay
 import com.example.model.RoadScheduleEntry
 import com.example.model.RoleAccessPolicy
 import com.example.model.ScheduleGranularity
@@ -122,6 +125,7 @@ class LocalRosterRepository(
   private val _onlineDefects = MutableStateFlow<List<OnlineDefectRecord>>(emptyList())
   private val _shiftHandovers = MutableStateFlow<List<ShiftHandoverRecord>>(emptyList())
   private val _shuntingInstructions = MutableStateFlow<List<ShuntingInstructionRecord>>(emptyList())
+  private val _referenceWeek = MutableStateFlow<List<ReferenceWeekDay>>(emptyList())
 
   init {
     loadFromDisk()
@@ -139,6 +143,8 @@ class LocalRosterRepository(
   override fun observeDutyDrafts(depotId: String): Flow<List<DutyApprovalRequest>> = _dutyDrafts.asStateFlow()
 
   override fun observeDutyLocks(depotId: String): Flow<List<DutyDateLock>> = _dutyLocks.asStateFlow()
+
+  override fun observeReferenceWeek(depotId: String): Flow<List<ReferenceWeekDay>> = _referenceWeek.asStateFlow()
 
   override fun observeUserProfile(uid: String): Flow<DepotUserProfile?> =
     _userProfiles.map { list -> list.firstOrNull { it.uid == uid } }
@@ -1644,6 +1650,51 @@ class LocalRosterRepository(
     }
   }
 
+  override suspend fun saveReferenceWeekDays(
+    days: List<ReferenceWeekDay>,
+    existingIds: Set<String>,
+    updatedByUid: String,
+    updatedByName: String
+  ) {
+    if (days.isEmpty()) return
+    mutex.withLock {
+      val now = Timestamp.now()
+      val updatedMap = _referenceWeek.value.associateBy { it.dayOfWeekEnum.name }.toMutableMap()
+      days.forEach { day ->
+        val dayKey = day.dayOfWeekEnum.name
+        val prev = updatedMap[dayKey]
+        updatedMap[dayKey] = day.copy(
+          id = dayKey,
+          depotId = LOCAL_USER_ID,
+          dayOfWeek = dayKey,
+          slots = day.slots.map { slot ->
+            slot.copy(
+              dayOfWeek = dayKey,
+              slotId = slot.slotId.ifBlank {
+                "${dayKey}_${slot.shiftTypeEnum.name}_${slot.dutyAreaEnum.name}_${slot.slotIndex}"
+              }
+            )
+          },
+          updatedByUid = updatedByUid.trim().take(128),
+          updatedByName = updatedByName.trim().take(100),
+          createdAt = prev?.createdAt ?: day.createdAt ?: now,
+          updatedAt = now
+        )
+      }
+      _referenceWeek.value = REFERENCE_WEEK_DAYS.mapNotNull { updatedMap[it.name] }
+      persistToDisk()
+    }
+  }
+
+  override suspend fun clearReferenceWeekDays(dayIds: List<String>) {
+    if (dayIds.isEmpty()) return
+    val toRemove = dayIds.map { it.uppercase() }.toSet()
+    mutex.withLock {
+      _referenceWeek.value = _referenceWeek.value.filterNot { it.dayOfWeekEnum.name in toRemove }
+      persistToDisk()
+    }
+  }
+
   override suspend fun addLeaveRecord(leave: LeaveRecord): String = mutex.withLock {
     val id = leave.id.takeIf { it.isNotBlank() }
       ?: "leave_${UUID.randomUUID().toString().replace("-", "").take(16)}"
@@ -1769,7 +1820,8 @@ class LocalRosterRepository(
     rakes: List<RakeFormation>? = null,
     coachMaster: List<com.example.model.CoachMasterRecord>? = null,
     rakeSchedules: List<DailyRakeScheduleRecord>? = null,
-    rakeDrafts: List<RakeScheduleApprovalRequest>? = null
+    rakeDrafts: List<RakeScheduleApprovalRequest>? = null,
+    referenceWeek: List<ReferenceWeekDay>? = null
   ) {
     mutex.withLock {
       var changed = false
@@ -1843,6 +1895,13 @@ class LocalRosterRepository(
       if (rakeDrafts != null && _rakeDrafts.value != rakeDrafts) {
         _rakeDrafts.value = rakeDrafts
         changed = true
+      }
+      if (referenceWeek != null) {
+        val sorted = referenceWeek.sortedBy { REFERENCE_WEEK_DAYS.indexOf(it.dayOfWeekEnum) }
+        if (_referenceWeek.value != sorted) {
+          _referenceWeek.value = sorted
+          changed = true
+        }
       }
       if (changed) {
         persistToDisk()
@@ -2587,6 +2646,54 @@ class LocalRosterRepository(
     }.onFailure { Log.w(TAG, "Failed loading shuntingInstructions section", it) }
 
     runCatching {
+      val refArr = root.optJSONArray("referenceWeek") ?: JSONArray()
+      _referenceWeek.value = (0 until refArr.length()).mapNotNull { idx ->
+        runCatching {
+          val o = refArr.getJSONObject(idx)
+          val dayRaw = o.optString("dayOfWeek", o.optString("id", ""))
+          val dayEnum = REFERENCE_WEEK_DAYS.firstOrNull {
+            it.name.equals(dayRaw.trim(), ignoreCase = true)
+          } ?: return@runCatching null
+          val slotsArr = o.optJSONArray("slots") ?: JSONArray()
+          val slots = (0 until slotsArr.length()).mapNotNull { sIdx ->
+            runCatching {
+              val so = slotsArr.getJSONObject(sIdx)
+              val staffId = so.optString("staffId", "")
+              if (staffId.isBlank()) return@runCatching null
+              val shiftType = so.optString("shiftType", ShiftType.SHIFT_06_14.name)
+              val dutyArea = so.optString("dutyArea", "SHED")
+              val slotIndex = so.optLong("slotIndex", 0L)
+              ReferenceSlotEntry(
+                slotId = so.optString("slotId", "").ifBlank {
+                  "${dayEnum.name}_${shiftType}_${dutyArea}_${slotIndex}"
+                },
+                dayOfWeek = dayEnum.name,
+                shiftType = shiftType,
+                dutyArea = dutyArea,
+                roleType = so.optString("roleType", "GENERAL_DUTY"),
+                slotIndex = slotIndex,
+                staffId = staffId,
+                staffName = so.optString("staffName", "")
+              )
+            }.getOrNull()
+          }
+          val createdSec = o.optLong("createdSec", 0L)
+          val updatedSec = o.optLong("updatedSec", 0L)
+          ReferenceWeekDay(
+            id = dayEnum.name,
+            depotId = LOCAL_USER_ID,
+            dayOfWeek = dayEnum.name,
+            slots = slots,
+            updatedByUid = o.optString("updatedByUid", ""),
+            updatedByName = o.optString("updatedByName", ""),
+            createdAt = if (createdSec > 0L) Timestamp(createdSec, 0) else null,
+            updatedAt = if (updatedSec > 0L) Timestamp(updatedSec, 0) else null
+          )
+        }.getOrNull()
+      }.sortedBy { REFERENCE_WEEK_DAYS.indexOf(it.dayOfWeekEnum) }
+    }.onFailure { Log.w(TAG, "Failed loading referenceWeek section", it) }
+
+    runCatching {
       val pendingObj = root.optJSONObject("pendingSync")
       if (pendingObj != null) {
         readStringSetInto(pendingObj.optJSONArray("dirtyStaffIds"), dirtyStaffIds)
@@ -3234,6 +3341,37 @@ class LocalRosterRepository(
         )
       }
       root.put("shuntingInstructions", shuntingArr)
+
+      val refArr = JSONArray()
+      _referenceWeek.value.forEach { refDay ->
+        val slotsArr = JSONArray()
+        refDay.slots.forEach { slot ->
+          slotsArr.put(
+            JSONObject().apply {
+              put("slotId", slot.slotId)
+              put("dayOfWeek", refDay.dayOfWeekEnum.name)
+              put("shiftType", slot.shiftTypeEnum.name)
+              put("dutyArea", slot.dutyAreaEnum.name)
+              put("roleType", slot.roleTypeEnum.name)
+              put("slotIndex", slot.slotIndex)
+              put("staffId", slot.staffId)
+              put("staffName", slot.staffName)
+            }
+          )
+        }
+        refArr.put(
+          JSONObject().apply {
+            put("id", refDay.dayOfWeekEnum.name)
+            put("dayOfWeek", refDay.dayOfWeekEnum.name)
+            put("slots", slotsArr)
+            put("updatedByUid", refDay.updatedByUid)
+            put("updatedByName", refDay.updatedByName)
+            put("createdSec", refDay.createdAt?.seconds ?: 0L)
+            put("updatedSec", refDay.updatedAt?.seconds ?: 0L)
+          }
+        )
+      }
+      root.put("referenceWeek", refArr)
 
       val pendingObj = JSONObject().apply {
         put("dirtyStaffIds", JSONArray(dirtyStaffIds.toList()))
