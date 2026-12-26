@@ -90,6 +90,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -323,13 +324,20 @@ class RosterViewModel(
     }
     .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-  val referenceWeekState: StateFlow<List<ReferenceWeekDay>> = _syncRetryTrigger
-    .flatMapLatest {
-      repository.observeReferenceWeek(depotId)
-        .catch { error ->
-          Log.w(TAG, "Error observing reference week", unwrapFirestoreError(error))
-          emit(emptyList())
-        }
+  val referenceWeekState: StateFlow<List<ReferenceWeekDay>> = combine(_syncRetryTrigger, _userRole) { _, role ->
+    role == UserRole.ADMIN
+  }
+    .distinctUntilChanged()
+    .flatMapLatest { isAdmin ->
+      if (!isAdmin) {
+        flowOf(emptyList())
+      } else {
+        repository.observeReferenceWeek(depotId)
+          .catch { error ->
+            Log.w(TAG, "Error observing reference week", unwrapFirestoreError(error))
+            emit(emptyList())
+          }
+      }
     }
     .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -869,8 +877,7 @@ class RosterViewModel(
     val dutyDateStr = dutyDate.toString()
     if (dutyLocksState.value.any { it.dutyDate == dutyDateStr }) return true
     val assignments = (assignmentsState.value as? UiState.Success)?.data ?: return false
-    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
-    return assignments.any { it.id in cycleIds && it.approvedLocked }
+    return assignments.any { it.dutyDateStr == dutyDateStr && it.approvedLocked }
   }
 
   fun assignStaffToSlot(
@@ -1047,6 +1054,10 @@ class RosterViewModel(
 
   fun copySelectedDayFromReferenceWeek() {
     val role = _userRole.value
+    if (role != UserRole.ADMIN) {
+      _actionStatus.value = "Only Admin can access Reference Week."
+      return
+    }
     val access = currentAccess()
     if (access.canDraftDuties || access.canDirectEditDuties) {
       copyStageDutyDayFromReferenceWeek(_selectedDate.value, isApprovalWorkflow = access.canDraftDuties)
@@ -1059,8 +1070,8 @@ class RosterViewModel(
     weekStartSunday: LocalDate = _selectedDate.value.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY)),
     overwriteExisting: Boolean = false
   ) {
-    if (!currentAccess().canDirectEditDuties) {
-      _actionStatus.value = "Full Control on Shifts is required to copy Reference Week to Weekly Calendar."
+    if (_userRole.value != UserRole.ADMIN || !currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Only Admin can copy Reference Week to Weekly Calendar."
       return
     }
     val staff = (staffState.value as? UiState.Success)?.data ?: return
@@ -1170,11 +1181,10 @@ class RosterViewModel(
       return
     }
 
-    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
     val currentDraftAsAssignments = currentWorkingDraftForDutyDate(dutyDate).map {
       it.toAssignment(depotId, "").copy(approvedLocked = false)
     }
-    val mergedBaseline = publishedAssignments.filterNot { it.id in cycleIds } + currentDraftAsAssignments
+    val mergedBaseline = publishedAssignments.filterNot { it.dutyDateStr == dutyDateStr } + currentDraftAsAssignments
 
     viewModelScope.launch {
       _isBusy.value = true
@@ -1256,8 +1266,8 @@ class RosterViewModel(
   }
 
   fun fillReferenceWeekDayFromDaily(dutyDate: LocalDate = _selectedDate.value) {
-    if (!currentAccess().canDirectEditDuties) {
-      _actionStatus.value = "Full Control on Shifts is required to update Reference Week."
+    if (_userRole.value != UserRole.ADMIN || !currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Only Admin can update Reference Week."
       return
     }
     val workingEntries = currentWorkingDraftForDutyDate(dutyDate)
@@ -1357,8 +1367,8 @@ class RosterViewModel(
   fun fillReferenceWeekFullFromDaily(
     weekStartSunday: LocalDate = _selectedDate.value.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
   ) {
-    if (!currentAccess().canDirectEditDuties) {
-      _actionStatus.value = "Full Control on Shifts is required to update Reference Week."
+    if (_userRole.value != UserRole.ADMIN || !currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Only Admin can update Reference Week."
       return
     }
     val published = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
@@ -1374,12 +1384,10 @@ class RosterViewModel(
       add(sundayStart.plusDays(7))
     }
     cycleOverlayDates.forEach { dutyDate ->
-      val staged = _stagedDraftsByDate.value[dutyDate.toString()] ?: return@forEach
-      val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
-      cycleIds.forEach { id ->
-        if (published.none { it.id == id } || staged.any { it.slotId == id }) {
-          workingBySlotId.remove(id)
-        }
+      val dutyDateStr = dutyDate.toString()
+      val staged = _stagedDraftsByDate.value[dutyDateStr] ?: return@forEach
+      workingBySlotId.entries.removeAll { (_, assignment) ->
+        assignment.dutyDateStr == dutyDateStr
       }
       staged.filter { it.date in weekDateStrs }.forEach { entry ->
         workingBySlotId[entry.slotId] = entry.toAssignment(depotId, _actorName.value)
@@ -1446,8 +1454,8 @@ class RosterViewModel(
   }
 
   fun assignStaffToReferenceSlot(slot: ReferenceSlotSpec, staff: StaffMember) {
-    if (!currentAccess().canDirectEditDuties) {
-      _actionStatus.value = "Full Control on Shifts is required to edit Reference Week."
+    if (_userRole.value != UserRole.ADMIN || !currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Only Admin can edit Reference Week."
       return
     }
     if (staff.isShunter && slot.roleType != SlotRoleType.SHUNTER) {
@@ -1507,8 +1515,8 @@ class RosterViewModel(
   }
 
   fun clearReferenceSlot(dayOfWeek: DayOfWeek, slotId: String) {
-    if (!currentAccess().canDirectEditDuties) {
-      _actionStatus.value = "Full Control on Shifts is required to edit Reference Week."
+    if (_userRole.value != UserRole.ADMIN || !currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Only Admin can edit Reference Week."
       return
     }
     val existingDays = referenceWeekState.value
@@ -1541,8 +1549,8 @@ class RosterViewModel(
   }
 
   fun clearReferenceWeekday(dayOfWeek: DayOfWeek) {
-    if (!currentAccess().canDirectEditDuties) {
-      _actionStatus.value = "Full Control on Shifts is required to clear Reference Week."
+    if (_userRole.value != UserRole.ADMIN || !currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Only Admin can clear Reference Week."
       return
     }
     viewModelScope.launch {
@@ -1564,8 +1572,8 @@ class RosterViewModel(
   }
 
   fun clearAllReferenceWeek() {
-    if (!currentAccess().canDirectEditDuties) {
-      _actionStatus.value = "Full Control on Shifts is required to clear Reference Week."
+    if (_userRole.value != UserRole.ADMIN || !currentAccess().canDirectEditDuties) {
+      _actionStatus.value = "Only Admin can clear Reference Week."
       return
     }
     val existingIds = referenceWeekState.value.map { it.dayOfWeekEnum.name }
@@ -1602,11 +1610,10 @@ class RosterViewModel(
     val publishedAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
     val leaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
 
-    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
     val currentDraftAsAssignments = currentWorkingDraftForDutyDate(dutyDate).map {
       it.toAssignment(depotId, "").copy(approvedLocked = false)
     }
-    val mergedBaseline = publishedAssignments.filterNot { it.id in cycleIds } + currentDraftAsAssignments
+    val mergedBaseline = publishedAssignments.filterNot { it.dutyDateStr == dutyDateStr } + currentDraftAsAssignments
 
     viewModelScope.launch {
       _isBusy.value = true
@@ -1778,11 +1785,10 @@ class RosterViewModel(
     val publishedAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
     val leaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
 
-    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
     val currentDraftAsAssignments = currentWorkingDraftForDutyDate(dutyDate).map {
       it.toAssignment(depotId, "").copy(approvedLocked = false)
     }
-    val mergedBaseline = publishedAssignments.filterNot { it.id in cycleIds } + currentDraftAsAssignments
+    val mergedBaseline = publishedAssignments.filterNot { it.dutyDateStr == dutyDateStr } + currentDraftAsAssignments
 
     viewModelScope.launch {
       _isBusy.value = true
@@ -1874,11 +1880,10 @@ class RosterViewModel(
       )
     }
 
-    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
     val existingIds = publishedAssignments.mapTo(HashSet()) { it.id }
     val proposedIds = workingEntries.mapTo(HashSet()) { it.slotId }
     val idsToClear = publishedAssignments
-      .filter { it.id in cycleIds && it.id !in proposedIds }
+      .filter { it.dutyDateStr == dutyDateStr && it.id !in proposedIds }
       .map { it.id }
     val pendingOverrides = _stagedOverridesByDate.value[dutyDateStr].orEmpty()
 
@@ -2019,8 +2024,8 @@ class RosterViewModel(
     val existingLeaves = (leavesState.value as? UiState.Success)?.data ?: emptyList()
     val allAssignments = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
     val existingIds = allAssignments.map { it.id }.toSet()
-    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
-    val cycleAssignmentIdsToClear = allAssignments.filter { it.id in cycleIds }.map { it.id }
+    val dutyDateStr = dutyDate.toString()
+    val cycleAssignmentIdsToClear = allAssignments.filter { it.dutyDateStr == dutyDateStr }.map { it.id }
 
     viewModelScope.launch {
       _isBusy.value = true
@@ -2157,9 +2162,8 @@ class RosterViewModel(
       if (pendingDraft != null) return pendingDraft.proposedSlots
     }
 
-    val cycleIds = ShiftSchedulerEngine.buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
     val published = (assignmentsState.value as? UiState.Success)?.data ?: emptyList()
-    return published.filter { it.id in cycleIds }.map { a ->
+    return published.filter { it.dutyDateStr == dutyDateStr }.map { a ->
       DraftSlotEntry(
         slotId = a.id,
         date = a.date,
@@ -4933,7 +4937,7 @@ class RosterViewModel(
       appendLine("Shift Coverage:")
       coverage.forEach { c ->
         if (c.shiftType.isGeneralShift) {
-          appendLine("- ${c.shiftType.code} General Shift: ${c.shedFilled}/0-3")
+          appendLine("- ${c.shiftType.code} General Shift: ${c.shedFilled}/0-${c.shedMaxTarget}")
         } else {
           val stLabel = c.shiftType.stationArea?.label ?: "Station"
           appendLine("- ${c.shiftType.code}: PM ${c.pointsmanFilled}/1, Shed ${c.shedFilled}/3-5, $stLabel ${c.stationFilled}/2" +

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CalendarViewWeek
@@ -70,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -190,15 +192,13 @@ fun ScheduleScreen(
 ) {
   val selectedDateStr = selectedDate.toString()
   val showShunterSlots = userRole != UserRole.TECHNICIAN || showShunterForTechnicians
-  val daySlots = remember(selectedDate) { ShiftSchedulerEngine.buildDutyDaySlots(selectedDate) }
-  val cycleSlotIds = remember(daySlots) { daySlots.mapTo(HashSet()) { it.documentId } }
-  val slotsByShift = remember(daySlots) { daySlots.groupBy { it.shiftType } }
+  var extraGeneralIndicesSerialized by rememberSaveable { mutableStateOf("") }
 
   val dateLock = remember(dutyLocks, selectedDateStr) {
     dutyLocks.firstOrNull { it.dutyDate == selectedDateStr }
   }
-  val isSelectedDateLocked = remember(dateLock, assignments, cycleSlotIds) {
-    dateLock != null || assignments.any { it.id in cycleSlotIds && it.approvedLocked }
+  val isSelectedDateLocked = remember(dateLock, assignments, selectedDateStr) {
+    dateLock != null || assignments.any { it.dutyDateStr == selectedDateStr && it.approvedLocked }
   }
   val pendingDrafts = remember(dutyDrafts) {
     dutyDrafts.filter { it.statusEnum == DutyDraftStatus.PENDING }
@@ -211,8 +211,8 @@ fun ScheduleScreen(
   }
   val hasUnsentLocalStaged = roleAccess.canDraftDuties && stagedDraftsByDate.containsKey(selectedDateStr)
   val hasUnsavedDirectEdits = roleAccess.canDirectEditDuties && stagedDraftsByDate.containsKey(selectedDateStr)
-  val publishedCycleSlotCount = remember(assignments, cycleSlotIds) {
-    assignments.count { it.id in cycleSlotIds }
+  val publishedCycleSlotCount = remember(assignments, selectedDateStr) {
+    assignments.count { it.dutyDateStr == selectedDateStr }
   }
   val isSavedDirectShifts = roleAccess.canDirectEditDuties &&
     !hasUnsavedDirectEdits &&
@@ -231,12 +231,11 @@ fun ScheduleScreen(
     stagedDraftsByDate,
     selectedPendingDraft,
     selectedDateStr,
-    assignments,
-    cycleSlotIds
+    assignments
   ) {
     when {
       isPreviewingPendingDraft && selectedPendingDraft != null -> {
-        val outsideCycle = assignments.filterNot { it.id in cycleSlotIds }
+        val outsideCycle = assignments.filterNot { it.dutyDateStr == selectedDateStr }
         outsideCycle + selectedPendingDraft.proposedSlots.map {
           it.toAssignment(depotId = "", approverName = "").copy(approvedLocked = false)
         }
@@ -244,7 +243,7 @@ fun ScheduleScreen(
       roleAccess.canDirectEditDuties -> {
         val stagedEntries = stagedDraftsByDate[selectedDateStr]
         if (stagedEntries != null) {
-          val outsideCycle = assignments.filterNot { it.id in cycleSlotIds }
+          val outsideCycle = assignments.filterNot { it.dutyDateStr == selectedDateStr }
           outsideCycle + stagedEntries.map {
             it.toAssignment(depotId = "", approverName = "").copy(approvedLocked = false)
           }
@@ -255,7 +254,7 @@ fun ScheduleScreen(
       roleAccess.canDraftDuties && !isSelectedDateLocked -> {
         val draftEntries = stagedDraftsByDate[selectedDateStr] ?: selectedPendingDraft?.proposedSlots
         if (draftEntries != null) {
-          val outsideCycle = assignments.filterNot { it.id in cycleSlotIds }
+          val outsideCycle = assignments.filterNot { it.dutyDateStr == selectedDateStr }
           outsideCycle + draftEntries.map { it.toAssignment(depotId = "", approverName = "").copy(approvedLocked = false) }
         } else {
           assignments
@@ -264,6 +263,42 @@ fun ScheduleScreen(
       else -> assignments
     }
   }
+
+  val savedUserExtraGeneralIndices = remember(extraGeneralIndicesSerialized, selectedDateStr) {
+    parseExtraGeneralIndicesForDate(extraGeneralIndicesSerialized, selectedDateStr)
+  }
+  val extraGeneralIndicesForDate = remember(
+    selectedDateStr,
+    displayedAssignments,
+    vacatedLeaveSlotsBySlotId,
+    savedUserExtraGeneralIndices
+  ) {
+    val fromAssignments = displayedAssignments
+      .asSequence()
+      .filter {
+        it.date == selectedDateStr &&
+          it.shiftTypeEnum == ShiftType.SHIFT_08_17 &&
+          ShiftSchedulerEngine.isGeneralStaffSlotIndex(it.slotIndex.toInt())
+      }
+      .map { it.slotIndex.toInt() }
+    val generalPrefix = "${selectedDateStr}_${ShiftType.SHIFT_08_17.name}_${DutyArea.SHED.name}_"
+    val fromVacated = vacatedLeaveSlotsBySlotId.keys
+      .asSequence()
+      .filter { it.startsWith(generalPrefix) }
+      .mapNotNull { it.removePrefix(generalPrefix).toIntOrNull() }
+      .filter { ShiftSchedulerEngine.isGeneralStaffSlotIndex(it) }
+    (fromAssignments + fromVacated + savedUserExtraGeneralIndices.asSequence())
+      .filter { it >= ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS }
+      .distinct()
+      .sorted()
+      .toList()
+  }
+
+  val daySlots = remember(selectedDate, extraGeneralIndicesForDate) {
+    ShiftSchedulerEngine.buildDutyDaySlots(selectedDate, extraGeneralIndicesForDate)
+  }
+  val cycleSlotIds = remember(daySlots) { daySlots.mapTo(HashSet()) { it.documentId } }
+  val slotsByShift = remember(daySlots) { daySlots.groupBy { it.shiftType } }
 
   val canEditCurrentDay = when {
     isPreviewingPendingDraft -> false
@@ -322,10 +357,20 @@ fun ScheduleScreen(
     }
   }
 
+  val isAdmin = userRole == UserRole.ADMIN
   var conflictPayload by remember { mutableStateOf<ConflictDialogPayload?>(null) }
   var pendingSaveAction by remember { mutableStateOf<ShiftSaveAction?>(null) }
   var activeSubTab by rememberSaveable { mutableStateOf(ScheduleSubTab.DAILY_SHIFTS) }
   var showFillReferenceDialog by rememberSaveable { mutableStateOf(false) }
+
+  LaunchedEffect(isAdmin) {
+    if (!isAdmin) {
+      showFillReferenceDialog = false
+      if (activeSubTab == ScheduleSubTab.REFERENCE_WEEK) {
+        activeSubTab = ScheduleSubTab.DAILY_SHIFTS
+      }
+    }
+  }
 
   BackHandler(enabled = activeSubTab != ScheduleSubTab.DAILY_SHIFTS) {
     activeSubTab = ScheduleSubTab.DAILY_SHIFTS
@@ -350,8 +395,17 @@ fun ScheduleScreen(
     horizontalAlignment = Alignment.CenterHorizontally
   ) {
     ScheduleViewModeToggleBar(
-      activeSubTab = activeSubTab,
-      onSelectTab = { activeSubTab = it },
+      activeSubTab = if (!isAdmin && activeSubTab == ScheduleSubTab.REFERENCE_WEEK) {
+        ScheduleSubTab.DAILY_SHIFTS
+      } else {
+        activeSubTab
+      },
+      showReferenceWeekTab = isAdmin,
+      onSelectTab = { tab ->
+        if (tab != ScheduleSubTab.REFERENCE_WEEK || isAdmin) {
+          activeSubTab = tab
+        }
+      },
       modifier = Modifier
         .fillMaxWidth()
         .widthIn(max = 780.dp)
@@ -381,33 +435,35 @@ fun ScheduleScreen(
             activeSubTab = ScheduleSubTab.DAILY_SHIFTS
           },
           onAutoAssignWeek = onAutoAssignWeek,
-          onCopyWeekFromReference = onCopyWeekFromReference,
+          onCopyWeekFromReference = if (isAdmin) onCopyWeekFromReference else null,
           onNotifyMessage = onNotifyMessage,
           modifier = Modifier.weight(1f)
         )
       }
       ScheduleSubTab.REFERENCE_WEEK -> {
-        ReferenceWeekSheet(
-          selectedDate = selectedDate,
-          staffList = staffList,
-          referenceDays = referenceWeekDays,
-          userRole = userRole,
-          roleAccess = roleAccess,
-          showShunterForTechnicians = showShunterForTechnicians,
-          isBusy = isBusy,
-          onFillReferenceDayFromDaily = onFillReferenceDayFromDaily,
-          onFillReferenceWeekFromDaily = onFillReferenceWeekFromDaily,
-          onAssignReferenceSlot = onAssignReferenceSlot,
-          onClearReferenceSlot = onClearReferenceSlot,
-          onClearReferenceWeekday = onClearReferenceWeekday,
-          onClearAllReferenceWeek = onClearAllReferenceWeek,
-          onCopyToWeeklyCalendar = { targetSunday ->
-            onCopyWeekFromReference(targetSunday)
-            onSelectDate(targetSunday)
-            activeSubTab = ScheduleSubTab.WEEKLY_CALENDAR
-          },
-          modifier = Modifier.weight(1f)
-        )
+        if (isAdmin) {
+          ReferenceWeekSheet(
+            selectedDate = selectedDate,
+            staffList = staffList,
+            referenceDays = referenceWeekDays,
+            userRole = userRole,
+            roleAccess = roleAccess,
+            showShunterForTechnicians = showShunterForTechnicians,
+            isBusy = isBusy,
+            onFillReferenceDayFromDaily = onFillReferenceDayFromDaily,
+            onFillReferenceWeekFromDaily = onFillReferenceWeekFromDaily,
+            onAssignReferenceSlot = onAssignReferenceSlot,
+            onClearReferenceSlot = onClearReferenceSlot,
+            onClearReferenceWeekday = onClearReferenceWeekday,
+            onClearAllReferenceWeek = onClearAllReferenceWeek,
+            onCopyToWeeklyCalendar = { targetSunday ->
+              onCopyWeekFromReference(targetSunday)
+              onSelectDate(targetSunday)
+              activeSubTab = ScheduleSubTab.WEEKLY_CALENDAR
+            },
+            modifier = Modifier.weight(1f)
+          )
+        }
       }
       ScheduleSubTab.DAILY_SHIFTS -> {
       Box(
@@ -506,6 +562,7 @@ fun ScheduleScreen(
           selectedDate = selectedDate,
           userRole = userRole,
           roleAccess = roleAccess,
+          isAdmin = isAdmin,
           isSelectedDateLocked = isSelectedDateLocked,
           lockedByName = dateLock?.lockedByName,
           isBusy = isBusy,
@@ -515,7 +572,7 @@ fun ScheduleScreen(
           onAutoAssignDay = onAutoAssignDay,
           onAutoAssignWeek = onAutoAssignWeek,
           onCopyDayFromReference = onCopyDayFromReference,
-          onOpenFillReference = { showFillReferenceDialog = true }
+          onOpenFillReference = { if (isAdmin) showFillReferenceDialog = true }
         )
       }
 
@@ -685,6 +742,29 @@ fun ScheduleScreen(
               )
               conflictPayload = ConflictDialogPayload(slot, eval, replacements)
             }
+          },
+          onAddGeneralField = {
+            if (!canEditCurrentDay) return@ShiftBoardCard
+            val nextIdx = ShiftSchedulerEngine.nextGeneralStaffSlotIndex(extraGeneralIndicesForDate)
+            if (nextIdx == null) {
+              onNotifyMessage("Maximum ${ShiftSchedulerEngine.MAX_GENERAL_STAFF_SLOTS} General Shift fields reached.")
+            } else {
+              val updated = (extraGeneralIndicesForDate + nextIdx).distinct().sorted()
+              extraGeneralIndicesSerialized = updateExtraGeneralIndicesForDate(
+                extraGeneralIndicesSerialized,
+                selectedDateStr,
+                updated
+              )
+            }
+          },
+          onRemoveEmptyExtraSlot = { slotIndex ->
+            if (!canEditCurrentDay) return@ShiftBoardCard
+            val updated = extraGeneralIndicesForDate.filterNot { it == slotIndex }
+            extraGeneralIndicesSerialized = updateExtraGeneralIndicesForDate(
+              extraGeneralIndicesSerialized,
+              selectedDateStr,
+              updated
+            )
           }
         )
       }
@@ -719,7 +799,7 @@ fun ScheduleScreen(
     }
   }
 
-  if (showFillReferenceDialog) {
+  if (showFillReferenceDialog && isAdmin) {
     FillReferenceFromDailyDialog(
       selectedDate = selectedDate,
       isBusy = isBusy,
@@ -772,9 +852,17 @@ fun ScheduleScreen(
 @Composable
 private fun ScheduleViewModeToggleBar(
   activeSubTab: ScheduleSubTab,
+  showReferenceWeekTab: Boolean,
   onSelectTab: (ScheduleSubTab) -> Unit,
   modifier: Modifier = Modifier
 ) {
+  val visibleTabs = remember(showReferenceWeekTab) {
+    if (showReferenceWeekTab) {
+      ScheduleSubTab.entries
+    } else {
+      ScheduleSubTab.entries.filterNot { it == ScheduleSubTab.REFERENCE_WEEK }
+    }
+  }
   GlassTile(
     modifier = modifier,
     shape = RoundedCornerShape(18.dp),
@@ -788,7 +876,7 @@ private fun ScheduleViewModeToggleBar(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically
     ) {
-      ScheduleSubTab.entries.forEach { tab ->
+      visibleTabs.forEach { tab ->
         val selected = activeSubTab == tab
         Box(
           modifier = (if (selected) {
@@ -830,6 +918,7 @@ private fun DateNavigationHeader(
   selectedDate: LocalDate,
   userRole: UserRole,
   roleAccess: com.example.model.ResolvedRoleAccess = com.example.model.RoleAccessPolicy.resolve(userRole, emptyMap()),
+  isAdmin: Boolean = false,
   isSelectedDateLocked: Boolean,
   lockedByName: String?,
   isBusy: Boolean,
@@ -1031,56 +1120,58 @@ private fun DateNavigationHeader(
             }
           }
 
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-          ) {
-            OutlinedButton(
-              onClick = onCopyDayFromReference,
-              enabled = !isBusy,
-              colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = GlassSurfaceSoft,
-                contentColor = MaterialTheme.colorScheme.primary
-              ),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-              modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .testTag("copy_day_reference_button"),
-              shape = RoundedCornerShape(16.dp)
+          if (isAdmin) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              Icon(
-                imageVector = Icons.Default.ContentCopy,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Copy Day (Ref)", maxLines = 2, textAlign = TextAlign.Center)
-            }
+              OutlinedButton(
+                onClick = onCopyDayFromReference,
+                enabled = !isBusy,
+                colors = ButtonDefaults.outlinedButtonColors(
+                  containerColor = GlassSurfaceSoft,
+                  contentColor = MaterialTheme.colorScheme.primary
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("copy_day_reference_button"),
+                shape = RoundedCornerShape(16.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.ContentCopy,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Copy Day (Ref)", maxLines = 2, textAlign = TextAlign.Center)
+              }
 
-            OutlinedButton(
-              onClick = onOpenFillReference,
-              enabled = !isBusy,
-              colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = GlassSurfaceSoft,
-                contentColor = DepotTeal
-              ),
-              border = BorderStroke(1.dp, DepotTeal.copy(alpha = 0.45f)),
-              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-              modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .testTag("fill_reference_from_daily_button"),
-              shape = RoundedCornerShape(16.dp)
-            ) {
-              Icon(
-                imageVector = Icons.Default.CalendarViewWeek,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Fill Reference", maxLines = 2, textAlign = TextAlign.Center)
+              OutlinedButton(
+                onClick = onOpenFillReference,
+                enabled = !isBusy,
+                colors = ButtonDefaults.outlinedButtonColors(
+                  containerColor = GlassSurfaceSoft,
+                  contentColor = DepotTeal
+                ),
+                border = BorderStroke(1.dp, DepotTeal.copy(alpha = 0.45f)),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("fill_reference_from_daily_button"),
+                shape = RoundedCornerShape(16.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.CalendarViewWeek,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Fill Reference", maxLines = 2, textAlign = TextAlign.Center)
+              }
             }
           }
         }
@@ -1114,28 +1205,30 @@ private fun DateNavigationHeader(
             Text("Copy Last Wk (Draft)", maxLines = 2, textAlign = TextAlign.Center)
           }
 
-          OutlinedButton(
-            onClick = onCopyDayFromReference,
-            enabled = !isBusy,
-            colors = ButtonDefaults.outlinedButtonColors(
-              containerColor = GlassSurfaceSoft,
-              contentColor = MaterialTheme.colorScheme.primary
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .testTag("copy_day_reference_button"),
-            shape = RoundedCornerShape(16.dp)
-          ) {
-            Icon(
-              imageVector = Icons.Default.ContentCopy,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Copy Ref (Draft)", maxLines = 2, textAlign = TextAlign.Center)
+          if (isAdmin) {
+            OutlinedButton(
+              onClick = onCopyDayFromReference,
+              enabled = !isBusy,
+              colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = GlassSurfaceSoft,
+                contentColor = MaterialTheme.colorScheme.primary
+              ),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("copy_day_reference_button"),
+              shape = RoundedCornerShape(16.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Copy Ref (Draft)", maxLines = 2, textAlign = TextAlign.Center)
+            }
           }
         }
       }
@@ -1161,7 +1254,9 @@ private fun ShiftBoardCard(
   showShunterSlots: Boolean = true,
   onSelectCandidate: (ShiftSlotSpec, CandidateEvaluation) -> Unit,
   onClearSlot: (String) -> Unit,
-  onInspectExistingConflict: (ShiftSlotSpec, StaffMember) -> Unit
+  onInspectExistingConflict: (ShiftSlotSpec, StaffMember) -> Unit,
+  onAddGeneralField: () -> Unit = {},
+  onRemoveEmptyExtraSlot: (Int) -> Unit = {}
 ) {
   val shiftIcon = when (shiftType) {
     ShiftType.SHIFT_06_14 -> Icons.Default.WbSunny
@@ -1258,9 +1353,14 @@ private fun ShiftBoardCard(
           }
         }
 
+        val generalMaxTarget = maxOf(
+          ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS,
+          shedGeneralSlots.size,
+          summary.shedMaxTarget
+        )
         CompliancePill(
           label = if (shiftType.isGeneralShift) {
-            "${summary.shedFilled}/0–3 STAFF"
+            "${summary.shedFilled}/0–$generalMaxTarget STAFF"
           } else if (summary.isFullyCompliant) {
             "OPTIMAL"
           } else {
@@ -1275,8 +1375,13 @@ private fun ShiftBoardCard(
         verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         if (shiftType.isGeneralShift) {
+          val generalMaxTarget = maxOf(
+            ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS,
+            shedGeneralSlots.size,
+            summary.shedMaxTarget
+          )
           CoverageMiniBadge(
-            label = "General ${summary.shedFilled}/0–3",
+            label = "General ${summary.shedFilled}/0–$generalMaxTarget",
             isOk = summary.isShedCompliant
           )
           if (showShunterSlots) {
@@ -1318,14 +1423,45 @@ private fun ShiftBoardCard(
       HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
 
       if (shiftType.isGeneralShift) {
-        SectionHeaderTitle(
-          title = if (showShunterSlots) {
-            "General Shift Staff (0–3 Personnel + Shunter)"
-          } else {
-            "General Shift Staff (0–3 Personnel)"
-          },
-          subtitle = "Optional daytime shed support depending on availability"
+        val generalMaxTarget = maxOf(
+          ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS,
+          shedGeneralSlots.size,
+          summary.shedMaxTarget
         )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          Box(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            SectionHeaderTitle(
+              title = if (showShunterSlots) {
+                "General Shift Staff (0–$generalMaxTarget Personnel + Shunter)"
+              } else {
+                "General Shift Staff (0–$generalMaxTarget Personnel)"
+              },
+              subtitle = "Optional daytime shed support — use + to add more fields"
+            )
+          }
+          if (canEdit) {
+            OutlinedButton(
+              onClick = onAddGeneralField,
+              shape = RoundedCornerShape(12.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("add_general_shift_header_button")
+            ) {
+              Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "Add General Staff field",
+                modifier = Modifier.size(18.dp)
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Add", fontWeight = FontWeight.SemiBold)
+            }
+          }
+        }
         shunterSlots.forEach { slot ->
           val slotAssignment = assignmentById[slot.documentId]
           SlotDropdownSelector(
@@ -1345,20 +1481,49 @@ private fun ShiftBoardCard(
         }
         shedGeneralSlots.forEach { slot ->
           val slotAssignment = assignmentById[slot.documentId]
+          val vacatedInfo = vacatedLeaveSlotsBySlotId[slot.documentId]
+          val canRemoveExtraEmpty = canEdit &&
+            slot.slotIndex >= ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS &&
+            slotAssignment == null &&
+            vacatedInfo == null
           SlotDropdownSelector(
             slot = slot,
             assignment = slotAssignment,
             assignedStaff = slotAssignment?.let { staffById[it.staffId] },
             liveConflicts = conflictsBySlotId[slot.documentId].orEmpty(),
-            vacatedLeaveInfo = vacatedLeaveSlotsBySlotId[slot.documentId],
+            vacatedLeaveInfo = vacatedInfo,
             staffList = staffList,
             allAssignments = allAssignments,
             leaves = leaves,
             canEdit = canEdit,
             onSelectCandidate = { eval -> onSelectCandidate(slot, eval) },
             onClearSlot = { onClearSlot(slot.documentId) },
-            onInspectConflict = { assigned -> onInspectExistingConflict(slot, assigned) }
+            onInspectConflict = { assigned -> onInspectExistingConflict(slot, assigned) },
+            onRemoveEmptyExtraSlot = if (canRemoveExtraEmpty) {
+              { onRemoveEmptyExtraSlot(slot.slotIndex) }
+            } else null
           )
+        }
+        if (canEdit) {
+          OutlinedButton(
+            onClick = onAddGeneralField,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("add_general_shift_field_button")
+          ) {
+            Icon(
+              imageVector = Icons.Default.Add,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = "Add General Staff Field (${shedGeneralSlots.size}/${ShiftSchedulerEngine.MAX_GENERAL_STAFF_SLOTS})",
+              fontWeight = FontWeight.SemiBold
+            )
+          }
         }
       } else {
         pointsmanSlots.forEach { slot ->
@@ -1513,7 +1678,8 @@ private fun SlotDropdownSelector(
   canEdit: Boolean,
   onSelectCandidate: (CandidateEvaluation) -> Unit,
   onClearSlot: () -> Unit,
-  onInspectConflict: (StaffMember) -> Unit
+  onInspectConflict: (StaffMember) -> Unit,
+  onRemoveEmptyExtraSlot: (() -> Unit)? = null
 ) {
   var expanded by remember { mutableStateOf(false) }
   var showUnavailableSection by remember { mutableStateOf(false) }
@@ -1690,6 +1856,18 @@ private fun SlotDropdownSelector(
                   imageVector = Icons.Default.Clear,
                   contentDescription = "Clear slot",
                   tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+            } else if (onRemoveEmptyExtraSlot != null) {
+              IconButton(
+                onClick = onRemoveEmptyExtraSlot,
+                modifier = Modifier.testTag("remove_extra_general_slot_${slot.slotIndex}")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Close,
+                  contentDescription = "Remove empty general field",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(18.dp)
                 )
               }
             }
@@ -2521,4 +2699,51 @@ private fun CoverageMiniBadge(label: String, isOk: Boolean) {
     textColor = if (isOk) SignalEmeraldOnContainer else MaterialTheme.colorScheme.onSurfaceVariant,
     borderColor = if (isOk) SignalEmerald else GlassRimHighlight
   )
+}
+
+private fun parseExtraGeneralIndicesForDate(serialized: String, dateStr: String): List<Int> {
+  if (serialized.isBlank()) return emptyList()
+  return serialized
+    .split('|')
+    .firstOrNull { it.startsWith("$dateStr:") }
+    ?.substringAfter(':')
+    ?.split(',')
+    ?.mapNotNull { it.toIntOrNull() }
+    ?.filter { it >= ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS && ShiftSchedulerEngine.isGeneralStaffSlotIndex(it) }
+    ?.distinct()
+    ?.sorted()
+    .orEmpty()
+}
+
+private fun updateExtraGeneralIndicesForDate(
+  serialized: String,
+  dateStr: String,
+  indices: List<Int>
+): String {
+  val entries = LinkedHashMap<String, List<Int>>()
+  serialized.split('|').forEach { part ->
+    val idx = part.indexOf(':')
+    if (idx > 0) {
+      val key = part.substring(0, idx)
+      val nums = part.substring(idx + 1)
+        .split(',')
+        .mapNotNull { it.toIntOrNull() }
+        .filter { it >= ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS && ShiftSchedulerEngine.isGeneralStaffSlotIndex(it) }
+        .distinct()
+        .sorted()
+      if (nums.isNotEmpty()) {
+        entries[key] = nums
+      }
+    }
+  }
+  val cleaned = indices
+    .filter { it >= ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS && ShiftSchedulerEngine.isGeneralStaffSlotIndex(it) }
+    .distinct()
+    .sorted()
+  if (cleaned.isEmpty()) {
+    entries.remove(dateStr)
+  } else {
+    entries[dateStr] = cleaned
+  }
+  return entries.entries.joinToString("|") { (k, v) -> "$k:${v.joinToString(",")}" }
 }

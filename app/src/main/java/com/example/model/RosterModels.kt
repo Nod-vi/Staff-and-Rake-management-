@@ -307,6 +307,10 @@ data class DraftSlotEntry(
   @get:Exclude val shiftTypeEnum: ShiftType get() = ShiftType.fromRaw(shiftType)
   @get:Exclude val dutyAreaEnum: DutyArea get() = DutyArea.fromRaw(dutyArea)
   @get:Exclude val roleTypeEnum: SlotRoleType get() = SlotRoleType.fromRaw(roleType)
+  @get:Exclude val dutyDateStr: String
+    get() = runCatching {
+      shiftTypeEnum.dutyDateForStartDate(LocalDate.parse(date)).toString()
+    }.getOrDefault(date)
 
   fun toAssignment(depotId: String, approverName: String): ShiftSlotAssignment =
     ShiftSlotAssignment(

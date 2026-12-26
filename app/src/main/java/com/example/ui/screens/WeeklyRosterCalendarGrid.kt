@@ -1778,9 +1778,10 @@ private fun WeeklyShiftCellDetailDialog(
           .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
+        val generalMaxTarget = maxOf(ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS, sum.shedMaxTarget)
         GlassPillBadge(
           text = if (shiftType.isGeneralShift) {
-            "GENERAL SHIFT (${sum.shedFilled}/0–3 STAFF)"
+            "GENERAL SHIFT (${sum.shedFilled}/0–$generalMaxTarget STAFF)"
           } else if (sum.isFullyCompliant) {
             "OPTIMAL COVERAGE"
           } else {
@@ -1800,7 +1801,7 @@ private fun WeeklyShiftCellDetailDialog(
             )
           }
           ShiftAreaSection(
-            title = "General Shift Shed Personnel (${sum.shedFilled}/0–3)",
+            title = "General Shift Shed Personnel (${sum.shedFilled}/0–$generalMaxTarget)",
             assignments = groups.shed,
             staffById = staffById
           )

@@ -495,7 +495,7 @@ service cloud.firestore {
              data.shiftType in ['SHIFT_06_14', 'SHIFT_14_22', 'SHIFT_22_06', 'SHIFT_08_17'] &&
              data.dutyArea in ['SHED', 'STATION_SC', 'STATION_UR', 'STATION_MED'] &&
              data.roleType in ['POINTSMAN', 'SHUNTER', 'GENERAL_DUTY'] &&
-             data.slotIndex is int && data.slotIndex >= 0 && data.slotIndex <= 10 &&
+             data.slotIndex is int && data.slotIndex >= 0 && data.slotIndex <= 25 &&
              data.staffId is string && data.staffId.size() >= 1 && data.staffId.size() <= 128 &&
              data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
              data.isEmergencyOverride is bool &&
@@ -513,7 +513,7 @@ service cloud.firestore {
              data.reviewedByUid is string && data.reviewedByUid.size() <= 128 &&
              data.reviewedByName is string && data.reviewedByName.size() <= 100 &&
              data.reviewNotes is string && data.reviewNotes.size() <= 300 &&
-             data.proposedSlots is list && data.proposedSlots.size() >= 1 && data.proposedSlots.size() <= 40 &&
+             data.proposedSlots is list && data.proposedSlots.size() >= 1 && data.proposedSlots.size() <= 60 &&
              data.proposedSlots[0] is map &&
              (!('unassignedDispositions' in data) || (data.unassignedDispositions is list && data.unassignedDispositions.size() <= 100));
     }
@@ -536,7 +536,7 @@ service cloud.firestore {
       return data.depotId is string && data.depotId == depotId &&
              data.dayOfWeek is string && data.dayOfWeek == dayKey &&
              isValidReferenceWeekday(dayKey) &&
-             data.slots is list && data.slots.size() <= 45 &&
+             data.slots is list && data.slots.size() <= 60 &&
              data.updatedByUid is string && data.updatedByUid.size() <= 128 &&
              data.updatedByName is string && data.updatedByName.size() <= 100;
     }
@@ -1171,12 +1171,12 @@ service cloud.firestore {
       }
 
       match /referenceWeek/{dayOfWeek} {
-        allow list: if isSignedIn() && isSharedDepot(depotId);
-        allow get: if isSignedIn() && isSharedDepot(depotId) && isValidReferenceWeekday(dayOfWeek);
-        allow delete: if hasFullControl('SCHEDULE') &&
+        allow list: if isAdmin() && isSharedDepot(depotId);
+        allow get: if isAdmin() && isSharedDepot(depotId) && isValidReferenceWeekday(dayOfWeek);
+        allow delete: if isAdmin() &&
                          isSharedDepot(depotId) &&
                          isValidReferenceWeekday(dayOfWeek);
-        allow create: if hasFullControl('SCHEDULE') &&
+        allow create: if isAdmin() &&
                          isSharedDepot(depotId) &&
                          isValidReferenceWeekday(dayOfWeek) &&
                          incoming().keys().hasAll(['depotId', 'dayOfWeek', 'slots', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt']) &&
@@ -1184,7 +1184,7 @@ service cloud.firestore {
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          isValidReferenceWeekDay(incoming(), depotId, dayOfWeek);
-        allow update: if hasFullControl('SCHEDULE') &&
+        allow update: if isAdmin() &&
                          isSharedDepot(depotId) &&
                          isValidReferenceWeekday(dayOfWeek) &&
                          isValidReferenceWeekDay(incoming(), depotId, dayOfWeek) &&

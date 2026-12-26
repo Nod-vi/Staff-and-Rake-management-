@@ -70,6 +70,59 @@ data class UnassignedStaffCheckResult(
 
 object ShiftSchedulerEngine {
   const val SHUNTER_SLOT_INDEX = 6
+  const val DEFAULT_GENERAL_STAFF_SLOTS = 3
+  const val MAX_GENERAL_STAFF_SLOTS = 20
+
+  fun isGeneralStaffSlotIndex(slotIndex: Int): Boolean =
+    slotIndex in 0..25 && slotIndex != SHUNTER_SLOT_INDEX
+
+  fun generalStaffDisplayNumber(slotIndex: Int): Int =
+    if (slotIndex < SHUNTER_SLOT_INDEX) slotIndex + 1 else slotIndex
+
+  fun resolveGeneralStaffSlotIndices(extraIndices: Collection<Int> = emptyList()): List<Int> {
+    val indices = LinkedHashSet<Int>()
+    for (i in 0 until DEFAULT_GENERAL_STAFF_SLOTS) {
+      indices += i
+    }
+    extraIndices.filter(::isGeneralStaffSlotIndex).sorted().forEach { indices += it }
+    return indices.sorted()
+  }
+
+  fun nextGeneralStaffSlotIndex(existingIndices: Collection<Int>): Int? {
+    val resolved = resolveGeneralStaffSlotIndices(existingIndices)
+    if (resolved.size >= MAX_GENERAL_STAFF_SLOTS) return null
+    val used = resolved.toHashSet()
+    for (candidate in 0..25) {
+      if (candidate != SHUNTER_SLOT_INDEX && candidate !in used) {
+        return candidate
+      }
+    }
+    return null
+  }
+
+  fun buildGeneralStaffSlotSpec(dateStr: String, slotIndex: Int): ShiftSlotSpec {
+    return ShiftSlotSpec(
+      date = dateStr,
+      shiftType = ShiftType.SHIFT_08_17,
+      dutyArea = DutyArea.SHED,
+      roleType = SlotRoleType.GENERAL_DUTY,
+      slotIndex = slotIndex,
+      label = "General Staff ${generalStaffDisplayNumber(slotIndex)} (Optional)",
+      isRequired = false
+    )
+  }
+
+  fun buildGeneralStaffReferenceSlotSpec(dayOfWeek: DayOfWeek, slotIndex: Int): ReferenceSlotSpec {
+    return ReferenceSlotSpec(
+      dayOfWeek = dayOfWeek,
+      shiftType = ShiftType.SHIFT_08_17,
+      dutyArea = DutyArea.SHED,
+      roleType = SlotRoleType.GENERAL_DUTY,
+      slotIndex = slotIndex,
+      label = "General Staff ${generalStaffDisplayNumber(slotIndex)} (Optional)",
+      isRequired = false
+    )
+  }
 
   /**
    * Checks all operational duty staff (!isSupervisory) for [dutyDate] against [workingAssignments]
@@ -84,10 +137,9 @@ object ShiftSchedulerEngine {
     leaves: List<LeaveRecord>
   ): UnassignedStaffCheckResult {
     val dutyDateStr = dutyDate.toString()
-    val cycleSlotIds = buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
     val assignedStaffIds = workingAssignments
       .asSequence()
-      .filter { it.id in cycleSlotIds && it.staffId.isNotBlank() }
+      .filter { it.dutyDateStr == dutyDateStr && it.staffId.isNotBlank() }
       .mapTo(HashSet()) { it.staffId }
     val onLeaveStaffIds = leaves
       .asSequence()
@@ -120,10 +172,13 @@ object ShiftSchedulerEngine {
     )
   }
 
-  fun buildDaySlots(date: LocalDate): List<ShiftSlotSpec> {
+  fun buildDaySlots(
+    date: LocalDate,
+    extraGeneralSlotIndices: Collection<Int> = emptyList()
+  ): List<ShiftSlotSpec> {
     val slots = mutableListOf<ShiftSlotSpec>()
     ShiftType.entries.forEach { shift ->
-      slots += buildSlotsForShift(date, shift)
+      slots += buildSlotsForShift(date, shift, extraGeneralSlotIndices)
     }
     return slots
   }
@@ -133,15 +188,22 @@ object ShiftSchedulerEngine {
    * starts with previous day's 22/06 night shift (e.g. 16th 22/06 for 17th duty),
    * followed by [dutyDate]'s 06/14, 14/22, and 08/17 shifts.
    */
-  fun buildDutyDaySlots(dutyDate: LocalDate): List<ShiftSlotSpec> {
+  fun buildDutyDaySlots(
+    dutyDate: LocalDate,
+    extraGeneralSlotIndices: Collection<Int> = emptyList()
+  ): List<ShiftSlotSpec> {
     val slots = mutableListOf<ShiftSlotSpec>()
     ShiftType.entries.forEach { shift ->
-      slots += buildSlotsForShift(shift.startDateForDutyDate(dutyDate), shift)
+      slots += buildSlotsForShift(shift.startDateForDutyDate(dutyDate), shift, extraGeneralSlotIndices)
     }
     return slots
   }
 
-  fun buildSlotsForShift(date: LocalDate, shift: ShiftType): List<ShiftSlotSpec> {
+  fun buildSlotsForShift(
+    date: LocalDate,
+    shift: ShiftType,
+    extraGeneralSlotIndices: Collection<Int> = emptyList()
+  ): List<ShiftSlotSpec> {
     val dateStr = date.toString()
     val slots = mutableListOf<ShiftSlotSpec>()
     if (shift.isGeneralShift) {
@@ -155,17 +217,9 @@ object ShiftSchedulerEngine {
         label = "General Shunter (Optional)",
         isRequired = false
       )
-      // General Shift (08/17): 0 to 3 personnel depending on availability
-      for (idx in 0..2) {
-        slots += ShiftSlotSpec(
-          date = dateStr,
-          shiftType = shift,
-          dutyArea = DutyArea.SHED,
-          roleType = SlotRoleType.GENERAL_DUTY,
-          slotIndex = idx,
-          label = "General Staff ${idx + 1} (Optional)",
-          isRequired = false
-        )
+      // General Shift (08/17): 0 to 3 default personnel + any dynamically added general fields
+      resolveGeneralStaffSlotIndices(extraGeneralSlotIndices).forEach { idx ->
+        slots += buildGeneralStaffSlotSpec(dateStr, idx)
       }
     } else {
       // Dedicated Pointsman slot (1 per shift)
@@ -508,7 +562,7 @@ object ShiftSchedulerEngine {
         pointsmanTarget = 0,
         shedFilled = generalCount,
         shedMinTarget = 0,
-        shedMaxTarget = 3,
+        shedMaxTarget = maxOf(DEFAULT_GENERAL_STAFF_SLOTS, generalCount),
         stationFilled = 0,
         stationTarget = 0,
         medActive = false,
@@ -759,10 +813,17 @@ object ShiftSchedulerEngine {
 
     dutyDates.sorted().forEach { dutyDate ->
       val dutyDateStr = dutyDate.toString()
-      val slots = buildDutyDaySlots(dutyDate)
-      val cycleSlotIds = slots.mapTo(HashSet()) { it.documentId }
+      val prevWeekGeneralDateStr = dutyDate.minusDays(7).toString()
+      val extraGeneralIndices = existingAssignments
+        .filter {
+          it.shiftType == ShiftType.SHIFT_08_17.name &&
+            it.roleType != SlotRoleType.SHUNTER.name &&
+            (it.date == dutyDateStr || it.date == prevWeekGeneralDateStr)
+        }
+        .map { it.slotIndex.toInt() }
+      val slots = buildDutyDaySlots(dutyDate, extraGeneralIndices)
       val assignedStaffInCycle = existingAssignments
-        .filter { !overwriteExisting && it.id in cycleSlotIds && it.staffId.isNotBlank() }
+        .filter { !overwriteExisting && it.dutyDateStr == dutyDateStr && it.staffId.isNotBlank() }
         .mapTo(HashSet()) { it.staffId }
 
       // First vacate any existing target-day assignment whose assigned staff is on blocking leave
@@ -868,15 +929,22 @@ object ShiftSchedulerEngine {
     )
   }
 
-  fun buildReferenceDaySlots(dayOfWeek: DayOfWeek): List<ReferenceSlotSpec> {
+  fun buildReferenceDaySlots(
+    dayOfWeek: DayOfWeek,
+    extraGeneralSlotIndices: Collection<Int> = emptyList()
+  ): List<ReferenceSlotSpec> {
     val slots = mutableListOf<ReferenceSlotSpec>()
     ShiftType.entries.forEach { shift ->
-      slots += buildReferenceSlotsForShift(dayOfWeek, shift)
+      slots += buildReferenceSlotsForShift(dayOfWeek, shift, extraGeneralSlotIndices)
     }
     return slots
   }
 
-  fun buildReferenceSlotsForShift(dayOfWeek: DayOfWeek, shift: ShiftType): List<ReferenceSlotSpec> {
+  fun buildReferenceSlotsForShift(
+    dayOfWeek: DayOfWeek,
+    shift: ShiftType,
+    extraGeneralSlotIndices: Collection<Int> = emptyList()
+  ): List<ReferenceSlotSpec> {
     val slots = mutableListOf<ReferenceSlotSpec>()
     if (shift.isGeneralShift) {
       slots += ReferenceSlotSpec(
@@ -888,16 +956,8 @@ object ShiftSchedulerEngine {
         label = "General Shunter (Optional)",
         isRequired = false
       )
-      for (idx in 0..2) {
-        slots += ReferenceSlotSpec(
-          dayOfWeek = dayOfWeek,
-          shiftType = shift,
-          dutyArea = DutyArea.SHED,
-          roleType = SlotRoleType.GENERAL_DUTY,
-          slotIndex = idx,
-          label = "General Staff ${idx + 1} (Optional)",
-          isRequired = false
-        )
+      resolveGeneralStaffSlotIndices(extraGeneralSlotIndices).forEach { idx ->
+        slots += buildGeneralStaffReferenceSlotSpec(dayOfWeek, idx)
       }
     } else {
       slots += ReferenceSlotSpec(
@@ -1129,15 +1189,35 @@ object ShiftSchedulerEngine {
       else "${leave.startDate} to ${leave.endDate}"
 
     val targetSlots: List<ShiftSlotSpec> = targetDates.sorted().flatMap { date ->
-      if (isCalendarWeekMode) buildDaySlots(date) else buildDutyDaySlots(date)
+      val dateStr = date.toString()
+      val extraGeneralFromRef = refByKey.values
+        .filter {
+          it.dayOfWeekEnum == date.dayOfWeek &&
+            it.shiftTypeEnum == ShiftType.SHIFT_08_17 &&
+            it.roleTypeEnum != SlotRoleType.SHUNTER
+        }
+        .map { it.slotIndex.toInt() }
+      val extraGeneralFromExisting = existingAssignments
+        .filter {
+          it.date == dateStr &&
+            it.shiftType == ShiftType.SHIFT_08_17.name &&
+            it.roleType != SlotRoleType.SHUNTER.name
+        }
+        .map { it.slotIndex.toInt() }
+      val extraGeneralIndices = extraGeneralFromRef + extraGeneralFromExisting
+      if (isCalendarWeekMode) {
+        buildDaySlots(date, extraGeneralIndices)
+      } else {
+        buildDutyDaySlots(date, extraGeneralIndices)
+      }
     }
 
     val cycleCache = HashMap<LocalDate, MutableSet<String>>()
     fun assignedStaffForCycle(dutyDate: LocalDate): MutableSet<String> =
       cycleCache.getOrPut(dutyDate) {
-        val cycleIds = buildDutyDaySlots(dutyDate).mapTo(HashSet()) { it.documentId }
+        val dutyDateStr = dutyDate.toString()
         existingAssignments
-          .filter { !overwriteExisting && it.id in cycleIds && it.staffId.isNotBlank() }
+          .filter { !overwriteExisting && it.dutyDateStr == dutyDateStr && it.staffId.isNotBlank() }
           .mapTo(HashSet()) { it.staffId }
       }
 

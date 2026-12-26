@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -92,15 +93,31 @@ fun ReferenceShiftEditorDialog(
   val dayTitle = remember(dayOfWeek) {
     dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
   }
-  val specs = remember(dayOfWeek, shiftType, showShunter) {
-    val all = ShiftSchedulerEngine.buildReferenceSlotsForShift(dayOfWeek, shiftType)
-    if (showShunter) all else all.filter { it.roleType != com.example.model.SlotRoleType.SHUNTER }
-  }
   val currentDay = remember(referenceDays, dayOfWeek) {
     referenceDays.firstOrNull { it.dayOfWeekEnum == dayOfWeek }
   }
   val slotEntryById: Map<String, ReferenceSlotEntry> = remember(currentDay) {
     currentDay?.slots.orEmpty().associateBy { it.slotId }
+  }
+  var addedGeneralIndices by remember(dayOfWeek, shiftType) { mutableStateOf<List<Int>>(emptyList()) }
+  val specs = remember(dayOfWeek, shiftType, showShunter, currentDay, addedGeneralIndices) {
+    val existingExtra = if (shiftType.isGeneralShift) {
+      currentDay?.slots.orEmpty()
+        .filter {
+          it.shiftTypeEnum == ShiftType.SHIFT_08_17 &&
+            ShiftSchedulerEngine.isGeneralStaffSlotIndex(it.slotIndex.toInt()) &&
+            it.slotIndex.toInt() >= ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS
+        }
+        .map { it.slotIndex.toInt() }
+    } else {
+      emptyList()
+    }
+    val all = ShiftSchedulerEngine.buildReferenceSlotsForShift(
+      dayOfWeek = dayOfWeek,
+      shift = shiftType,
+      extraGeneralSlotIndices = (existingExtra + addedGeneralIndices).distinct().sorted()
+    )
+    if (showShunter) all else all.filter { it.roleType != com.example.model.SlotRoleType.SHUNTER }
   }
   val staffById = remember(staffList) { staffList.associateBy { it.id } }
 
@@ -208,6 +225,24 @@ fun ReferenceShiftEditorDialog(
                     )
                   }
                 } else {
+                  if (shiftType.isGeneralShift &&
+                    spec.roleType == com.example.model.SlotRoleType.GENERAL_DUTY &&
+                    spec.slotIndex >= ShiftSchedulerEngine.DEFAULT_GENERAL_STAFF_SLOTS &&
+                    spec.slotIndex in addedGeneralIndices
+                  ) {
+                    IconButton(
+                      onClick = { addedGeneralIndices = addedGeneralIndices.filterNot { it == spec.slotIndex } },
+                      enabled = !isBusy,
+                      modifier = Modifier.testTag("remove_ref_extra_general_${spec.slotIndex}")
+                    ) {
+                      Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Remove empty general field",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                      )
+                    }
+                  }
                   Icon(
                     imageVector = Icons.Default.PersonAdd,
                     contentDescription = "Assign staff",
@@ -217,6 +252,33 @@ fun ReferenceShiftEditorDialog(
                 }
               }
             }
+          }
+        }
+        if (canEdit && shiftType.isGeneralShift) {
+          val generalSlotsCount = specs.count { it.roleType == com.example.model.SlotRoleType.GENERAL_DUTY }
+          OutlinedButton(
+            onClick = {
+              val existingIndices = specs
+                .filter { it.roleType == com.example.model.SlotRoleType.GENERAL_DUTY }
+                .map { it.slotIndex }
+              ShiftSchedulerEngine.nextGeneralStaffSlotIndex(existingIndices)?.let { nextIdx ->
+                addedGeneralIndices = (addedGeneralIndices + nextIdx).distinct().sorted()
+              }
+            },
+            enabled = !isBusy && generalSlotsCount < ShiftSchedulerEngine.MAX_GENERAL_STAFF_SLOTS,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("add_ref_general_shift_field_button")
+          ) {
+            Icon(
+              imageVector = Icons.Default.Add,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Add General Staff Field ($generalSlotsCount/${ShiftSchedulerEngine.MAX_GENERAL_STAFF_SLOTS})")
           }
         }
       }
