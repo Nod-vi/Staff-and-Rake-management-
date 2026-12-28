@@ -326,7 +326,7 @@ class RakePositionEngineTest {
       RakePositionTag.R3.name to customEmu,
       RakePositionTag.R4.name to emu1.id,
       RakePositionTag.TRAIN_67785.name to RakePositionEngine.CANCELLED_VALUE,
-      RakePositionTag.TRAIN_17694.name to customMemu,
+      RakePositionTag.TRAIN_17693.name to customMemu,
       RakePositionTag.SC_MEMU.name to memu1.id,
       RakePositionTag.DKJ_MEMU.name to customMemu
     )
@@ -348,8 +348,8 @@ class RakePositionEngineTest {
 
     assertEquals(RakePositionEngine.CANCELLED_VALUE, cleanPositions[RakePositionTag.TRAIN_67785.name])
     assertEquals(RakePositionEngine.CANCELLED_LABEL, cleanLabels[RakePositionTag.TRAIN_67785.name])
-    assertEquals(customMemu, cleanPositions[RakePositionTag.TRAIN_17694.name])
-    assertEquals("67785 Diverted via KZJ", cleanLabels[RakePositionTag.TRAIN_17694.name])
+    assertEquals(customMemu, cleanPositions[RakePositionTag.TRAIN_17693.name])
+    assertEquals("67785 Diverted via KZJ", cleanLabels[RakePositionTag.TRAIN_17693.name])
     assertEquals(memu1.id, cleanPositions[RakePositionTag.SC_MEMU.name])
     assertEquals(customMemu, cleanPositions[RakePositionTag.DKJ_MEMU.name])
 
@@ -370,7 +370,7 @@ class RakePositionEngineTest {
     )
     assertEquals(
       "67785 Diverted via KZJ",
-      RakePositionEngine.resolveDisplayLabel(RakePositionTag.TRAIN_17694, cleanPositions, cleanLabels, rakesById)
+      RakePositionEngine.resolveDisplayLabel(RakePositionTag.TRAIN_17693, cleanPositions, cleanLabels, rakesById)
     )
 
     val shareText = RakePositionEngine.formatShareText(
@@ -452,7 +452,7 @@ class RakePositionEngineTest {
 
     val positions = mapOf(
       RakePositionTag.TRAIN_67785.name to memuRakes[0].id,
-      RakePositionTag.TRAIN_17694.name to memuRakes[1].id,
+      RakePositionTag.TRAIN_17693.name to memuRakes[1].id,
       RakePositionTag.TRAIN_67776.name to memuRakes[2].id,
       RakePositionTag.SC_MEMU.name to memuRakes[3].id,
       RakePositionTag.DKJ_MEMU.name to memuRakes[4].id,
@@ -461,7 +461,7 @@ class RakePositionEngineTest {
 
     // Default (hidden): only up to 67776
     assertEquals(
-      listOf(RakePositionTag.TRAIN_67785, RakePositionTag.TRAIN_17694, RakePositionTag.TRAIN_67776),
+      listOf(RakePositionTag.TRAIN_67785, RakePositionTag.TRAIN_17693, RakePositionTag.TRAIN_67776),
       RakePositionTag.memuTagsForShare(includeKzjRakes = false)
     )
     val hiddenSheet = com.example.share.RakePositionExporter.buildSheetData(
@@ -476,7 +476,7 @@ class RakePositionEngineTest {
       includeKzjRakes = false
     )
     assertEquals(
-      listOf(RakePositionTag.TRAIN_67785, RakePositionTag.TRAIN_17694, RakePositionTag.TRAIN_67776),
+      listOf(RakePositionTag.TRAIN_67785, RakePositionTag.TRAIN_17693, RakePositionTag.TRAIN_67776),
       hiddenSheet.memuRows.map { it.tag }
     )
     val hiddenText = RakePositionEngine.formatShareText(
@@ -518,5 +518,43 @@ class RakePositionEngineTest {
     assertTrue(shownText.contains("67764 (KZJ-SC)"))
     assertTrue(shownText.contains("67765 (KZJ-DKJ)"))
     assertTrue(shownText.contains("17003 (Ramagiri MEMU)"))
+  }
+
+  @Test
+  fun train17693Rename_preservesBackwardCompatibilityWithLegacyTrain17694Keys() {
+    assertEquals(RakePositionTag.TRAIN_17693, RakePositionTag.fromKey("TRAIN_17693"))
+    assertEquals(RakePositionTag.TRAIN_17693, RakePositionTag.fromKey("17693"))
+    assertEquals(RakePositionTag.TRAIN_17693, RakePositionTag.fromKey("TRAIN_17694"))
+    assertEquals(RakePositionTag.TRAIN_17693, RakePositionTag.fromKey("17694"))
+
+    val memuRake = rakes.first { RakePositionEngine.isEligibleForGroup(it, RakePositionGroup.MEMU) }
+    val legacyPositions = mapOf("TRAIN_17694" to memuRake.id)
+    val legacyTrains = mapOf("TRAIN_17694" to "17693")
+    val legacyTmrs = mapOf("TRAIN_17694" to "9988776655")
+
+    val normalized = RakePositionEngine.normalizeTagMapKeys(legacyPositions)
+    assertEquals(mapOf("TRAIN_17693" to memuRake.id), normalized)
+
+    val (cleanPositions, cleanLabels) = RakePositionEngine.sanitizeAndDeduplicate(
+      rawSelections = legacyPositions,
+      allRakes = rakes,
+      session = RakePositionSession.MORNING
+    )
+    assertEquals(mapOf("TRAIN_17693" to memuRake.id), cleanPositions)
+    assertEquals(mapOf("TRAIN_17693" to memuRake.rakeName), cleanLabels)
+    assertEquals(
+      mapOf("TRAIN_17693" to "17693"),
+      RakePositionEngine.sanitizeTagTextMap(legacyTrains, RakePositionSession.MORNING)
+    )
+    assertEquals(
+      mapOf("TRAIN_17693" to "9988776655"),
+      RakePositionEngine.sanitizeTagTextMap(legacyTmrs, RakePositionSession.MORNING)
+    )
+
+    val rakesById = rakes.associateBy { it.id.trim() }
+    assertEquals(
+      memuRake.rakeName,
+      RakePositionEngine.resolveDisplayLabel(RakePositionTag.TRAIN_17693, legacyPositions, emptyMap(), rakesById)
+    )
   }
 }

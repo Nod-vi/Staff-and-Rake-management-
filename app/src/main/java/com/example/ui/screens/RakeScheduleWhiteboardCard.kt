@@ -346,8 +346,17 @@ fun DashboardTodayScheduleCard(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween
         ) {
+          val emptyDateLabel = remember(date) {
+            val today = LocalDate.now()
+            when (date) {
+              today -> "today"
+              today.plusDays(1) -> "tomorrow"
+              today.minusDays(1) -> "yesterday"
+              else -> date.format(BoardDateFormatter)
+            }
+          }
           Text(
-            text = "No rake schedule saved for today yet.",
+            text = "No rake schedule saved for $emptyDateLabel yet.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
@@ -420,8 +429,17 @@ private fun WhiteboardHeaderBar(
           modifier = Modifier.width(IntrinsicSize.Max),
           verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
+          val scheduleHeading = remember(date) {
+            val today = LocalDate.now()
+            when (date) {
+              today -> "TODAY'S SCHEDULE"
+              today.plusDays(1) -> "TOMORROW'S SCHEDULE"
+              today.minusDays(1) -> "YESTERDAY'S SCHEDULE"
+              else -> "RAKE SCHEDULE"
+            }
+          }
           Text(
-            text = "TODAY'S SCHEDULE",
+            text = scheduleHeading,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Black,
             color = SignalCrimson,

@@ -102,7 +102,7 @@ class RakePositionExporterTest {
       RakePositionTag.R11.name to RakePositionEngine.CANCELLED_VALUE,
       RakePositionTag.R12.name to "rake_emuc_7",  // 62B-038147B-84B
       RakePositionTag.TRAIN_67785.name to "rake_bhel_2", // 258061-258069-258070
-      RakePositionTag.TRAIN_17694.name to "rake_bhel_5", // 253538-253540-253539
+      RakePositionTag.TRAIN_17693.name to "rake_bhel_5", // 253538-253540-253539
       RakePositionTag.TRAIN_67776.name to "rake_bhel_3"  // 248627-248629-248630
     )
 

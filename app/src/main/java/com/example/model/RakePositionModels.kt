@@ -43,7 +43,7 @@ enum class RakePositionTag(
   R11("R11", RakePositionGroup.EMU, "R-11", "47231"),
   R12("R12", RakePositionGroup.EMU, "R-12", "47253"),
   TRAIN_67785("67785", RakePositionGroup.MEMU, "67785-FM-WADI", ""),
-  TRAIN_17694("17693", RakePositionGroup.MEMU, "17693-KCG-RC", ""),
+  TRAIN_17693("17693", RakePositionGroup.MEMU, "17693-KCG-RC", ""),
   TRAIN_67776("67776", RakePositionGroup.MEMU, "67776-MRGA-KCG", ""),
   SC_MEMU("67764 (KZJ-SC)", RakePositionGroup.MEMU, "67764 (KZJ-SC)", ""),
   DKJ_MEMU("67765 (KZJ-DKJ)", RakePositionGroup.MEMU, "67765 (KZJ-DKJ)", ""),
@@ -65,7 +65,7 @@ enum class RakePositionTag(
         it.name.equals(clean, ignoreCase = true) ||
           it.label.equals(clean, ignoreCase = true)
       } ?: when (clean.uppercase()) {
-        "17694" -> TRAIN_17694
+        "TRAIN_17694", "17694" -> TRAIN_17693
         "SC MEMU" -> SC_MEMU
         "DKJ MEMU" -> DKJ_MEMU
         "BPQ MEMU" -> BPQ_MEMU
@@ -157,12 +157,48 @@ object RakePositionEngine {
   fun defaultTrainNumber(tag: RakePositionTag, session: RakePositionSession): String =
     if (session == RakePositionSession.MORNING) tag.defaultMorningTrainNo else ""
 
+  fun normalizeTagMapKeys(rawMap: Map<String, String>): Map<String, String> {
+    if (rawMap.isEmpty()) return emptyMap()
+    val normalized = LinkedHashMap<String, String>()
+    // Remap legacy/alias keys first so canonical enum names take precedence when both appear.
+    rawMap.forEach { (rawKey, rawValue) ->
+      val cleanKey = rawKey.trim()
+      val cleanValue = rawValue.trim()
+      if (cleanKey.isBlank() || cleanValue.isBlank()) return@forEach
+      val resolvedTag = RakePositionTag.fromKey(cleanKey)
+      val canonicalKey = resolvedTag?.name ?: cleanKey
+      if (resolvedTag == null || cleanKey != resolvedTag.name) {
+        normalized.putIfAbsent(canonicalKey, cleanValue)
+      }
+    }
+    rawMap.forEach { (rawKey, rawValue) ->
+      val cleanKey = rawKey.trim()
+      val cleanValue = rawValue.trim()
+      if (cleanKey.isBlank() || cleanValue.isBlank()) return@forEach
+      val resolvedTag = RakePositionTag.fromKey(cleanKey)
+      if (resolvedTag != null && cleanKey == resolvedTag.name) {
+        normalized[resolvedTag.name] = cleanValue
+      }
+    }
+    return normalized
+  }
+
+  fun resolveTagEntry(map: Map<String, String>, tag: RakePositionTag): String {
+    val direct = map[tag.name]?.trim().orEmpty()
+    if (direct.isNotBlank()) return direct
+    return map.entries
+      .firstOrNull { (k, v) -> v.isNotBlank() && RakePositionTag.fromKey(k) == tag }
+      ?.value
+      ?.trim()
+      .orEmpty()
+  }
+
   fun effectiveTrainNumber(
     tag: RakePositionTag,
     session: RakePositionSession,
     savedTrainNumbers: Map<String, String>
   ): String {
-    val saved = savedTrainNumbers[tag.name]?.trim().orEmpty()
+    val saved = resolveTagEntry(savedTrainNumbers, tag)
     return saved.ifBlank { defaultTrainNumber(tag, session) }
   }
 
@@ -208,7 +244,7 @@ object RakePositionEngine {
   ): Map<String, String> {
     val clean = LinkedHashMap<String, String>()
     tagsForSession(session).forEach { tag ->
-      val value = rawMap[tag.name]?.trim().orEmpty().take(maxLength)
+      val value = resolveTagEntry(rawMap, tag).take(maxLength)
       if (value.isNotBlank()) {
         clean[tag.name] = value
       }
@@ -231,7 +267,7 @@ object RakePositionEngine {
   }
 
   /**
-   * Morning updates all 18 tags (R1–R12 + 67785, 17694, 67776, SC MEMU, DKJ MEMU, BPQ MEMU).
+   * Morning updates all 18 tags (R1–R12 + 67785, 17693, 67776, SC MEMU, DKJ MEMU, BPQ MEMU).
    * Evening updates R1–R12 (EMU links) only.
    */
   fun tagsForSession(session: RakePositionSession): List<RakePositionTag> = when (session) {
@@ -328,7 +364,7 @@ object RakePositionEngine {
 
   /**
    * EMU links (R1..R12) allow ONLY 3-Phase EMU and Conventional EMU rakes.
-   * MEMU links (67785, 17694, 67776, SC MEMU, DKJ MEMU, BPQ MEMU) allow ONLY 3-Phase MEMU and BHEL MEMU rakes.
+   * MEMU links (67785, 17693, 67776, SC MEMU, DKJ MEMU, BPQ MEMU) allow ONLY 3-Phase MEMU and BHEL MEMU rakes.
    */
   fun isEligibleForGroup(rake: RakeFormation, group: RakePositionGroup): Boolean = when (group) {
     RakePositionGroup.EMU ->
@@ -352,7 +388,10 @@ object RakePositionEngine {
     val selectedElsewhere = currentSelections
       .asSequence()
       .filter { (key, value) ->
-        key != tag.name && value.isNotBlank() && !isSpecialSelection(value)
+        key != tag.name &&
+          RakePositionTag.fromKey(key) != tag &&
+          value.isNotBlank() &&
+          !isSpecialSelection(value)
       }
       .map { it.value.trim() }
       .toSet()
@@ -386,7 +425,7 @@ object RakePositionEngine {
     val cleanLabels = LinkedHashMap<String, String>()
 
     tagsForSession(session).forEach { tag ->
-      val rawId = rawSelections[tag.name]?.trim().orEmpty()
+      val rawId = resolveTagEntry(rawSelections, tag)
       if (rawId.isBlank()) return@forEach
 
       if (isCancelledSelection(rawId)) {
@@ -412,7 +451,7 @@ object RakePositionEngine {
         cleanLabels[tag.name] = rake.rakeName.trim().take(80)
       } else {
         // Preserve historical snapshot label if the rake was deleted later, still enforcing uniqueness
-        val fallbackLabel = existingLabels[tag.name]?.trim().orEmpty()
+        val fallbackLabel = resolveTagEntry(existingLabels, tag)
         if (fallbackLabel.isNotBlank() && usedRakeIds.add(rawId)) {
           cleanPositions[tag.name] = rawId.take(128)
           cleanLabels[tag.name] = fallbackLabel.take(80)
@@ -429,12 +468,12 @@ object RakePositionEngine {
     positionLabels: Map<String, String>,
     rakesById: Map<String, RakeFormation>
   ): String {
-    val rakeId = positions[tag.name]?.trim().orEmpty()
+    val rakeId = resolveTagEntry(positions, tag)
     if (rakeId.isBlank()) return ""
     if (isCancelledSelection(rakeId)) return CANCELLED_LABEL
     if (isCustomTextSelection(rakeId)) return decodeCustomText(rakeId)
     return rakesById[rakeId]?.rakeName?.trim().takeIf { !it.isNullOrBlank() }
-      ?: positionLabels[tag.name]?.trim().orEmpty()
+      ?: resolveTagEntry(positionLabels, tag)
   }
 
   fun formatShareText(

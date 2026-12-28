@@ -28,6 +28,7 @@ import com.example.model.OnlineDefectRecord
 import com.example.model.RakeCategory
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
+import com.example.model.RakePositionEngine
 import com.example.model.RakePositionRecord
 import com.example.model.RakeScheduleApprovalRequest
 import com.example.model.REFERENCE_WEEK_DAYS
@@ -458,18 +459,14 @@ class LocalRosterRepository(
     val session = record.sessionEnum
     val docId = "${cleanDate}_${session.name}"
     val existing = _rakePositions.value.firstOrNull { it.id == docId }
-    val cleanPositions = record.positions.entries
-      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-      .associate { it.key.trim() to it.value.trim().take(128) }
-    val cleanLabels = record.positionLabels.entries
-      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-      .associate { it.key.trim() to it.value.trim().take(80) }
-    val cleanTrainNumbers = record.trainNumbers.entries
-      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-      .associate { it.key.trim() to it.value.trim().take(32) }
-    val cleanTmrNumbers = record.tmrNumbers.entries
-      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-      .associate { it.key.trim() to it.value.trim().take(32) }
+    val cleanPositions = RakePositionEngine.normalizeTagMapKeys(record.positions)
+      .mapValues { it.value.take(128) }
+    val cleanLabels = RakePositionEngine.normalizeTagMapKeys(record.positionLabels)
+      .mapValues { it.value.take(80) }
+    val cleanTrainNumbers = RakePositionEngine.normalizeTagMapKeys(record.trainNumbers)
+      .mapValues { it.value.take(32) }
+    val cleanTmrNumbers = RakePositionEngine.normalizeTagMapKeys(record.tmrNumbers)
+      .mapValues { it.value.take(32) }
     val saved = RakePositionRecord(
       id = docId,
       userId = LOCAL_USER_ID,
@@ -2457,10 +2454,10 @@ class LocalRosterRepository(
             userId = LOCAL_USER_ID,
             date = date,
             session = session,
-            positions = positionsMap,
-            positionLabels = labelsMap,
-            trainNumbers = trainMap,
-            tmrNumbers = tmrMap,
+            positions = RakePositionEngine.normalizeTagMapKeys(positionsMap),
+            positionLabels = RakePositionEngine.normalizeTagMapKeys(labelsMap),
+            trainNumbers = RakePositionEngine.normalizeTagMapKeys(trainMap),
+            tmrNumbers = RakePositionEngine.normalizeTagMapKeys(tmrMap),
             remarks = o.optString("remarks", ""),
             updatedByUid = o.optString("updatedByUid", ""),
             updatedByName = o.optString("updatedByName", ""),

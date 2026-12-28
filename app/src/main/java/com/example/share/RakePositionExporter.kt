@@ -102,7 +102,7 @@ object RakePositionExporter {
         .map { normalizeSingleDashLabel(it) }
 
     fun buildRow(tag: RakePositionTag): RakePositionSheetRow {
-      val rawId = positions[tag.name]?.trim().orEmpty()
+      val rawId = RakePositionEngine.resolveTagEntry(positions, tag)
       val isCancelled = RakePositionEngine.isCancelledSelection(rawId)
       val isCustom = RakePositionEngine.isCustomTextSelection(rawId)
       val rake = rakesById[rawId]
@@ -126,7 +126,7 @@ object RakePositionExporter {
       val effectiveTrainNo = if (tag.group == RakePositionTag.R1.group) {
         RakePositionEngine.effectiveTrainNumber(tag, session, trainNumbers)
       } else {
-        trainNumbers[tag.name]?.trim().orEmpty()
+        RakePositionEngine.resolveTagEntry(trainNumbers, tag)
       }
       val linkText = normalizeSingleDashLabel(
         if (tag.group == RakePositionTag.R1.group || effectiveTrainNo.isBlank()) {
@@ -147,7 +147,7 @@ object RakePositionExporter {
         trainNumber = effectiveTrainNo,
         rakeDisplayLines = lines,
         tone = tone,
-        tmrNumber = tmrNumbers[tag.name]?.trim().orEmpty(),
+        tmrNumber = RakePositionEngine.resolveTagEntry(tmrNumbers, tag),
         formattedRakeText = formattedRake
       )
     }

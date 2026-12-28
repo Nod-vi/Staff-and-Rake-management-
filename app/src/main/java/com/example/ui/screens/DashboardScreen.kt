@@ -98,6 +98,10 @@ import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val DASH_SHORT_DATE_FMT = DateTimeFormatter.ofPattern("dd MMM", Locale.ENGLISH)
 
 private enum class SupervisorDashboardMode(val label: String, val tag: String) {
   OVERVIEW("Overview", "dashboard_mode_analytics"),
@@ -633,8 +637,8 @@ fun DashboardScreen(
             modifier = Modifier
               .fillMaxSize()
               .widthIn(max = 780.dp),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             item(key = "dash_header", contentType = "header") {
               if (isSupervisorOrAdmin) {
@@ -642,8 +646,10 @@ fun DashboardScreen(
                   userRole = userRole,
                   selectedDate = selectedDate,
                   today = today,
-                  nowDateTime = nowDateTime,
                   liveSnapshot = liveShiftSnapshot,
+                  selectedDateAssignedCount = assignedTodayIds.size,
+                  selectedDateLeaveCount = onLeaveCount,
+                  selectedDateRestCount = onRestCount,
                   onSelectDate = onSelectDate
                 )
               } else {
@@ -697,7 +703,7 @@ fun DashboardScreen(
               }
             }
 
-            // Saved Today's Rake Maintenance Schedule Board (visible to all roles)
+            // Saved Rake Maintenance Schedule Board for the selected date (visible to all roles)
             item(key = "dash_today_rake_schedule", contentType = "today_rake_schedule") {
               DashboardTodayScheduleCard(
                 rakeSchedules = rakeSchedules,
@@ -706,7 +712,7 @@ fun DashboardScreen(
                 rakeDrafts = rakeDrafts,
                 stagedRakeSchedulesByDate = stagedRakeSchedulesByDate,
                 currentActorUid = currentActorUid,
-                date = today,
+                date = selectedDate,
                 canEditSchedule = roleAccess.canDirectEditRakeSchedules,
                 canDraftSchedule = roleAccess.canDraftRakeSchedules,
                 canChangeRoadNumbers = com.example.model.RakeScheduleEngine.canChangeScheduleRoads(userRole),
@@ -808,10 +814,16 @@ fun DashboardScreen(
                   accent = if (compliantShifts == coverage.size) SignalEmerald else SafetyAmber,
                   modifier = Modifier.weight(1f)
                 )
+                val selectedDaySubtitle = when (selectedDate) {
+                  today -> "On duty today"
+                  today.plusDays(1) -> "On duty tomorrow"
+                  today.minusDays(1) -> "On duty yesterday"
+                  else -> "On duty ${selectedDate.format(DASH_SHORT_DATE_FMT)}"
+                }
                 KpiCard(
                   title = "Active Assigned",
                   value = "${assignedTodayIds.size} / ${activeDutyStaff.size}",
-                  subtitle = "On duty today",
+                  subtitle = selectedDaySubtitle,
                   accent = RailwayCobalt,
                   modifier = Modifier.weight(1f)
                 )

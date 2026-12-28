@@ -27,6 +27,7 @@ import com.example.model.OnlineDefectRecord
 import com.example.model.RakeCategory
 import com.example.model.RakeCoach
 import com.example.model.RakeFormation
+import com.example.model.RakePositionEngine
 import com.example.model.RakePositionRecord
 import com.example.model.RakePositionSession
 import com.example.model.RakeScheduleApprovalRequest
@@ -1591,18 +1592,14 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
     val session = record.sessionEnum
     val docId = "${cleanDate}_${session.name}"
     val docRef = depotDoc().collection("rakePositions").document(docId)
-    val cleanPositions = record.positions.entries
-      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-      .associate { it.key.trim() to it.value.trim().take(128) }
-    val cleanLabels = record.positionLabels.entries
-      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-      .associate { it.key.trim() to it.value.trim().take(80) }
-    val cleanTrainNumbers = record.trainNumbers.entries
-      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-      .associate { it.key.trim() to it.value.trim().take(32) }
-    val cleanTmrNumbers = record.tmrNumbers.entries
-      .filter { it.key.isNotBlank() && it.value.isNotBlank() }
-      .associate { it.key.trim() to it.value.trim().take(32) }
+    val cleanPositions = RakePositionEngine.normalizeTagMapKeys(record.positions)
+      .mapValues { it.value.take(128) }
+    val cleanLabels = RakePositionEngine.normalizeTagMapKeys(record.positionLabels)
+      .mapValues { it.value.take(80) }
+    val cleanTrainNumbers = RakePositionEngine.normalizeTagMapKeys(record.trainNumbers)
+      .mapValues { it.value.take(32) }
+    val cleanTmrNumbers = RakePositionEngine.normalizeTagMapKeys(record.tmrNumbers)
+      .mapValues { it.value.take(32) }
     val cleanRemarks = record.remarks.trim().take(300)
     val updateFields = mapOf(
       "userId" to depotId,
@@ -3958,10 +3955,10 @@ class FirestoreRosterRepository(private val db: FirebaseFirestore) : RosterRepos
       userId = data["userId"].asSafeString(),
       date = data["date"].asSafeString(),
       session = data["session"].asSafeString(RakePositionSession.MORNING.name),
-      positions = data["positions"].asSafeStringMap(),
-      positionLabels = data["positionLabels"].asSafeStringMap(),
-      trainNumbers = data["trainNumbers"].asSafeStringMap(),
-      tmrNumbers = data["tmrNumbers"].asSafeStringMap(),
+      positions = RakePositionEngine.normalizeTagMapKeys(data["positions"].asSafeStringMap()),
+      positionLabels = RakePositionEngine.normalizeTagMapKeys(data["positionLabels"].asSafeStringMap()),
+      trainNumbers = RakePositionEngine.normalizeTagMapKeys(data["trainNumbers"].asSafeStringMap()),
+      tmrNumbers = RakePositionEngine.normalizeTagMapKeys(data["tmrNumbers"].asSafeStringMap()),
       remarks = data["remarks"].asSafeString(),
       updatedByUid = data["updatedByUid"].asSafeString(),
       updatedByName = data["updatedByName"].asSafeString(),

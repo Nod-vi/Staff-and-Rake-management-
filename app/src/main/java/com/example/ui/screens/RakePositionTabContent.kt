@@ -225,9 +225,12 @@ fun RakePositionTabContent(
     savedRecord?.remarks,
     allowedSessionKeys
   ) {
-    draftSelections = (savedRecord?.positions ?: emptyMap()).filterKeys { it in allowedSessionKeys }
-    draftTrainNumbers = (savedRecord?.trainNumbers ?: emptyMap()).filterKeys { it in allowedSessionKeys }
-    draftTmrNumbers = (savedRecord?.tmrNumbers ?: emptyMap()).filterKeys { it in allowedSessionKeys }
+    draftSelections = RakePositionEngine.normalizeTagMapKeys(savedRecord?.positions ?: emptyMap())
+      .filterKeys { it in allowedSessionKeys }
+    draftTrainNumbers = RakePositionEngine.normalizeTagMapKeys(savedRecord?.trainNumbers ?: emptyMap())
+      .filterKeys { it in allowedSessionKeys }
+    draftTmrNumbers = RakePositionEngine.normalizeTagMapKeys(savedRecord?.tmrNumbers ?: emptyMap())
+      .filterKeys { it in allowedSessionKeys }
     draftRemarks = savedRecord?.remarks.orEmpty()
   }
 
@@ -246,9 +249,12 @@ fun RakePositionTabContent(
     savedRecord,
     allowedSessionKeys
   ) {
-    val savedPositions = (savedRecord?.positions ?: emptyMap()).filterKeys { it in allowedSessionKeys }
-    val savedTrains = (savedRecord?.trainNumbers ?: emptyMap()).filterKeys { it in allowedSessionKeys }
-    val savedTmrs = (savedRecord?.tmrNumbers ?: emptyMap()).filterKeys { it in allowedSessionKeys }
+    val savedPositions = RakePositionEngine.normalizeTagMapKeys(savedRecord?.positions ?: emptyMap())
+      .filterKeys { it in allowedSessionKeys }
+    val savedTrains = RakePositionEngine.normalizeTagMapKeys(savedRecord?.trainNumbers ?: emptyMap())
+      .filterKeys { it in allowedSessionKeys }
+    val savedTmrs = RakePositionEngine.normalizeTagMapKeys(savedRecord?.tmrNumbers ?: emptyMap())
+      .filterKeys { it in allowedSessionKeys }
     val savedRemarks = savedRecord?.remarks.orEmpty()
     draftSelections != savedPositions ||
       draftTrainNumbers != savedTrains ||
@@ -1125,14 +1131,14 @@ private fun RakePositionGroupCard(
           session = session,
           savedTrainNumbers = draftTrainNumbers
         )
-        val tmrNo = draftTmrNumbers[tag.name]?.trim().orEmpty()
+        val tmrNo = RakePositionEngine.resolveTagEntry(draftTmrNumbers, tag)
 
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-          // Tag Label Badge (R1..R12 with Train No. or 67785, 17694, 67776, SC MEMU, DKJ MEMU, BPQ MEMU)
+          // Tag Label Badge (R1..R12 with Train No. or 67785, 17693, 67776, SC MEMU, DKJ MEMU, BPQ MEMU)
           Column(
             modifier = Modifier
               .width(tagBadgeWidth)
@@ -1812,7 +1818,7 @@ private fun RakePositionShareDialog(
   var tmrMap by remember(date, session, draftTmrNumbers) {
     mutableStateOf(
       allSessionTags.associate { tag ->
-        tag.name to draftTmrNumbers[tag.name].orEmpty()
+        tag.name to RakePositionEngine.resolveTagEntry(draftTmrNumbers, tag)
       }
     )
   }

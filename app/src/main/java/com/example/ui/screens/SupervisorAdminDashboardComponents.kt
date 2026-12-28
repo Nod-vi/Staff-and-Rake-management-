@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -96,7 +95,6 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val HERO_CLOCK_FMT = DateTimeFormatter.ofPattern("hh:mm a", Locale.ENGLISH)
 private val HERO_DATE_FMT = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", Locale.ENGLISH)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -105,18 +103,29 @@ fun SupervisorAdminHeroHeaderCard(
   userRole: UserRole,
   selectedDate: LocalDate,
   today: LocalDate,
-  nowDateTime: LocalDateTime,
   liveSnapshot: LiveShiftStaffSnapshot,
+  selectedDateAssignedCount: Int = 0,
+  selectedDateLeaveCount: Int = 0,
+  selectedDateRestCount: Int = 0,
   onSelectDate: (LocalDate) -> Unit
 ) {
   val isAdmin = userRole == UserRole.ADMIN
-  val prevDateStr = remember(selectedDate) { selectedDate.minusDays(1).toString() }
   val liveTotalOnDuty = remember(liveSnapshot) {
     liveSnapshot.currentShiftStaffMembers.size
   }
+  val compactWindow = remember(liveSnapshot.activeShiftWindowLabel) {
+    liveSnapshot.activeShiftWindowLabel.replace(" - ", "-")
+  }
+  val dayTag = when (selectedDate) {
+    today -> "Today"
+    today.plusDays(1) -> "Tomorrow"
+    today.minusDays(1) -> "Yesterday"
+    else -> "Selected"
+  }
+  val rosterSummaryLine = "$dayTag · $selectedDateAssignedCount Duty · $selectedDateLeaveCount Lv · $selectedDateRestCount Rest"
 
   GlassTile(
-    shape = RoundedCornerShape(24.dp),
+    shape = RoundedCornerShape(18.dp),
     topColor = GlassSurfaceBright,
     bottomColor = GlassSurfaceMid,
     tintColor = if (isAdmin) RailwayCobalt.copy(alpha = 0.08f) else DepotTeal.copy(alpha = 0.08f),
@@ -125,85 +134,12 @@ fun SupervisorAdminHeroHeaderCard(
       .testTag("supervisor_admin_hero_header")
   ) {
     Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp)
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+      // Compact Duty Date Switcher (date + label fit cleanly inside the 48.dp arrow height)
       Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-      ) {
-        GlassIconOrb(
-          shape = RoundedCornerShape(15.dp),
-          tintColor = if (isAdmin) RailwayCobalt.copy(alpha = 0.16f) else DepotTeal.copy(alpha = 0.16f),
-          modifier = Modifier.size(48.dp)
-        ) {
-          Icon(
-            imageVector = if (isAdmin) Icons.Default.AdminPanelSettings else Icons.Default.Dashboard,
-            contentDescription = null,
-            tint = if (isAdmin) RailwayCobalt else DepotTeal
-          )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-          val dashboardTitle = when (userRole) {
-            UserRole.ADMIN -> stringResource(R.string.admin_dashboard_title)
-            UserRole.SSE -> "SSE Command Dashboard"
-            UserRole.JE -> "JE Roster Dashboard"
-            else -> stringResource(R.string.supervisor_dashboard_title)
-          }
-          Text(
-            text = dashboardTitle,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2
-          )
-          Text(
-            text = "${nowDateTime.format(HERO_CLOCK_FMT)} · Duty cycle $prevDateStr (22/06) → $selectedDate",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2
-          )
-        }
-      }
-
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-      ) {
-        GlassPillBadge(
-          text = "LIVE ${liveSnapshot.activeShift.code} (${liveSnapshot.activeShiftWindowLabel})",
-          tintColor = SignalEmeraldContainer.copy(alpha = 0.85f),
-          textColor = SignalEmeraldOnContainer,
-          borderColor = SignalEmerald,
-          modifier = Modifier.testTag("supervisor_live_shift_badge")
-        )
-        GlassPillBadge(
-          text = "$liveTotalOnDuty ON DUTY NOW",
-          tintColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-          textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-          borderColor = RailwayCobalt
-        )
-        if (liveSnapshot.generalShiftActive && liveSnapshot.generalShiftStaff.isNotEmpty()) {
-          GlassPillBadge(
-            text = "08/17 GEN: ${liveSnapshot.generalShiftStaff.size}",
-            tintColor = DepotTealContainer.copy(alpha = 0.75f),
-            textColor = DepotTealOnContainer,
-            borderColor = DepotTeal
-          )
-        }
-      }
-
-      // Interactive Duty Date Switcher
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .liquidGlassSurface(
-            shape = RoundedCornerShape(14.dp),
-            topColor = GlassSurfaceBright,
-            bottomColor = GlassSurfaceSoft,
-            borderWidth = 1.dp
-          )
-          .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
       ) {
@@ -223,27 +159,23 @@ fun SupervisorAdminHeroHeaderCard(
           horizontalAlignment = Alignment.CenterHorizontally,
           modifier = Modifier
             .weight(1f)
-            .padding(horizontal = 4.dp)
+            .padding(horizontal = 2.dp)
         ) {
           Text(
             text = selectedDate.format(HERO_DATE_FMT),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            maxLines = 2
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
           )
-          val dayTag = when (selectedDate) {
-            today -> "Today's Duty Roster"
-            today.plusDays(1) -> "Tomorrow's Duty Roster"
-            today.minusDays(1) -> "Yesterday's Duty Roster"
-            else -> "Selected Duty Date"
-          }
           Text(
-            text = dayTag,
+            text = rosterSummaryLine,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            maxLines = 2
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
           )
         }
 
@@ -268,6 +200,40 @@ fun SupervisorAdminHeroHeaderCard(
           Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = stringResource(R.string.dashboard_next_day_cd)
+          )
+        }
+      }
+
+      // Single-strip Live Shift & On-Duty Count
+      FlowRow(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+      ) {
+        GlassPillBadge(
+          text = "LIVE ${liveSnapshot.activeShift.code} ($compactWindow)",
+          tintColor = SignalEmeraldContainer.copy(alpha = 0.85f),
+          textColor = SignalEmeraldOnContainer,
+          borderColor = SignalEmerald,
+          maxLines = 1,
+          modifier = Modifier.testTag("supervisor_live_shift_badge")
+        )
+        GlassPillBadge(
+          text = "$liveTotalOnDuty ON DUTY",
+          tintColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+          textColor = MaterialTheme.colorScheme.onPrimaryContainer,
+          borderColor = RailwayCobalt,
+          maxLines = 1
+        )
+        if (liveSnapshot.generalShiftActive && liveSnapshot.generalShiftStaff.isNotEmpty()) {
+          GlassPillBadge(
+            text = "GEN ${liveSnapshot.generalShiftStaff.size}",
+            tintColor = DepotTealContainer.copy(alpha = 0.75f),
+            textColor = DepotTealOnContainer,
+            borderColor = DepotTeal,
+            maxLines = 1
           )
         }
       }
@@ -351,7 +317,7 @@ fun SupervisorQuickActionsGrid(
       add(
         QuickTileSpec(
           title = "Permissions",
-          subtitle = "$todayPermissionsCount relief today",
+          subtitle = "$todayPermissionsCount relief",
           icon = Icons.Default.Schedule,
           accent = DepotTeal,
           badgeText = if (todayPermissionsCount > 0) "$todayPermissionsCount" else null,

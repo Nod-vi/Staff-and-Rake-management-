@@ -2305,12 +2305,14 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
       R1: "rake_emu3p_1",
       R12: "rake_emuconv_1",
       TRAIN_67785: "rake_memu3p_1",
-      SC_MEMU: "rake_memubhel_1",
+      TRAIN_17693: "rake_memubhel_1",
+      SC_MEMU: "rake_memubhel_2",
     },
     positionLabels: {
       R1: "188396-188397",
       R12: "109049B-61B(4B)-52B",
       TRAIN_67785: "198870-198866-198869",
+      TRAIN_17693: "253538-253540-253539",
       SC_MEMU: "258054-258062-258053",
     },
     remarks: "Morning position checked at 07:30",
@@ -2336,12 +2338,22 @@ test("Rake Positions: all signed-in roles can read Morning/Evening positions; on
     })
   );
 
-  // SSE (RAKES Full Control) can create Morning position (including trainNumbers and tmrNumbers)
+  // SSE (RAKES Full Control) can create Morning position (including trainNumbers, tmrNumbers, and TRAIN_17693)
   await assertSucceeds(
     sseDepot.collection("rakePositions").doc(docId).set({
       ...validPayload,
-      trainNumbers: { R1: "47101", TRAIN_67785: "67785" },
-      tmrNumbers: { R1: "9876543210" },
+      trainNumbers: { R1: "47101", TRAIN_67785: "67785", TRAIN_17693: "17693" },
+      tmrNumbers: { R1: "9876543210", TRAIN_17693: "9123456780" },
+    })
+  );
+
+  // Legacy client key TRAIN_17694 remains accepted on rules during transition
+  await assertSucceeds(
+    adminDepot.collection("rakePositions").doc(`${istDateOffset(1)}_MORNING`).set({
+      ...validPayload,
+      date: istDateOffset(1),
+      positions: { TRAIN_17694: "rake_memubhel_1" },
+      positionLabels: { TRAIN_17694: "253538-253540-253539" },
     })
   );
 
